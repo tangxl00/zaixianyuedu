@@ -73,19 +73,38 @@ jobs:
           fi
 
           cd "$GITHUB_WORKSPACE"
+          echo "BUILD_STATUS=$(grep BUILD_STATUS /tmp/build.log | tail -n1)" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh /tmp/ipa-out.ipa 2>/dev/null >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload IPA artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zaixianyuedu-ios-ipa
+          path: |
+            /tmp/ipa-out.ipa
+            /tmp/build.log
+          if-no-files-found: warn
+
+      - name: Publish to output branch
+        if: always()
+        shell: bash
+        run: |
+          set -e
+          cd "$GITHUB_WORKSPACE"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan ipa-output 2>&1 | tee -a "$LOG"
-          git rm -rf --cached . >/dev/null 2>&1 || true
-          find . -maxdepth 1 -mindepth 1 ! -name '.git' -exec rm -rf {} + || true
-          cp "$LOG" build.log
-          if [ -f /tmp/ipa-out.ipa ]; then
-            cp /tmp/ipa-out.ipa zaixianyuedu.ipa
-            shasum -a 256 zaixianyuedu.ipa > IPA_SHA256.txt
+          ODIR=/tmp/ios-output
+          mkdir -p "$ODIR"
+          cp /tmp/build.log "$ODIR/build.log" 2>/dev/null || true
+          cp /tmp/ipa-out.ipa "$ODIR/zaixianyuedu.ipa" 2>/dev/null || true
+          if [ -f "$ODIR/zaixianyuedu.ipa" ]; then
+            shasum -a 256 "$ODIR/zaixianyuedu.ipa" > "$ODIR/IPA_SHA256.txt"
           fi
-          git add -f build.log zaixianyuedu.ipa IPA_SHA256.txt 2>/dev/null || true
-          git commit -m "chore: iOS build $GITHUB_RUN_ID" 2>&1 | tee -a "$LOG"
-          git push -f origin ipa-output 2>&1 | tee -a "$LOG"
-          log "=== final files ==="
-          ls -lh . | tee -a "$LOG"
+          git checkout -B ios-dist
+          git rm -rf --quiet . || true
+          cp -R "$ODIR"/. .
+          git add -A -f
+          git commit -m "iOS build $GITHUB_RUN_ID" || echo "no changes"
+          git push -f origin ios-dist
           exit 0
