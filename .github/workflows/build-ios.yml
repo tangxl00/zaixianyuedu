@@ -50,12 +50,13 @@ jobs:
           log "--- archive exit=$rc ---"
 
           if [ "$rc" -eq 0 ]; then
-            APP="$GITHUB_WORKSPACE/ios/App/build/Build/Intermediates.noindex/ArchiveIntermediates/App/InstallationBuildProductsLocation/Applications/App.app"
+            log "=== searching App.app ==="
+            log "cwd=$(pwd)"
+            ls -la "$GITHUB_WORKSPACE/ios/App/build" 2>/dev/null | head -20 >> "$LOG" || true
+            APP=$(find "$GITHUB_WORKSPACE" -name "App.app" -type d 2>/dev/null | head -n 1 | tr -d "\n")
             log "APP=$APP"
-            if [ ! -d "$APP" ]; then
-              APP=$(find "$GITHUB_WORKSPACE/ios/App/build" -name "App.app" -type d 2>/dev/null | head -n 1)
-              log "fallback APP=$APP"
-            fi
+            log "candidates:"
+            find "$GITHUB_WORKSPACE" -name "App.app" -type d 2>/dev/null >> "$LOG" || true
             if [ -z "$APP" ] || [ ! -d "$APP" ]; then
               log "FATAL: App.app not found"
               echo "BUILD_STATUS=FAILED" >> "$LOG"
