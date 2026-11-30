@@ -75,7 +75,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -B build-ios 2>&1 | tee -a "$LOG"
+          git checkout --orphan ipa-output 2>&1 | tee -a "$LOG"
           git rm -rf --cached . >/dev/null 2>&1 || true
           find . -maxdepth 1 -mindepth 1 ! -name '.git' -exec rm -rf {} + || true
           cp "$LOG" build.log
@@ -84,6 +84,8 @@ jobs:
             shasum -a 256 zaixianyuedu.ipa > IPA_SHA256.txt
           fi
           git add -f build.log zaixianyuedu.ipa IPA_SHA256.txt 2>/dev/null || true
-          git commit -m "chore: iOS build log $GITHUB_RUN_ID $(date -u +%Y%m%dT%H%M%SZ)" 2>&1 | tee -a "$LOG"
-          git push -f origin build-ios 2>&1 | tee -a "$LOG"
+          git commit -m "chore: iOS build $GITHUB_RUN_ID" 2>&1 | tee -a "$LOG"
+          git push -f origin ipa-output 2>&1 | tee -a "$LOG"
+          log "=== final files ==="
+          ls -lh . | tee -a "$LOG"
           exit 0
