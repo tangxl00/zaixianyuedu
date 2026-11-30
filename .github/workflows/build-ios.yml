@@ -50,7 +50,7 @@ jobs:
           log "--- archive exit=$rc ---"
 
           if [ "$rc" -eq 0 ]; then
-            APP="build/Build/Intermediates.noindex/ArchiveIntermediates/App/InstallationBuildProductsLocation/Applications/App.app"
+            APP="$GITHUB_WORKSPACE/ios/App/build/Build/Intermediates.noindex/ArchiveIntermediates/App/InstallationBuildProductsLocation/Applications/App.app"
             log "APP=$APP"
             if [ ! -d "$APP" ]; then
               APP=$(find "$GITHUB_WORKSPACE/ios/App/build" -name "App.app" -type d 2>/dev/null | head -n 1)
