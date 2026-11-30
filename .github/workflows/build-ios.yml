@@ -19,26 +19,24 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
-      - name: Install dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Build web assets
-        run: npm run build
-
-      - name: Sync Capacitor iOS
-        run: npx cap sync ios
-
-      - name: Install CocoaPods
+      - name: Build pipeline
+        shell: bash
         run: |
-          cd ios/App
-          pod install --repo-update
+          set +e
+          LOG=/tmp/build.log
+          : > "$LOG"
+          log() { echo "$@" | tee -a "$LOG"; }
+          run() { log "===== STEP: $1 ====="; shift; "$@" 2>&1 | tee -a "$LOG"; rc=${PIPESTATUS[0]}; log "--- exit=$rc ---"; return $rc; }
 
-      - name: Build unsigned IPA
-        run: |
-          set -e
-          cd ios/App
+          run "npm ci" npm ci --no-audit --no-fund
+          run "npm run build" npm run build
+          run "cap sync ios" npx cap sync ios
+          cd "$GITHUB_WORKSPACE/ios/App"
+          run "pod install" pod install --repo-update
+
+          log "===== STEP: xcodebuild archive ====="
           xcodebuild -workspace App.xcworkspace \
             -scheme App \
             -configuration Release \
@@ -47,25 +45,35 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            clean archive
-          APP=$(find build/Build/Products -name "App.app" -type d | head -n 1)
-          mkdir -p Payload
-          cp -R "$APP" Payload/App.app
-          zip -qry App.ipa Payload
-          ls -lh App.ipa
+            clean archive 2>&1 | tee -a "$LOG"
+          rc=${PIPESTATUS[0]}
+          log "--- archive exit=$rc ---"
 
-      - name: Commit IPA to build-ios branch
-        run: |
-          set -e
-          mkdir -p /tmp/ipa-out
-          cp ios/App/App.ipa /tmp/ipa-out/zaixianyuedu.ipa
+          if [ "$rc" -eq 0 ]; then
+            APP=$(find build/Build/Products -name "App.app" -type d | head -n 1)
+            log "APP=$APP"
+            mkdir -p Payload
+            cp -R "$APP" Payload/App.app
+            zip -qry App.ipa Payload
+            log "IPA created: $(ls -lh App.ipa)"
+            cp App.ipa /tmp/ipa-out.ipa
+            echo "BUILD_STATUS=SUCCESS" >> "$LOG"
+          else
+            echo "BUILD_STATUS=FAILED" >> "$LOG"
+          fi
+
+          cd "$GITHUB_WORKSPACE"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan build-ios
+          git checkout --orphan build-ios 2>&1 | tee -a "$LOG"
           git rm -rf --cached . >/dev/null 2>&1 || true
           find . -maxdepth 1 -mindepth 1 ! -name '.git' -exec rm -rf {} + || true
-          cp /tmp/ipa-out/zaixianyuedu.ipa .
-          sha256sum zaixianyuedu.ipa > IPA_SHA256.txt
-          git add -f zaixianyuedu.ipa IPA_SHA256.txt
-          git commit -m "chore: iOS IPA build $(date -u +%Y%m%dT%H%M%SZ)"
-          git push -f origin build-ios
+          cp "$LOG" build.log
+          if [ -f /tmp/ipa-out.ipa ]; then
+            cp /tmp/ipa-out.ipa zaixianyuedu.ipa
+            shasum -a 256 zaixianyuedu.ipa > IPA_SHA256.txt
+          fi
+          git add -f build.log zaixianyuedu.ipa IPA_SHA256.txt 2>/dev/null || true
+          git commit -m "chore: iOS build log $(date -u +%Y%m%dT%H%M%SZ)" 2>&1 | tee -a "$LOG"
+          git push -f origin build-ios 2>&1 | tee -a "$LOG"
+          exit 0
