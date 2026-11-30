@@ -1,0 +1,71 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'ios-*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build web assets
+        run: npm run build
+
+      - name: Sync Capacitor iOS
+        run: npx cap sync ios
+
+      - name: Install CocoaPods
+        run: |
+          cd ios/App
+          pod install --repo-update
+
+      - name: Build unsigned IPA
+        run: |
+          set -e
+          cd ios/App
+          xcodebuild -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean archive
+          APP=$(find build/Build/Products -name "App.app" -type d | head -n 1)
+          mkdir -p Payload
+          cp -R "$APP" Payload/App.app
+          zip -qry App.ipa Payload
+          ls -lh App.ipa
+
+      - name: Commit IPA to build-ios branch
+        run: |
+          set -e
+          mkdir -p /tmp/ipa-out
+          cp ios/App/App.ipa /tmp/ipa-out/zaixianyuedu.ipa
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan build-ios
+          git rm -rf --cached . >/dev/null 2>&1 || true
+          find . -maxdepth 1 -mindepth 1 ! -name '.git' -exec rm -rf {} + || true
+          cp /tmp/ipa-out/zaixianyuedu.ipa .
+          sha256sum zaixianyuedu.ipa > IPA_SHA256.txt
+          git add -f zaixianyuedu.ipa IPA_SHA256.txt
+          git commit -m "chore: iOS IPA build $(date -u +%Y%m%dT%H%M%SZ)"
+          git push -f origin build-ios
