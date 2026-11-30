@@ -36,27 +36,26 @@ jobs:
           cd "$GITHUB_WORKSPACE/ios/App"
           run "pod install" pod install --repo-update
 
-          log "===== STEP: xcodebuild archive ====="
+          log "===== STEP: xcodebuild build ====="
           xcodebuild -workspace App.xcworkspace \
             -scheme App \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build \
+            -derivedDataPath "$GITHUB_WORKSPACE/ios/App/build" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            clean archive 2>&1 | tee -a "$LOG"
+            build 2>&1 | tee -a "$LOG"
           rc=${PIPESTATUS[0]}
-          log "--- archive exit=$rc ---"
+          log "--- build exit=$rc ---"
 
           if [ "$rc" -eq 0 ]; then
-            log "=== searching App.app ==="
-            log "cwd=$(pwd)"
-            ls -la "$GITHUB_WORKSPACE/ios/App/build" 2>/dev/null | head -20 >> "$LOG" || true
-            APP=$(find "$GITHUB_WORKSPACE" -name "App.app" -type d 2>/dev/null | head -n 1 | tr -d "\n")
+            APP="$GITHUB_WORKSPACE/ios/App/build/Build/Products/Release-iphoneos/App.app"
             log "APP=$APP"
-            log "candidates:"
-            find "$GITHUB_WORKSPACE" -name "App.app" -type d 2>/dev/null >> "$LOG" || true
+            if [ ! -d "$APP" ]; then
+              APP=$(find "$GITHUB_WORKSPACE/ios/App/build/Build/Products" -name "App.app" -type d 2>/dev/null | head -n 1 | tr -d "\n")
+              log "fallback APP=$APP"
+            fi
             if [ -z "$APP" ] || [ ! -d "$APP" ]; then
               log "FATAL: App.app not found"
               echo "BUILD_STATUS=FAILED" >> "$LOG"
