@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">在线阅读</string>
+    <string name="title_activity_main">在线阅读</string>
+    <string name="package_name">com.zaixianyuedu.reader</string>
+    <string name="custom_url_scheme">com.zaixianyuedu.reader</string>
+</resources>

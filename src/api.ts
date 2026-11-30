@@ -1,0 +1,109 @@
+import { Capacitor, CapacitorHttp } from '@capacitor/core'
+import builtin from './booksource/suduguu.json'
+import {
+  resolveSearchUrl, parseSearch, parseExplore, parseBookInfo, parseToc, parseContent,
+  decodeHtml, absoluteUrl, type RuleSet
+} from './booksource/engine'
+
+export interface SearchBook {
+  name: string
+  author: string
+  kind: string
+  wordCount: string
+  lastChapter: string
+  intro: string
+  coverUrl: string
+  bookUrl: string
+}
+
+export interface BookInfo {
+  name: string
+  author: string
+  kind: string
+  wordCount: string
+  lastChapter: string
+  intro: string
+  coverUrl: string
+  tocUrl: string
+  bookUrl: string
+}
+
+export interface Chapter {
+  chapterName: string
+  chapterUrl: string
+}
+
+export interface ContentResult {
+  title: string
+  content: string
+  nextUrl: string
+}
+
+const SOURCE = builtin[0] as RuleSet
+const UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36'
+const isNative = Capacitor.isNativePlatform()
+
+async function requestHtml(url: string, charset = 'utf-8'): Promise<string> {
+  if (isNative) {
+    const resp = await CapacitorHttp.get({
+      url,
+      headers: { 'User-Agent': UA, 'Referer': SOURCE.bookSourceUrl + '/' },
+      responseType: 'arraybuffer'
+    } as Parameters<typeof CapacitorHttp.get>[0])
+    if (resp.status < 200 || resp.status >= 300) throw new Error('HTTP ' + resp.status)
+    const data = resp.data
+    if (data instanceof ArrayBuffer) return decodeHtml(data, charset)
+    if (Array.isArray(data)) return decodeHtml(new Uint8Array(data).buffer, charset)
+    return String(data)
+  }
+  const resp = await fetch('/api/raw?url=' + encodeURIComponent(url) + '&charset=' + encodeURIComponent(charset))
+  if (!resp.ok) throw new Error('HTTP ' + resp.status)
+  return resp.text()
+}
+
+export const SOURCE_NAME = (builtin[0] as { bookSourceName: string }).bookSourceName
+
+export async function search(key: string): Promise<SearchBook[]> {
+  const target = resolveSearchUrl(SOURCE, key)
+  const html = await requestHtml(target.url, 'utf-8')
+  return parseSearch(html, SOURCE) as unknown as SearchBook[]
+}
+
+export async function explore(url: string): Promise<SearchBook[]> {
+  const full = absoluteUrl(url, SOURCE.bookSourceUrl)
+  const html = await requestHtml(full, 'utf-8')
+  return parseExplore(html, SOURCE) as unknown as SearchBook[]
+}
+
+export async function getBook(url: string): Promise<BookInfo> {
+  const full = absoluteUrl(url, SOURCE.bookSourceUrl)
+  const html = await requestHtml(full, 'utf-8')
+  return parseBookInfo(html, SOURCE, full) as unknown as BookInfo
+}
+
+export async function getToc(url: string): Promise<{ chapters: Chapter[]; nextUrl: string }> {
+  const full = absoluteUrl(url, SOURCE.bookSourceUrl)
+  const html = await requestHtml(full, 'utf-8')
+  const r = parseToc(html, SOURCE, full)
+  return { chapters: r.chapters as unknown as Chapter[], nextUrl: r.nextUrl }
+}
+
+export async function getContent(url: string): Promise<ContentResult> {
+  const full = absoluteUrl(url, SOURCE.bookSourceUrl)
+  const html = await requestHtml(full, 'utf-8')
+  return parseContent(html, SOURCE, full)
+}
+
+export async function getContentChain(firstUrl: string, maxPages = 5): Promise<ContentResult> {
+  let url = firstUrl
+  let title = ''
+  const parts: string[] = []
+  for (let i = 0; i < maxPages && url; i++) {
+    const r = await getContent(url)
+    title = title || r.title
+    parts.push(r.content)
+    if (!r.nextUrl || r.nextUrl === url) break
+    url = r.nextUrl
+  }
+  return { title, content: parts.join('<hr/>'), nextUrl: '' }
+}

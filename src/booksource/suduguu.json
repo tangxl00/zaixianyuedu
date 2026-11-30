@@ -1,0 +1,124 @@
+[
+  {
+    "bookSourceName": "速读谷",
+    "bookSourceUrl": "https://www.suduguu.com",
+    "bookSourceGroup": "小说",
+    "bookSourceType": 0,
+    "bookSourceComment": "速读谷书源。搜索接口 /i/sor.aspx 按 GBK 解码关键词，UTF-8 编码会返回 0 条；本源使用 {{key}} 配合 charset=gbk 处理。章节含同章分页，nextContentUrl 同时兼容下一页与下一章。",
+    "enabled": true,
+    "enabledExplore": true,
+    "concurrentRate": "",
+    "header": "{\"User-Agent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36\",\"Referer\":\"https://www.suduguu.com/\"}",
+    "bookUrlPattern": "www\\.suduguu\\.com/[0-9]+/",
+    "searchUrl": "/i/sor.aspx?key={{key}},{\"charset\":\"gbk\"}",
+    "exploreUrl": "玄幻::/xuanhuan/{{page-1==0?\"\":page+\".html\"}}\n仙侠::/xianxia/{{page-1==0?\"\":page+\".html\"}}\n都市::/dushi/{{page-1==0?\"\":page+\".html\"}}\n历史::/lishi/{{page-1==0?\"\":page+\".html\"}}\n军事::/junshi/{{page-1==0?\"\":page+\".html\"}}\n科幻::/kehuan/{{page-1==0?\"\":page+\".html\"}}\n言情::/yanqing/{{page-1==0?\"\":page+\".html\"}}",
+    "ruleSearch": {
+      "bookList": "@css:div.container > div.item",
+      "name": "@css:.itemtxt h3 a@text",
+      "author": "@css:.itemtxt p a@text##作者[：:]?##",
+      "kind": "class.itemtxt@tag.span.1@text",
+      "wordCount": "",
+      "lastChapter": "class.itemtxt@tag.ul@tag.li.0@tag.a@text",
+      "intro": "",
+      "coverUrl": "@css:div.item > a > img@src",
+      "bookUrl": "@css:.itemtxt h3 a@href"
+    },
+    "ruleExplore": {
+      "bookList": "@css:div.container > div.item",
+      "name": "@css:.itemtxt h3 a@text",
+      "author": "@css:.itemtxt p a@text##作者[：:]?##",
+      "kind": "class.itemtxt@tag.span.1@text",
+      "wordCount": "",
+      "lastChapter": "class.itemtxt@tag.ul@tag.li.0@tag.a@text",
+      "intro": "",
+      "coverUrl": "@css:div.item > a > img@src",
+      "bookUrl": "@css:.itemtxt h3 a@href"
+    },
+    "ruleBookInfo": {
+      "init": "",
+      "name": "@css:.itemtxt h1 a@text",
+      "author": "@css:.itemtxt p a@text##作者[：:]?##",
+      "kind": "class.itemtxt@tag.span.1@text",
+      "wordCount": "@css:.itemtxt h1 i@text",
+      "lastChapter": "class.itemtxt@tag.ul@tag.li.0@tag.a@text",
+      "intro": "@css:div.des.bb > p@text",
+      "coverUrl": "@css:div.item > a > img@src",
+      "tocUrl": ""
+    },
+    "ruleToc": {
+      "chapterList": "@css:#list li",
+      "chapterName": "@css:a@text",
+      "chapterUrl": "@css:a@href",
+      "nextTocUrl": ""
+    },
+    "ruleContent": {
+      "content": "@css:div.con@html",
+      "title": "@css:div.submenu h1@text##.*?>\\s*##",
+      "nextContentUrl": "@css:div.prenext > span:last-child > a@href",
+      "webJs": "",
+      "sourceRegex": "",
+      "replaceRegex": ""
+    }
+  },
+  {
+    "bookSourceName": "速读谷(GBK备用)",
+    "bookSourceUrl": "https://www.suduguu.com",
+    "bookSourceGroup": "小说",
+    "bookSourceType": 0,
+    "bookSourceComment": "备用源：当主源的 charset=gbk 选项在你的客户端版本上不生效时改用本源。本源在 {{}} 内用 JS 将关键词编码为 GBK 字节；若客户端 JS 引擎不开放 java.net 包，本源搜索会失效，保留主源即可。",
+    "enabled": true,
+    "enabledExplore": false,
+    "concurrentRate": "",
+    "header": "{\"User-Agent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36\",\"Referer\":\"https://www.suduguu.com/\"}",
+    "bookUrlPattern": "www\\.suduguu\\.com/[0-9]+/",
+    "searchUrl": "/i/sor.aspx?key={{java.net.URLEncoder.encode(key,'GBK')}}",
+    "exploreUrl": "",
+    "ruleSearch": {
+      "bookList": "@css:div.container > div.item",
+      "name": "@css:.itemtxt h3 a@text",
+      "author": "@css:.itemtxt p a@text##作者[：:]?##",
+      "kind": "class.itemtxt@tag.span.1@text",
+      "wordCount": "",
+      "lastChapter": "class.itemtxt@tag.ul@tag.li.0@tag.a@text",
+      "intro": "",
+      "coverUrl": "@css:div.item > a > img@src",
+      "bookUrl": "@css:.itemtxt h3 a@href"
+    },
+    "ruleExplore": {
+      "bookList": "@css:div.container > div.item",
+      "name": "@css:.itemtxt h3 a@text",
+      "author": "@css:.itemtxt p a@text##作者[：:]?##",
+      "kind": "class.itemtxt@tag.span.1@text",
+      "wordCount": "",
+      "lastChapter": "class.itemtxt@tag.ul@tag.li.0@tag.a@text",
+      "intro": "",
+      "coverUrl": "@css:div.item > a > img@src",
+      "bookUrl": "@css:.itemtxt h3 a@href"
+    },
+    "ruleBookInfo": {
+      "init": "",
+      "name": "@css:.itemtxt h1 a@text",
+      "author": "@css:.itemtxt p a@text##作者[：:]?##",
+      "kind": "class.itemtxt@tag.span.1@text",
+      "wordCount": "@css:.itemtxt h1 i@text",
+      "lastChapter": "class.itemtxt@tag.ul@tag.li.0@tag.a@text",
+      "intro": "@css:div.des.bb > p@text",
+      "coverUrl": "@css:div.item > a > img@src",
+      "tocUrl": ""
+    },
+    "ruleToc": {
+      "chapterList": "@css:#list li",
+      "chapterName": "@css:a@text",
+      "chapterUrl": "@css:a@href",
+      "nextTocUrl": ""
+    },
+    "ruleContent": {
+      "content": "@css:div.con@html",
+      "title": "@css:div.submenu h1@text##.*?>\\s*##",
+      "nextContentUrl": "@css:div.prenext > span:last-child > a@href",
+      "webJs": "",
+      "sourceRegex": "",
+      "replaceRegex": ""
+    }
+  }
+]
