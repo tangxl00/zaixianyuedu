@@ -50,10 +50,11 @@ jobs:
           log "--- archive exit=$rc ---"
 
           if [ "$rc" -eq 0 ]; then
-            APP=$(find build/Build/Products -name "App.app" -type d | head -n 1)
+            APP=$(find build -name "App.app" -type d | head -n 1)
             log "APP=$APP"
             mkdir -p Payload
             cp -R "$APP" Payload/App.app
+            log "copied from: $APP"
             zip -qry App.ipa Payload
             log "IPA created: $(ls -lh App.ipa)"
             cp App.ipa /tmp/ipa-out.ipa
