@@ -240,10 +240,31 @@ button { cursor: pointer; }
 .history-row { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--text); padding: 10px 0; text-align: left; font-size: 13px; }
 .history-row small { color: var(--muted); font-size: 11px; }
 .source-list { padding: 0 16px 14px; }
-.source-item { background: var(--bg); border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; }
+.source-test-btn {
+  width: 100%; border: 1px solid var(--accent); background: transparent; color: var(--accent);
+  border-radius: 8px; padding: 8px; font-size: 12px; margin-bottom: 10px;
+}
+.source-test-btn:disabled { opacity: .5; }
+.source-item { background: var(--bg); border-radius: 8px; padding: 9px 11px; margin-bottom: 7px; }
+.source-item.source-off { opacity: .55; }
+.source-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .source-name { font-size: 13px; font-weight: 600; }
-.source-url { font-size: 11px; color: var(--muted); margin: 3px 0; }
+.source-url { font-size: 10px; color: var(--muted); margin: 3px 0; word-break: break-all; }
 .source-tag { font-size: 10px; color: var(--accent); }
+.source-foot { display: flex; align-items: center; justify-content: space-between; }
+.source-switch {
+  border: 1px solid var(--accent); background: transparent; color: var(--accent);
+  border-radius: 12px; padding: 2px 10px; font-size: 11px; flex: 0 0 auto;
+}
+.source-switch.on { background: var(--accent); color: #fff; }
+.source-latency { font-size: 10px; color: var(--muted); }
+.source-latency.bad { color: #d9534f; }
+.update-versions { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin: 6px 0; }
+.update-arrow { color: var(--accent); }
+.update-new { color: var(--accent); font-weight: 600; }
+.disclaimer-group { margin: 4px 14px 20px; padding: 12px 14px; background: var(--surface); border-radius: 12px; }
+.disclaimer-title { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.disclaimer-text { font-size: 11px; line-height: 1.7; color: var(--muted); margin: 0; }
 
 /* 阅读记录独立页 */
 .history-list-full { padding-top: 6px; }
@@ -286,19 +307,28 @@ button { cursor: pointer; }
   display: flex; height: 100%; width: 100%;
   will-change: transform; transition: transform .28s cubic-bezier(.22,.61,.36,1);
 }
+/* 翻页模式差异化：无/平移/覆盖/仿真/上下各有独立过渡与位移表现 */
 .page-track-none { transition: none; }
-.reader-slide .page-track { transition: transform .24s ease; }
-.reader-cover .page-track { transition: transform .3s cubic-bezier(.4,0,.2,1); }
-.reader-simulate .page-track { transition: transform .32s cubic-bezier(.25,.8,.25,1); }
+.reader-none .page-track { transition: none; }
+.reader-slide .page-track { transition: transform .22s linear; }
+.reader-cover .page-track { transition: transform .38s cubic-bezier(.2,.8,.2,1); }
+.reader-cover .page-sheet { box-shadow: -6px 0 18px rgba(0,0,0,.22); }
+.reader-simulate .page-track { transition: transform .34s cubic-bezier(.25,.8,.25,1); }
+.reader-simulate .page-sheet {
+  transform-origin: left center;
+  box-shadow: 1px 0 6px rgba(0,0,0,.18);
+  backface-visibility: hidden;
+}
+.reader-scroll .page-track { transition: none; }
 .page-sheet {
   flex: 0 0 100vw; width: 100vw; height: 100%; overflow: hidden;
-  padding: calc(46px + var(--safe-top)) 20px calc(24px + var(--safe-bottom));
+  padding: calc(46px + var(--safe-top)) 20px calc(52px + var(--safe-bottom));
 }
-.reader-scroll .page-sheet { overflow-y: auto; }
+.reader-scroll .page-sheet { overflow-y: auto; padding-bottom: calc(52px + var(--safe-bottom)); }
 /* 隐藏测量容器：与正文同宽同 padding，用于按屏切分段落 */
 .page-measure {
   position: absolute; left: 0; top: 0; width: 100vw; visibility: hidden; pointer-events: none;
-  padding: calc(46px + var(--safe-top)) 20px calc(24px + var(--safe-bottom));
+  padding: calc(46px + var(--safe-top)) 20px calc(52px + var(--safe-bottom));
 }
 .article { word-break: break-word; }
 .article p { margin: 0 0 1em; text-indent: 2em; text-align: justify; text-justify: inter-ideograph; }

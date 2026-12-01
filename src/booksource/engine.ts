@@ -76,13 +76,19 @@ function resolveCss(doc: Document, root: Element | Document, selectorWithAttr: s
     selector = selectorWithAttr.slice(0, at)
     attr = selectorWithAttr.slice(at + 1)
   }
-  let els: NodeListOf<Element>
-  try {
-    els = (root as Document).querySelectorAll(selector)
-  } catch (e) {
-    return []
+  // 支持逗号分隔的多个选择器：按顺序合并全部命中，便于多站点结构兜底。
+  const sections = selector.split(',').map(x => x.trim()).filter(Boolean)
+  const values: string[] = []
+  for (const section of sections) {
+    let els: NodeListOf<Element>
+    try {
+      els = (root as Document).querySelectorAll(section)
+    } catch (e) {
+      continue
+    }
+    values.push(...Array.from(els).map(el => getValue(el, attr)))
   }
-  return Array.from(els).map(el => getValue(el, attr))
+  return values
 }
 
 function resolveDefault(doc: Document, root: Element | Document, rule: string): string[] {

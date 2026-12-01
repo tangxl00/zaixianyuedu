@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.5.6** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.5.6/zaixianyuedu-v1.5.6.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.5.6/zaixianyuedu-v1.5.6.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.5.7** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.5.7/zaixianyuedu-v1.5.7.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.5.7/zaixianyuedu-v1.5.7.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -26,20 +26,24 @@
 
 **发现 / 搜索**
 - 玄幻 / 仙侠 / 都市 / 历史 / 军事 / 科幻 / 言情 七个分类
-- 原地输入搜索框、搜索历史、书名 / 作者检索
+- 多书源并发搜索并按书名去重，结果标注来源书源；原地输入搜索框、搜索历史
 - 书籍详情：书名、作者、分类、字数、简介、封面、整本目录
 
 **阅读器**
 - 物理分页左右翻页：左 / 右点击区 + 左滑 / 右滑，越界自动翻章
+- 五种翻页模式可见差异：仿真 / 平移 / 覆盖 / 上下 / 无
 - 点击屏幕中间唤起菜单，返回箭头与菜单同步显隐；菜单唤起后点击任意位置收起
-- 底部菜单仅文字（目录 / 昼夜 / 设置）；页码「x/y 页 · a/b 章」底部常显
-- 字号、行距、主题、亮度、翻页模式、章节倒序、目录定位、正文两端对齐
-- 后 5 章预缓存；进度细化到「第几章第几页」，每次打开自动续读
+- 底部菜单仅文字（目录 / 昼夜 / 设置）；页码与「上一章 / 下一章」底部同排常显，正文不越过该行
+- 设置顺序：亮度 → 字体大小 → 字体选择（黑体 / 宋体 / 楷体 / 仿宋）→ 阅读主题 → 翻页
+- 章节倒序、目录定位、正文两端对齐；后 5 章预缓存
+- 进度细化到「第几章第几页」，每次打开自动续读
 - iOS 刘海 / Home Indicator 与 Android 状态栏安全区适配
 
 **我的**
-- 阅读记录独立页、昼夜模式、书源管理、清理缓存
-- 检查更新：显示当前版本，发现新版后直接跳转对应平台安装包
+- 阅读记录独立页、昼夜模式、清理缓存
+- 书源管理：一键检测各书源延迟，按需启用 / 停用书源（默认启用速读谷与全本小说网，繁体源默认关闭）
+- 检查更新：列出当前版本与最新版本、更新说明，由用户选择「立即更新」或「暂不更新」
+- 页面底部展示免责声明
 
 ## 开发
 
@@ -71,18 +75,27 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 
 ## 内置书源
 
-`src/booksource/suduguu.json` 为 Legado 3.x 书源数组，主源与备用源均指向 **https://www.sudugu520.com**：
+`src/booksource/registry.ts` 为统一书源注册表，内置 5 个书源（Legado 3.x 规则）：
 
-- 搜索 `/i/sor.aspx?key={{key}}`，关键词 **UTF-8** 编码（旧域名 `suduguu.com` 的 GBK 搜索已失效）
-- 列表 `div.container > div.item`、详情 `.itemtxt h1 a`、目录 `#list li`、正文 `div.con`
-- 翻页 `.prenext > span:last-child > a`，末页自动切换为下一章链接
-- 网络策略：直连优先，TLS 异常时回落中转 `RELAY_BASE/api/raw`
+| 书源 | 域名 | 语言 | 默认 |
+|---|---|---|---|
+| 速读谷 | sudugu520.com | 简体 | 启用 |
+| 全本小说网 | quanben.io | 简体 | 启用 |
+| 笔趣阁 | biquge.tw | 繁体转简体 | 停用 |
+| 小说狂人 | czbooks.net | 繁体转简体 | 停用 |
+| 天网小说 | twkan.com | 繁体转简体 | 停用 |
+
+- 搜索并发请求所有启用书源，按「书名 + 作者」去重；繁体源内容经内置 `zh.ts` 转简体展示
+- 速读谷搜索 `/i/sor.aspx?key={{key}}`（UTF-8），列表 `div.container > div.item`、目录 `#list li`、正文 `div.con`、翻页 `.prenext`
+- 全本小说网搜索 `/index.php?c=book&a=search&keywords=`，列表 `div.list2`、目录 `ul.list3 li`、正文 `#content`
+- 书源管理可一键检测延迟并按需启用 / 停用；网络策略为直连优先，TLS 异常时回落中转 `RELAY_BASE/api/raw`
 
 ## 版本记录
 
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.5.7 | 2026-12-01 | 书源管理支持延迟检测与选择性启用，新增全本/笔趣阁/小说狂人/天网四书源并繁体转简体；检查更新改为选择式并加免责声明；阅读器设置重排、新增字体选择与翻页差异化、正文不越过底部按钮行 |
 | v1.5.6 | 2026-12-01 | 阅读器菜单显示章节名、翻章到上一章末页、书架封面补全、页面紧凑化、更新改为选择式确认、目录与正文缓存加速、底部章节切换按钮、我的页精简 |
 | v1.5.5 | 2026-12-01 | 阅读器 8 项体验修复：左右点击/滑动翻页、返回箭头与菜单同步、底部菜单仅文字、页码常显、点击任意处收菜单、返回上一层级、书架三列自适应、章页级进度续读；正文两端对齐 |
 | v1.5.4 | 2026-12-01 | 修复 Android CapacitorHttp base64 未解码导致分类/搜索空列表；书架设置迁移强制三列宫格 |

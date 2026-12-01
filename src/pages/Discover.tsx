@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { explore, type SearchBook } from '../api'
+import { explore, getEnabledSources, type SearchBook } from '../api'
 import { addSearchHistory, clearSearchHistory, loadSearchHistory } from '../store'
 
 const CATEGORIES = [
@@ -84,7 +84,7 @@ export default function Discover() {
       </div>
 
       <div className="category-tabs">
-        <span className="source-label">书源：速读谷</span>
+        <span className="source-label">书源：{getEnabledSources().map(s => s.bookSourceName).join('、') || '未启用'}</span>
         <div className="category-scroll">
           {CATEGORIES.map((c, i) => (
             <button key={c.name} className={i === category ? 'on' : ''} onClick={() => setCategory(i)}>{c.name}</button>

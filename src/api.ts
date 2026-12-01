@@ -1,9 +1,11 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core'
-import builtin from './booksource/suduguu.json'
 import {
   resolveSearchUrl, parseSearch, parseExplore, parseBookInfo, parseToc, parseContent,
   decodeHtml, absoluteUrl, type RuleSet
 } from './booksource/engine'
+import { ALL_SOURCES, sourceForUrl, type BookSource } from './booksource/registry'
+import { toSimplified } from './booksource/zh'
+import { loadSourceEnabled } from './store'
 import { relayRawUrl } from './config'
 
 export interface SearchBook {
@@ -15,6 +17,9 @@ export interface SearchBook {
   intro: string
   coverUrl: string
   bookUrl: string
+  sourceId: string
+  sourceName: string
+  traditional: boolean
 }
 
 export interface BookInfo {
@@ -40,14 +45,42 @@ export interface ContentResult {
   nextUrl: string
 }
 
-const SOURCE = builtin[0] as RuleSet
 const UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36'
 const isNative = Capacitor.isNativePlatform()
 
-// 书籍信息、目录、正文的轻量内存缓存：详情页与阅读器共享，避免重复网络往返。
+// 轻量内存缓存：详情页与阅读器共享，避免重复网络往返。
 const bookCache = new Map<string, BookInfo>()
 const tocCache = new Map<string, { chapters: Chapter[]; nextUrl: string }>()
 export const contentCache = new Map<string, ContentResult>()
+
+// 当前启用的书源：读取一次并缓存，书源管理变更时通过 clearSourceCache 刷新。
+let enabledSourcesCache: BookSource[] | null = null
+
+export function clearSourceCache(): void {
+  enabledSourcesCache = null
+  bookCache.clear()
+  tocCache.clear()
+  contentCache.clear()
+}
+
+export function getEnabledSources(): BookSource[] {
+  if (enabledSourcesCache) return enabledSourcesCache
+  const state = loadSourceEnabled()
+  enabledSourcesCache = ALL_SOURCES.filter(s => {
+    const saved = state[s.id]
+    return saved === undefined ? s.enabledDefault : saved
+  })
+  return enabledSourcesCache
+}
+
+function applyTraditional<T>(obj: T, traditional: boolean): T {
+  if (!traditional) return obj
+  const out = { ...(obj as object) } as Record<string, unknown>
+  for (const k of Object.keys(out)) {
+    if (typeof out[k] === 'string') out[k] = toSimplified(out[k] as string)
+  }
+  return out as T
+}
 
 async function requestViaRelay(url: string, charset: string): Promise<string> {
   const resp = await fetch(relayRawUrl(url, charset), {
@@ -60,8 +93,6 @@ async function requestViaRelay(url: string, charset: string): Promise<string> {
 }
 
 function base64ToArrayBuffer(value: string): ArrayBuffer {
-  // CapacitorHttp 在 Android 上把 responseType:'arraybuffer' 序列化为 base64 字符串，
-  // iOS 上则可能是标准 base64 或带 data: 前缀；这里统一还原成字节。
   const clean = value.replace(/^data:[^,]*,/, '').replace(/\s/g, '')
   const binary = atob(clean)
   const bytes = new Uint8Array(binary.length)
@@ -74,11 +105,11 @@ function looksLikeBase64(value: string): boolean {
   return clean.length > 64 && clean.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(clean)
 }
 
-async function requestDirect(url: string, charset: string): Promise<string> {
+async function requestDirect(url: string, charset: string, referer: string): Promise<string> {
   if (isNative) {
     const resp = await CapacitorHttp.get({
       url,
-      headers: { 'User-Agent': UA, 'Referer': SOURCE.bookSourceUrl + '/' },
+      headers: { 'User-Agent': UA, Referer: referer },
       responseType: 'arraybuffer'
     } as Parameters<typeof CapacitorHttp.get>[0])
     if (resp.status < 200 || resp.status >= 300) throw new Error('HTTP ' + resp.status)
@@ -95,11 +126,10 @@ async function requestDirect(url: string, charset: string): Promise<string> {
   return resp.text()
 }
 
-async function requestHtml(url: string, charset = 'utf-8'): Promise<string> {
-  // 当前站点 www.sudugu520.com 直连稳定（旧站 suduguu.com 已被运营商重置），
-  // 因此优先直连，失败再回退到中转，保证新域名与旧网络环境都可用。
+async function requestHtml(url: string, charset: string, source: RuleSet): Promise<string> {
+  const referer = source.bookSourceUrl + '/'
   try {
-    return await requestDirect(url, charset)
+    return await requestDirect(url, charset, referer)
   } catch (directError) {
     try {
       return await requestViaRelay(url, charset)
@@ -109,45 +139,118 @@ async function requestHtml(url: string, charset = 'utf-8'): Promise<string> {
   }
 }
 
-export const SOURCE_NAME = (builtin[0] as { bookSourceName: string }).bookSourceName
-
-export async function search(key: string): Promise<SearchBook[]> {
-  const target = resolveSearchUrl(SOURCE, key)
-  const html = await requestHtml(target.url, 'utf-8')
-  return parseSearch(html, SOURCE) as unknown as SearchBook[]
+// 书源延迟探测：请求书源首页并计时（毫秒）。失败返回 -1。
+export async function measureSourceLatency(source: BookSource): Promise<number> {
+  const start = Date.now()
+  try {
+    await requestHtml(source.bookSourceUrl + '/', 'utf-8', source)
+    return Date.now() - start
+  } catch {
+    return -1
+  }
 }
 
-export async function explore(url: string): Promise<SearchBook[]> {
-  const full = absoluteUrl(url, SOURCE.bookSourceUrl)
-  const html = await requestHtml(full, 'utf-8')
-  return parseExplore(html, SOURCE) as unknown as SearchBook[]
+export async function search(key: string): Promise<SearchBook[]> {
+  const sources = getEnabledSources()
+  const results = await Promise.allSettled(sources.map(async source => {
+    const target = resolveSearchUrl(source, key)
+    const html = await requestHtml(target.url, target.charset, source)
+    const list = parseSearch(html, source) as unknown as Record<string, string>[]
+    return list.map(item => applyTraditional({
+      ...item,
+      sourceId: source.id,
+      sourceName: source.bookSourceName,
+      traditional: !!source.traditional
+    }, !!source.traditional)) as unknown as SearchBook[]
+  }))
+  const merged: SearchBook[] = []
+  const seen = new Set<string>()
+  for (const r of results) {
+    if (r.status !== 'fulfilled') continue
+    for (const b of r.value) {
+      const dedupe = b.name.trim() + '|' + b.author.trim()
+      if (!b.name || seen.has(dedupe)) continue
+      seen.add(dedupe)
+      merged.push(b)
+    }
+  }
+  return merged
+}
+
+export async function explore(groupUrl: string): Promise<SearchBook[]> {
+  const sources = getEnabledSources()
+  const results = await Promise.allSettled(sources.map(async source => {
+    // groupUrl 可能是速读谷分类路径，按文件名匹配其他源的同名分类。
+    let target = groupUrl
+    const name = SOURCE_CATEGORY_NAME(groupUrl)
+    const matched = source.exploreGroups?.find(g => g.name === name)
+    if (matched) target = matched.url
+    const full = absoluteUrl(target, source.bookSourceUrl)
+    const html = await requestHtml(full, 'utf-8', source)
+    const list = parseExplore(html, source) as unknown as Record<string, string>[]
+    return list.map(item => applyTraditional({
+      ...item,
+      sourceId: source.id,
+      sourceName: source.bookSourceName,
+      traditional: !!source.traditional
+    }, !!source.traditional)) as unknown as SearchBook[]
+  }))
+  const merged: SearchBook[] = []
+  const seen = new Set<string>()
+  for (const r of results) {
+    if (r.status !== 'fulfilled') continue
+    for (const b of r.value) {
+      const dedupe = b.name.trim() + '|' + b.author.trim()
+      if (!b.name || seen.has(dedupe)) continue
+      seen.add(dedupe)
+      merged.push(b)
+    }
+  }
+  return merged
+}
+
+function SOURCE_CATEGORY_NAME(path: string): string {
+  const map: Record<string, string> = {
+    xuanhuan: '玄幻', xianxia: '仙侠', dushi: '都市', lishi: '历史',
+    junshi: '军事', kehuan: '科幻', yanqing: '言情'
+  }
+  const m = path.match(/([a-z]+)/i)
+  return m ? (map[m[1]] || '') : ''
 }
 
 export async function getBook(url: string): Promise<BookInfo> {
-  const full = absoluteUrl(url, SOURCE.bookSourceUrl)
+  const source = sourceForUrl(url)
+  const full = absoluteUrl(url, source.bookSourceUrl)
   const cached = bookCache.get(full)
   if (cached) return cached
-  const html = await requestHtml(full, 'utf-8')
-  const info = parseBookInfo(html, SOURCE, full) as unknown as BookInfo
-  bookCache.set(full, info)
-  return info
+  const html = await requestHtml(full, 'utf-8', source)
+  const info = parseBookInfo(html, source, full) as unknown as BookInfo
+  const final = applyTraditional(info, !!source.traditional) as BookInfo
+  bookCache.set(full, final)
+  return final
 }
 
 export async function getToc(url: string): Promise<{ chapters: Chapter[]; nextUrl: string }> {
-  const full = absoluteUrl(url, SOURCE.bookSourceUrl)
+  const source = sourceForUrl(url)
+  const full = absoluteUrl(url, source.bookSourceUrl)
   const cached = tocCache.get(full)
   if (cached) return cached
-  const html = await requestHtml(full, 'utf-8')
-  const r = parseToc(html, SOURCE, full)
-  const result = { chapters: r.chapters as unknown as Chapter[], nextUrl: r.nextUrl }
+  const html = await requestHtml(full, 'utf-8', source)
+  const r = parseToc(html, source, full)
+  const result = {
+    chapters: r.chapters.map(c => applyTraditional(c as unknown as Chapter, !!source.traditional)) as Chapter[],
+    nextUrl: r.nextUrl
+  }
   tocCache.set(full, result)
   return result
 }
 
 export async function getContent(url: string): Promise<ContentResult> {
-  const full = absoluteUrl(url, SOURCE.bookSourceUrl)
-  const html = await requestHtml(full, 'utf-8')
-  return parseContent(html, SOURCE, full)
+  const source = sourceForUrl(url)
+  const full = absoluteUrl(url, source.bookSourceUrl)
+  const html = await requestHtml(full, 'utf-8', source)
+  const r = parseContent(html, source, full)
+  return applyTraditional(r, !!source.traditional) as ContentResult
 }
 
 export async function getContentChain(firstUrl: string, maxPages = 5): Promise<ContentResult> {
@@ -168,12 +271,12 @@ export async function getContentChain(firstUrl: string, maxPages = 5): Promise<C
   return result
 }
 
-// 详情页点开阅读前后台预取正文，打开阅读器时直接命中缓存。
 export function prefetchContent(url: string): void {
   if (url && !contentCache.has(url)) void getContentChain(url).catch(() => {})
 }
 
-// 书架中历史书籍缺少封面时，从书源重新解析并回填。
 export async function fetchCover(url: string): Promise<string> {
   try { return (await getBook(url)).coverUrl || '' } catch { return '' }
 }
+
+export const SOURCE_NAMES = ALL_SOURCES.map(s => s.bookSourceName)

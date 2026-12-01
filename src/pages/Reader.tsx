@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { contentCache, getContentChain, getToc, type Chapter, type ContentResult } from '../api'
-import { addToShelf, loadSettings, loadShelf, saveSettings, updateProgress, type PageMode, type Settings, type ThemeName } from '../store'
+import { addToShelf, loadSettings, loadShelf, saveSettings, updateProgress, type FontName, type PageMode, type Settings, type ThemeName } from '../store'
 
 interface LocalChapter extends Chapter {
   content?: string
@@ -38,6 +38,18 @@ const THEMES: { key: ThemeName; label: string; bg: string; fg: string }[] = [
   { key: 'pink', label: '粉色', bg: '#f8e8ef', fg: '#59333f' },
   { key: 'white', label: '白色', bg: '#ffffff', fg: '#222222' },
   { key: 'night', label: '夜间', bg: '#1b1d22', fg: '#c9cdd4' }
+]
+
+const FONTS: { key: FontName; label: string; css: string }[] = [
+  { key: 'sans', label: '黑体', css: '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif' },
+  { key: 'serif', label: '宋体', css: '"Songti SC", "SimSun", "Noto Serif CJK SC", serif' },
+  { key: 'kai', label: '楷体', css: '"Kaiti SC", "STKaiti", "KaiTi", serif' },
+  { key: 'fangsong', label: '仿宋', css: '"FangSong", "STFangsong", serif' }
+]
+
+const PAGE_MODES: { key: PageMode; label: string }[] = [
+  { key: 'simulate', label: '仿真' }, { key: 'slide', label: '平移' },
+  { key: 'cover', label: '覆盖' }, { key: 'scroll', label: '上下' }, { key: 'none', label: '无' }
 ]
 
 export default function Reader() {
@@ -169,6 +181,8 @@ export default function Reader() {
   useLayoutEffect(() => {
     const vp = viewportRef.current
     if (!vp) return
+    // measure 容器与 page-sheet 同 padding（顶部 46px、底部 52px 已避开按钮行），
+    // 因此以完整 clientHeight 作为分页阈值即可保证文字不越过底部按钮行。
     const measure = () => setViewport({ w: vp.clientWidth, h: vp.clientHeight })
     measure()
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
@@ -214,7 +228,7 @@ export default function Reader() {
     } else {
       setPage(p => Math.min(p, result.length - 1))
     }
-  }, [data, viewport.h, viewport.w, isScrollMode, settings.fontSize, settings.lineHeight, bookUrl, idx])
+  }, [data, viewport.h, viewport.w, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, bookUrl, idx])
 
   const displayPages = useMemo(() => (isScrollMode ? (data ? [data.content] : []) : pages), [isScrollMode, data, pages])
   const pageCount = displayPages.length
@@ -305,9 +319,15 @@ export default function Reader() {
   }
 
   const theme = useMemo(() => THEMES.find(t => t.key === settings.theme) || THEMES[0], [settings.theme])
-  const pageClass = 'reader reader-' + settings.pageMode
+  const fontCss = FONTS.find(f => f.key === settings.fontName)?.css || FONTS[1].css
+  const pageClass = 'reader reader-' + settings.pageMode + ' font-' + settings.fontName
   const tocItems = settings.invertChapter ? [...chapters].reverse() : chapters
-  const trackTransform = isScrollMode ? 'none' : `translateX(-${page * 100}vw)`
+  // 不同翻页模式采用不同的轨道位移语义，形成可见差异。
+  const trackTransform = isScrollMode
+    ? 'none'
+    : settings.pageMode === 'cover'
+      ? `translateX(-${page * 22}vw)`
+      : `translateX(-${page * 100}vw)`
 
   // 菜单（顶部返回 + 底部菜单）唤起时，点击屏幕任意位置先收起菜单，不触发翻页。
   function handleTap(zone: 'left' | 'center' | 'right') {
@@ -339,14 +359,14 @@ export default function Reader() {
         style={{ transform: trackTransform, WebkitTransform: trackTransform }}
       >
         {displayPages.map((html, i) => (
-          <div className="page-sheet" key={i} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight }}>
+          <div className="page-sheet" key={i} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, fontFamily: fontCss }}>
             <article className="article" dangerouslySetInnerHTML={{ __html: html }} />
           </div>
         ))}
       </div>
 
       {/* 隐藏测量容器：与正文同宽同 padding，用于按屏切分段落 */}
-      <div className="page-measure" ref={measureRef} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight }} />
+      <div className="page-measure" ref={measureRef} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, fontFamily: fontCss }} />
 
       <div className="page-tap page-tap-left" onClick={() => handleTap('left')} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="上一页" />
       <div className="page-tap page-tap-center" onClick={() => handleTap('center')} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="显示或隐藏控制栏" />
@@ -395,16 +415,25 @@ export default function Reader() {
                 <button onClick={() => patch({ brightness: 1 })}>常亮</button>
               </div>
               <div className="set-line">
-                <span>字体</span>
+                <span>字号</span>
                 <button onClick={() => patch({ fontSize: Math.max(14, settings.fontSize - 1) })}>A-</button>
                 <b>{settings.fontSize}</b>
                 <button onClick={() => patch({ fontSize: Math.min(34, settings.fontSize + 1) })}>A+</button>
-                <button onClick={() => setPanel('theme')}>阅读主题</button>
+              </div>
+              <div className="set-line">
+                <span>字体</span>
+                {FONTS.map(f => (
+                  <button key={f.key} className={settings.fontName === f.key ? 'on' : ''} onClick={() => patch({ fontName: f.key })}>{f.label}</button>
+                ))}
+              </div>
+              <div className="set-line">
+                <span>主题</span>
+                <button className="on" onClick={() => setPanel('theme')}>阅读主题</button>
               </div>
               <div className="set-line">
                 <span>翻页</span>
-                {([['simulate', '仿真'], ['slide', '平移'], ['cover', '覆盖'], ['scroll', '上下'], ['none', '无']] as [PageMode, string][]).map(([k, label]) => (
-                  <button key={k} className={settings.pageMode === k ? 'on' : ''} onClick={() => patch({ pageMode: k })}>{label}</button>
+                {PAGE_MODES.map(m => (
+                  <button key={m.key} className={settings.pageMode === m.key ? 'on' : ''} onClick={() => patch({ pageMode: m.key })}>{m.label}</button>
                 ))}
               </div>
             </div>

@@ -16,17 +16,20 @@ export interface ShelfBook {
 }
 
 const SHELF_KEY = 'zyyue.shelf.v1'
-const SETTINGS_KEY = 'zyyue.settings.v3'
-const LEGACY_SETTINGS_KEY = 'zyyue.settings.v2'
+const SETTINGS_KEY = 'zyyue.settings.v4'
+const LEGACY_SETTINGS_KEY = 'zyyue.settings.v3'
+const SOURCES_KEY = 'zyyue.sources.v1'
 const SEARCH_HISTORY_KEY = 'zyyue.searchHistory.v1'
 const READ_HISTORY_KEY = 'zyyue.readHistory.v1'
 
 export type PageMode = 'simulate' | 'slide' | 'cover' | 'scroll' | 'none'
 export type ThemeName = 'paper' | 'sepia' | 'night' | 'green' | 'blue' | 'pink' | 'white'
+export type FontName = 'sans' | 'serif' | 'kai' | 'fangsong'
 
 export interface Settings {
   fontSize: number
   lineHeight: number
+  fontName: FontName
   theme: ThemeName
   invertChapter: boolean
   brightness: number
@@ -40,6 +43,7 @@ export interface Settings {
 export const defaultSettings: Settings = {
   fontSize: 18,
   lineHeight: 1.8,
+  fontName: 'serif',
   theme: 'sepia',
   invertChapter: false,
   brightness: 1,
@@ -140,6 +144,15 @@ export function updateProgress(url: string, chapter: Chapter, progress: number, 
     progress,
     page
   })
+}
+
+// 书源启用状态：id -> enabled。未配置的源使用 registry 的 enabledDefault。
+export function loadSourceEnabled(): Record<string, boolean> {
+  return readJSON<Record<string, boolean>>(SOURCES_KEY, {})
+}
+
+export function saveSourceEnabled(map: Record<string, boolean>): void {
+  localStorage.setItem(SOURCES_KEY, JSON.stringify(map))
 }
 
 export function loadSettings(): Settings {

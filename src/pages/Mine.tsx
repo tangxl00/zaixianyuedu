@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import builtin from '../booksource/suduguu.json'
+import { ALL_SOURCES } from '../booksource/registry'
+import { clearSourceCache, getEnabledSources, measureSourceLatency } from '../api'
 import {
   APP_VERSION, checkUpdate, openPlatformDownload, pickPlatformAsset,
   type ReleaseInfo
 } from '../update'
 import {
-  clearCache, clearReadHistory, loadReadHistory, loadSettings, saveSettings,
-  type ReadRecord
+  clearCache, clearReadHistory, loadReadHistory, loadSettings, loadSourceEnabled,
+  saveSettings, saveSourceEnabled, type ReadRecord
 } from '../store'
 
 export default function Mine() {
@@ -18,9 +19,35 @@ export default function Mine() {
   const [checking, setChecking] = useState(false)
   const [updateInfo, setUpdateInfo] = useState<{ hasUpdate: boolean; release: ReleaseInfo } | null>(null)
   const [updateMsg, setUpdateMsg] = useState('')
+  const [sourceState, setSourceState] = useState<Record<string, boolean>>(() => loadSourceEnabled())
+  const [latency, setLatency] = useState<Record<string, number>>({})
+  const [testing, setTesting] = useState(false)
   const nav = useNavigate()
 
   useEffect(() => { setRecords(loadReadHistory()) }, [])
+
+  const isSourceOn = (id: string) => {
+    const s = ALL_SOURCES.find(x => x.id === id)
+    const saved = sourceState[id]
+    return saved === undefined ? !!s?.enabledDefault : saved
+  }
+
+  function toggleSource(id: string) {
+    const next = { ...sourceState, [id]: !isSourceOn(id) }
+    setSourceState(next)
+    saveSourceEnabled(next)
+    clearSourceCache()
+  }
+
+  async function testSources() {
+    setTesting(true)
+    const results: Record<string, number> = {}
+    await Promise.all(ALL_SOURCES.map(async s => {
+      results[s.id] = await measureSourceLatency(s)
+    }))
+    setLatency(results)
+    setTesting(false)
+  }
 
   async function onCheckUpdate() {
     setChecking(true)
@@ -86,17 +113,34 @@ export default function Mine() {
           <span className="row-ico">◐</span><span>昼夜模式</span><span className="row-count">{night ? '夜间' : '日间'}</span><span className="row-switch">{night ? '●' : '○'}</span>
         </button>
         <button className="mine-row" onClick={() => setSourceOpen(!sourceOpen)}>
-          <span className="row-ico">⛁</span><span>书源管理</span><span className="row-count">{builtin.length} 个</span><span className="row-arrow">›</span>
+          <span className="row-ico">⛁</span><span>书源管理</span><span className="row-count">{getEnabledSources().length}/{ALL_SOURCES.length} 启用</span><span className="row-arrow">›</span>
         </button>
         {sourceOpen && (
           <div className="source-list">
-            {builtin.map((s, i) => (
-              <div className="source-item" key={i}>
-                <div className="source-name">{s.bookSourceName}</div>
-                <div className="source-url">{s.bookSourceUrl}</div>
-                <div className="source-tag">内置 · 已启用</div>
-              </div>
-            ))}
+            <button className="source-test-btn" onClick={testSources} disabled={testing}>
+              {testing ? '检测中…' : '检测书源延迟'}
+            </button>
+            {ALL_SOURCES.map(s => {
+              const on = isSourceOn(s.id)
+              const ms = latency[s.id]
+              return (
+                <div className={`source-item ${on ? '' : 'source-off'}`} key={s.id}>
+                  <div className="source-head">
+                    <div className="source-name">{s.bookSourceName}{s.traditional ? ' · 繁体转简体' : ''}</div>
+                    <button className={`source-switch ${on ? 'on' : ''}`} onClick={() => toggleSource(s.id)} aria-label="启用或禁用书源">
+                      {on ? '启用' : '停用'}
+                    </button>
+                  </div>
+                  <div className="source-url">{s.bookSourceUrl}</div>
+                  <div className="source-foot">
+                    <span className="source-tag">内置 · {on ? '使用中' : '已停用'}</span>
+                    <span className={`source-latency ${ms !== undefined && ms < 0 ? 'bad' : ''}`}>
+                      {ms === undefined ? '未检测' : ms < 0 ? '不可达' : ms + ' ms'}
+                    </span>
+                  </div>
+                </div>
+              )
+            })}
           </div>
         )}
         <button className="mine-row" onClick={doClear}>
@@ -118,7 +162,12 @@ export default function Mine() {
           <div className="update-panel">
             {updateInfo.hasUpdate ? (
               <>
-                <div className="update-panel-title">发现新版本 v{updateInfo.release.version}（当前 v{APP_VERSION}）</div>
+                <div className="update-panel-title">发现新版本 v{updateInfo.release.version}</div>
+                <div className="update-versions">
+                  <span>当前版本 v{APP_VERSION}</span>
+                  <span className="update-arrow">→</span>
+                  <span className="update-new">最新版本 v{updateInfo.release.version}</span>
+                </div>
                 <div className="update-panel-body">{updateInfo.release.body}</div>
                 <div className="update-actions">
                   <button className="update-btn" onClick={doUpdate}>
@@ -128,11 +177,20 @@ export default function Mine() {
                 </div>
               </>
             ) : (
-              <div className="update-ok">已是最新版本</div>
+              <div className="update-ok">已是最新版本 v{APP_VERSION}</div>
             )}
           </div>
         )}
         {updateMsg && <div className="update-msg">{updateMsg}</div>}
+      </div>
+
+      <div className="disclaimer-group">
+        <div className="disclaimer-title">免责声明</div>
+        <p className="disclaimer-text">
+          本应用为阅读辅助工具，仅聚合展示第三方书源站点的公开内容，不上传、不存储任何作品数据，
+          内容版权归原作者及版权方所有。请在所在法律法规允许范围内使用，并支持正版阅读。
+          因使用本应用产生的任何后果由使用者自行承担。
+        </p>
       </div>
     </section>
   )
