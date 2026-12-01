@@ -94,6 +94,30 @@ button { cursor: pointer; }
 .shelf-actions { display: flex; gap: 6px; }
 .shelf-actions .btn { flex: 1; padding: 6px 3px; font-size: 11px; }
 
+/* 列表模式：书籍名前仅显示小缩略图 */
+.shelf-list { gap: 8px; }
+.shelf-card.list-card {
+  display: grid; grid-template-columns: 46px 1fr; grid-template-rows: auto auto;
+  column-gap: 11px; row-gap: 8px; align-items: start; padding: 10px;
+}
+.shelf-card.list-card .cover {
+  width: 46px; height: 62px; aspect-ratio: auto; border-radius: 5px; font-size: 18px; grid-row: 1;
+}
+.shelf-card.list-card .shelf-meta { grid-column: 2; grid-row: 1; margin: 0; min-width: 0; }
+.shelf-card.list-card .shelf-name { font-size: 14px; }
+.shelf-card.list-card .shelf-actions { grid-column: 1 / -1; grid-row: 2; }
+.shelf-card.list-card .shelf-actions .btn { padding: 7px 3px; font-size: 12px; }
+
+/* 排序选项 */
+.sort-option {
+  width: 100%; display: flex; align-items: center; gap: 12px; border: 0;
+  background: transparent; color: var(--text); padding: 14px 16px;
+  font-size: 14px; text-align: left; border-bottom: 1px solid var(--line);
+}
+.sort-option span:first-child { width: 22px; font-size: 17px; color: var(--accent); }
+.sort-option i { margin-left: auto; color: var(--accent); font-style: normal; font-size: 16px; }
+.sort-option.on { color: var(--accent); font-weight: 600; }
+
 /* 弹出菜单 */
 .menu-mask { position: fixed; inset: 0; z-index: 30; }
 .pop-menu {
@@ -199,19 +223,44 @@ button { cursor: pointer; }
 .source-url { font-size: 11px; color: var(--muted); margin: 3px 0; }
 .source-tag { font-size: 10px; color: var(--accent); }
 
-/* 阅读器 */
-.reader { min-height: 100vh; padding: 0 20px 90px; }
-.reader-top { display: flex; align-items: center; gap: 8px; height: 48px; position: sticky; top: 0; z-index: 10; }
-.reader-top-title { flex: 1; text-align: center; font-size: 14px; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.article-area { min-height: 60vh; }
-.article { word-break: break-word; padding: 12px 0 30px; }
+/* 阅读记录独立页 */
+.history-list-full { padding-top: 6px; }
+.history-full-row {
+  width: 100%; display: flex; align-items: center; gap: 12px; text-align: left;
+  border: 0; border-bottom: 1px solid var(--line); background: var(--surface);
+  color: var(--text); padding: 14px 12px; border-radius: 8px; margin-bottom: 8px;
+}
+.hfr-main { flex: 1; min-width: 0; }
+.hfr-book { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hfr-chapter { font-size: 12px; color: var(--muted); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hfr-side { text-align: right; flex: 0 0 auto; }
+.hfr-time { font-size: 10px; color: var(--muted); }
+.hfr-progress { font-size: 12px; color: var(--accent); margin-top: 4px; }
+
+/* 阅读器：整屏自适应分页 */
+.reader { position: fixed; inset: 0; overflow: hidden; padding: 0; }
+.reader-top { display: flex; align-items: center; gap: 8px; height: 48px; }
+.reader-top-floating {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 30;
+  padding: 0 16px; background: rgba(0,0,0,.06);
+}
+.reader-top-page { flex: 1; text-align: center; font-size: 12px; opacity: .7; }
+.reader-message { position: fixed; left: 0; right: 0; top: 60px; z-index: 22; margin: 0 auto; max-width: 80%; }
+.page-inner {
+  position: absolute; top: 0; left: 0; right: 0; padding: 46px 20px 24px;
+  will-change: transform; transition: transform .18s ease;
+}
+.reader-slide .page-inner, .reader-cover .page-inner { transition: transform .26s ease; }
+.reader-none .page-inner { transition: none; }
+.article { word-break: break-word; }
 .article p { margin: 0 0 1em; text-indent: 2em; }
-.reader-progress { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 18px 0 30px; font-size: 12px; opacity: .8; }
-.reader-progress button { border: 1px solid currentColor; background: transparent; color: inherit; border-radius: 16px; padding: 7px 16px; font-size: 12px; opacity: .75; }
-.reader-progress button:disabled { opacity: .25; }
+.page-tap { position: fixed; top: 0; bottom: 0; z-index: 5; }
+.page-tap-left { left: 0; width: 32%; }
+.page-tap-center { left: 32%; width: 36%; }
+.page-tap-right { right: 0; width: 32%; }
 
 .reader-chrome { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; background: rgba(40,36,30,.92); color: #f4ecdd; border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); }
-.chrome-bar { display: grid; grid-template-columns: repeat(4, 1fr); padding: 10px 6px 8px; }
+.chrome-bar { display: grid; grid-template-columns: repeat(3, 1fr); padding: 10px 6px 8px; }
 .chrome-bar button { border: 0; background: transparent; color: inherit; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; opacity: .85; }
 .chrome-bar button span { font-size: 21px; }
 .chrome-bar button.on { color: #7ed67f; opacity: 1; }

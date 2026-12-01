@@ -6,8 +6,8 @@ export default function Shelf() {
   const [books, setBooks] = useState<ShelfBook[]>([])
   const [settings, setSettings] = useState<Settings>(() => loadSettings())
   const [menuOpen, setMenuOpen] = useState(false)
+  const [sortOpen, setSortOpen] = useState(false)
   const [layoutOpen, setLayoutOpen] = useState(false)
-  const [sortBy, setSortBy] = useState<'added' | 'name'>('added')
   const fileRef = useRef<HTMLInputElement>(null)
   const nav = useNavigate()
 
@@ -17,20 +17,15 @@ export default function Shelf() {
     const next = { ...settings, ...p }
     setSettings(next)
     saveSettings(next)
+    window.dispatchEvent(new Event('zyyue-settings'))
   }
 
-  function doSort(mode: typeof sortBy) {
-    setSortBy(mode)
+  function doSort(mode: Settings['sortBy']) {
+    patch({ sortBy: mode })
     const sorted = [...loadShelf()].sort((a, b) => mode === 'name' ? a.name.localeCompare(b.name, 'zh-CN') : b.addedAt - a.addedAt)
     setBooks(sorted)
     saveShelf(sorted)
-    setMenuOpen(false)
-  }
-
-  function tidy() {
-    const sorted = [...loadShelf()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
-    setBooks(sorted)
-    saveShelf(sorted)
+    setSortOpen(false)
     setMenuOpen(false)
   }
 
@@ -53,15 +48,14 @@ export default function Shelf() {
     setMenuOpen(false)
   }
 
-  const cols = settings.shelfMode === 'list' ? 1 : Math.max(2, Math.min(5, settings.columns))
+  const isList = settings.shelfMode === 'list'
+  const cols = isList ? 1 : Math.max(2, Math.min(5, settings.columns))
+  const openRead = (b: ShelfBook) => nav('/read?url=' + encodeURIComponent(b.lastReadUrl || b.url) + '&book=' + encodeURIComponent(b.url))
 
   return (
     <section className="page shelf-page">
       <div className="mobile-head">
-        <div className="head-left">
-          <button className="icon-btn" title="搜索" onClick={() => nav('/discover')}>⌕</button>
-          <button className="icon-btn" title="阅读记录" onClick={() => nav('/mine')}>◷</button>
-        </div>
+        <div className="head-left" />
         <div className="head-title">书架</div>
         <div className="head-right">
           <button className="icon-btn" title="菜单" onClick={() => setMenuOpen(!menuOpen)}>☰</button>
@@ -71,8 +65,7 @@ export default function Shelf() {
               <div className="pop-menu">
                 <button onClick={() => { setLayoutOpen(true); setMenuOpen(false) }}><span>⚙</span>书架设置</button>
                 <button onClick={() => fileRef.current?.click()}><span>↥</span>本地导入</button>
-                <button onClick={tidy}><span>✎</span>书架整理</button>
-                <button onClick={() => doSort(sortBy === 'name' ? 'added' : 'name')}><span>☰</span>书架排序</button>
+                <button onClick={() => { setSortOpen(true); setMenuOpen(false) }}><span>☰</span>书架排序</button>
               </div>
             </>
           )}
@@ -88,10 +81,10 @@ export default function Shelf() {
           <button className="btn primary" onClick={() => nav('/discover')}>去发现</button>
         </div>
       ) : (
-        <div className="shelf-grid" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
+        <div className={'shelf-grid' + (isList ? ' shelf-list' : '')} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
           {books.map(b => (
-            <div className="shelf-card" key={b.url}>
-              <div className="cover" onClick={() => nav('/read?url=' + encodeURIComponent(b.lastReadUrl || b.url) + '&book=' + encodeURIComponent(b.url))}>
+            <div className={'shelf-card' + (isList ? ' list-card' : '')} key={b.url}>
+              <div className="cover" onClick={() => openRead(b)}>
                 {b.coverUrl ? <img src={b.coverUrl} alt={b.name} /> : <span>{b.name.slice(0, 1)}</span>}
                 {b.progress > 0 && <i className="cover-progress">{b.progress.toFixed(1)}%</i>}
               </div>
@@ -102,13 +95,28 @@ export default function Shelf() {
                 <div className="shelf-last">{b.lastReadName ? '读到：' + b.lastReadName : '尚未开始阅读'}</div>
               </div>
               <div className="shelf-actions">
-                <button className="btn" onClick={() => nav('/read?url=' + encodeURIComponent(b.lastReadUrl || b.url) + '&book=' + encodeURIComponent(b.url))}>
+                <button className="btn" onClick={() => openRead(b)}>
                   {b.lastReadUrl ? '继续阅读' : '开始阅读'}
                 </button>
                 <button className="btn ghost danger" onClick={() => setBooks(removeFromShelf(b.url))}>移除</button>
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {sortOpen && (
+        <div className="sheet-mask" onClick={() => setSortOpen(false)}>
+          <div className="bottom-sheet" onClick={e => e.stopPropagation()}>
+            <div className="sheet-title">书架排序</div>
+            <button className={'sort-option' + (settings.sortBy === 'added' ? ' on' : '')} onClick={() => doSort('added')}>
+              <span>◷</span><span>按添加时间</span>{settings.sortBy === 'added' && <i>✓</i>}
+            </button>
+            <button className={'sort-option' + (settings.sortBy === 'name' ? ' on' : '')} onClick={() => doSort('name')}>
+              <span>Ａ</span><span>按书名排序</span>{settings.sortBy === 'name' && <i>✓</i>}
+            </button>
+            <button className="btn primary sheet-done" onClick={() => setSortOpen(false)}>取消</button>
+          </div>
         </div>
       )}
 
@@ -121,12 +129,6 @@ export default function Shelf() {
               <div className="seg">
                 <button className={settings.shelfMode === 'grid' ? 'on' : ''} onClick={() => patch({ shelfMode: 'grid' })}>宫格模式</button>
                 <button className={settings.shelfMode === 'list' ? 'on' : ''} onClick={() => patch({ shelfMode: 'list' })}>列表模式</button>
-              </div>
-            </div>
-            <div className="setting-row">
-              <span>列数</span>
-              <div className="seg">
-                {[2, 3, 4, 5].map(n => <button key={n} className={settings.columns === n ? 'on' : ''} onClick={() => patch({ columns: n })}>{n}列</button>)}
               </div>
             </div>
             <button className="btn primary sheet-done" onClick={() => setLayoutOpen(false)}>完成</button>

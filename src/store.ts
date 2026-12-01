@@ -31,6 +31,7 @@ export interface Settings {
   globalNight: boolean
   shelfMode: 'grid' | 'list'
   columns: number
+  sortBy: 'added' | 'name'
 }
 
 export const defaultSettings: Settings = {
@@ -42,7 +43,8 @@ export const defaultSettings: Settings = {
   pageMode: 'simulate',
   globalNight: false,
   shelfMode: 'grid',
-  columns: 3
+  columns: 3,
+  sortBy: 'added'
 }
 
 export interface ReadRecord {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getContentChain, getToc, type Chapter, type ContentResult } from '../api'
 import { loadSettings, loadShelf, saveSettings, updateProgress, type PageMode, type Settings, type ThemeName } from '../store'
@@ -6,6 +6,9 @@ import { loadSettings, loadShelf, saveSettings, updateProgress, type PageMode, t
 interface LocalChapter extends Chapter {
   content?: string
 }
+
+// 章节正文缓存：当前章后面的 5 章会被预取，翻章时直接命中，避免等待网络。
+const contentCache = new Map<string, ContentResult>()
 
 function parseLocalChapters(text: string, base: string): LocalChapter[] {
   const lines = text.replace(/\r/g, '').split('\n')
@@ -29,11 +32,6 @@ function parseLocalChapters(text: string, base: string): LocalChapter[] {
   flush()
   if (!chapters.length) chapters.push({ chapterName: '正文', chapterUrl: base + '#0', content: text })
   return chapters
-}
-
-function htmlToText(html: string): string {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  return (doc.body.textContent || '').replace(/\s+/g, ' ').trim()
 }
 
 const THEMES: { key: ThemeName; label: string; bg: string; fg: string }[] = [
@@ -61,8 +59,14 @@ export default function Reader() {
   const [settings, setSettings] = useState<Settings>(() => loadSettings())
   const [chrome, setChrome] = useState(false)
   const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme'>('none')
-  const [speaking, setSpeaking] = useState(false)
-  const rootRef = useRef<HTMLDivElement>(null)
+
+  // 屏幕自适应分页：按可视区域高度切页，内容超出自动增加页数。
+  const [pageCount, setPageCount] = useState(1)
+  const [page, setPage] = useState(0)
+  const [pageHeight, setPageHeight] = useState(0)
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const innerRef = useRef<HTMLDivElement>(null)
+  const tocRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!bookUrl) return
@@ -84,6 +88,7 @@ export default function Reader() {
     let alive = true
     setLoading(true)
     setError('')
+    setPage(0)
     if (isLocal) {
       const local = current as LocalChapter | undefined
       const html = (local?.content || '').split('\n').filter(Boolean).map(l => '<p>' + l + '</p>').join('')
@@ -91,9 +96,17 @@ export default function Reader() {
       setLoading(false)
       return
     }
+    const cached = contentCache.get(targetUrl)
+    if (cached) {
+      setData(cached)
+      if (bookUrl && current) updateProgress(bookUrl, current, chapters.length ? ((idx + 1) / chapters.length) * 100 : 0)
+      setLoading(false)
+      return
+    }
     void getContentChain(targetUrl)
       .then(d => {
         if (!alive) return
+        contentCache.set(targetUrl, d)
         setData(d)
         if (bookUrl && current) updateProgress(bookUrl, current, chapters.length ? ((idx + 1) / chapters.length) * 100 : 0)
       })
@@ -102,13 +115,83 @@ export default function Reader() {
     return () => { alive = false }
   }, [targetUrl, bookUrl, current, chapters.length, idx, isLocal])
 
+  // 预缓存当前章之后的 5 章，延迟发起以免与当前章抢占网络。
+  useEffect(() => {
+    if (isLocal || chapters.length === 0) return
+    let alive = true
+    const targets = chapters.slice(idx + 1, idx + 6).filter(c => !contentCache.has(c.chapterUrl))
+    if (!targets.length) return
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        for (const c of targets) {
+          if (!alive) break
+          try {
+            const d = await getContentChain(c.chapterUrl)
+            if (alive) contentCache.set(c.chapterUrl, d)
+          } catch {
+            // 预取失败不影响当前阅读，翻章时会重新请求。
+          }
+        }
+      })()
+    }, 350)
+    return () => { alive = false; window.clearTimeout(timer) }
+  }, [idx, chapters, isLocal])
+
+  useLayoutEffect(() => {
+    const vp = viewportRef.current
+    const inner = innerRef.current
+    if (!vp || !inner) return
+    const measure = () => {
+      const h = vp.clientHeight
+      if (!h) return
+      const total = inner.scrollHeight
+      const count = Math.max(1, Math.ceil(total / h))
+      setPageHeight(h)
+      setPageCount(count)
+      setPage(p => Math.min(p, count - 1))
+    }
+    measure()
+    const raf = window.requestAnimationFrame(measure)
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
+    ro?.observe(vp)
+    ro?.observe(inner)
+    window.addEventListener('resize', measure)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      ro?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [data, settings.fontSize, settings.lineHeight, pageCount])
+
   const go = useCallback((next: number) => {
     if (next < 0 || next >= chapters.length) return
     setIdx(next)
     setData(null)
     setPanel('none')
-    window.scrollTo({ top: 0 })
+    setPage(0)
   }, [chapters.length])
+
+  // 左区上一页，右区下一页；到本章末页自动翻到下一章。
+  const turn = useCallback((dir: -1 | 1) => {
+    if (dir === 1) {
+      if (page < pageCount - 1) setPage(p => p + 1)
+      else go(idx + 1)
+    } else {
+      if (page > 0) setPage(p => p - 1)
+      else go(idx - 1)
+    }
+  }, [page, pageCount, idx, go])
+
+  // 打开目录时自动定位到当前章节。
+  useEffect(() => {
+    if (panel !== 'toc') return
+    const timer = window.setTimeout(() => {
+      const list = tocRef.current
+      const active = list?.querySelector('.panel-toc button.on')
+      active?.scrollIntoView({ block: 'center' })
+    }, 40)
+    return () => window.clearTimeout(timer)
+  }, [panel, targetUrl])
 
   function patch(p: Partial<Settings>) {
     const next = { ...settings, ...p }
@@ -122,56 +205,30 @@ export default function Reader() {
     patch({ theme: night ? 'night' : 'sepia', globalNight: night })
   }
 
-  function toggleSpeak() {
-    if (!('speechSynthesis' in window)) return
-    if (speaking) {
-      window.speechSynthesis.cancel()
-      setSpeaking(false)
-      return
-    }
-    const text = data ? htmlToText(data.content) : ''
-    if (!text) return
-    const utter = new SpeechSynthesisUtterance(text.slice(0, 6000))
-    utter.lang = 'zh-CN'
-    utter.rate = 1
-    utter.onend = () => setSpeaking(false)
-    utter.onerror = () => setSpeaking(false)
-    window.speechSynthesis.cancel()
-    window.speechSynthesis.speak(utter)
-    setSpeaking(true)
-  }
-
-  useEffect(() => () => { if ('speechSynthesis' in window) window.speechSynthesis.cancel() }, [])
-
   const theme = useMemo(() => THEMES.find(t => t.key === settings.theme) || THEMES[0], [settings.theme])
   const pageClass = 'reader reader-' + settings.pageMode
+  const tocItems = settings.invertChapter ? [...chapters].reverse() : chapters
 
   return (
-    <div className={pageClass} ref={rootRef} style={{ background: theme.bg, color: theme.fg, filter: `brightness(${settings.brightness})` }}>
-      <div className="reader-top">
-        <button className="icon-btn" onClick={() => nav(bookUrl ? '/book?url=' + encodeURIComponent(bookUrl) : '/')}>‹</button>
-        <div className=" reader-top-title">{current?.chapterName || data?.title || '正文'}</div>
-        <button className="icon-btn" onClick={() => setChrome(!chrome)}>⋯</button>
+    <div className={pageClass} ref={viewportRef} style={{ background: theme.bg, color: theme.fg, filter: `brightness(${settings.brightness})` }}>
+      {chrome && (
+        <div className="reader-top reader-top-floating" onClick={e => e.stopPropagation()}>
+          <button className="icon-btn" onClick={() => nav(bookUrl ? '/book?url=' + encodeURIComponent(bookUrl) : '/')}>‹</button>
+          <div className="reader-top-page">{chapters.length ? (page + 1) + ' / ' + pageCount + ' 页 · ' + (idx + 1) + '/' + chapters.length + ' 章' : ''}</div>
+          <button className="icon-btn" onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>☰</button>
+        </div>
+      )}
+
+      {error && <div className="error reader-message">{error}</div>}
+      {loading && <div className="loading reader-message">加载正文…</div>}
+
+      <div className="page-inner" ref={innerRef} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, transform: `translateY(-${page * pageHeight}px)`, WebkitTransform: `translateY(-${page * pageHeight}px)` }}>
+        <article className="article" dangerouslySetInnerHTML={{ __html: data?.content || '' }} />
       </div>
 
-      {error && <div className="error">{error}</div>}
-      {loading && <div className="loading">加载正文…</div>}
-      <div
-        className="article-area"
-        onClick={() => { setChrome(!chrome); if (panel !== 'none') setPanel('none') }}
-      >
-        <article
-          className="article"
-          style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight }}
-          dangerouslySetInnerHTML={{ __html: data?.content || '' }}
-        />
-      </div>
-
-      <div className="reader-progress">
-        <button disabled={idx <= 0} onClick={() => go(idx - 1)}>上一章</button>
-        <span>{chapters.length ? (idx + 1) + ' / ' + chapters.length : '—'}</span>
-        <button disabled={idx >= chapters.length - 1} onClick={() => go(idx + 1)}>下一章</button>
-      </div>
+      <div className="page-tap page-tap-left" onClick={() => turn(-1)} aria-label="上一页" />
+      <div className="page-tap page-tap-center" onClick={() => { setChrome(!chrome); if (panel !== 'none') setPanel('none') }} aria-label="显示或隐藏控制栏" />
+      <div className="page-tap page-tap-right" onClick={() => turn(1)} aria-label="下一页" />
 
       {chrome && (
         <div className="reader-chrome" onClick={e => e.stopPropagation()}>
@@ -182,25 +239,25 @@ export default function Reader() {
             <button onClick={toggleDayNight}>
               <span>{settings.theme === 'night' ? '☾' : '☀'}</span><small>{settings.theme === 'night' ? '黑夜' : '白天'}</small>
             </button>
-            <button className={speaking ? 'on' : ''} onClick={toggleSpeak}>
-              <span>♪</span><small>{speaking ? '停止' : '听书'}</small>
-            </button>
             <button className={panel === 'settings' ? 'on' : ''} onClick={() => setPanel(panel === 'settings' ? 'none' : 'settings')}>
               <span>⚙</span><small>设置</small>
             </button>
           </div>
 
           {panel === 'toc' && (
-            <div className="reader-panel">
+            <div className="reader-panel" ref={tocRef}>
               <div className="panel-head">目录 <span className="muted">共 {chapters.length} 章</span></div>
               <div className="panel-toc">
-                {(settings.invertChapter ? [...chapters].reverse() : chapters).map((c, i) => (
-                  <button
-                    key={c.chapterUrl + i}
-                    className={c.chapterUrl === targetUrl ? 'on' : ''}
-                    onClick={() => go(settings.invertChapter ? chapters.length - 1 - i : i)}
-                  >{c.chapterName}</button>
-                ))}
+                {tocItems.map((c, i) => {
+                  const realIdx = settings.invertChapter ? chapters.length - 1 - i : i
+                  return (
+                    <button
+                      key={c.chapterUrl + i}
+                      className={realIdx === idx ? 'on' : ''}
+                      onClick={() => go(realIdx)}
+                    >{c.chapterName}</button>
+                  )
+                })}
               </div>
             </div>
           )}

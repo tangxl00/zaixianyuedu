@@ -84,19 +84,9 @@ export default function Mine() {
 
       <div className="mine-group">
         <div className="group-title">阅读</div>
-        <button className="mine-row" onClick={() => document.getElementById('read-history')?.scrollIntoView({ behavior: 'smooth' })}>
+        <button className="mine-row" onClick={() => nav('/history')}>
           <span className="row-ico">◷</span><span>阅读记录</span><span className="row-count">{records.length}</span><span className="row-arrow">›</span>
         </button>
-        <div className="history-block" id="read-history">
-          {records.length === 0 ? (
-            <div className="history-empty">暂无阅读记录</div>
-          ) : records.slice(0, 8).map((r, i) => (
-            <button className="history-row" key={i} onClick={() => nav('/read?url=' + encodeURIComponent(r.chapterUrl) + '&book=' + encodeURIComponent(r.bookUrl))}>
-              <span>{r.bookName}</span>
-              <small>{r.chapterName}</small>
-            </button>
-          ))}
-        </div>
       </div>
 
       <div className="mine-group">
