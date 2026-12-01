@@ -262,6 +262,14 @@ button { cursor: pointer; }
 .page-tap-center { left: 32%; width: 36%; }
 .page-tap-right { right: 0; width: 32%; }
 
+/* 加入书架提示 */
+.shelf-dialog-mask { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.45); display: grid; place-items: center; padding: 24px; }
+.shelf-dialog { width: 100%; max-width: 320px; background: var(--surface); color: var(--text); border-radius: 14px; padding: 20px; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+.shelf-dialog-title { font-size: 16px; font-weight: 700; text-align: center; }
+.shelf-dialog-body { font-size: 13px; line-height: 1.6; text-align: center; margin: 14px 0 20px; }
+.shelf-dialog-actions { display: flex; gap: 10px; }
+.shelf-dialog-actions .btn { flex: 1; padding: 10px 4px; }
+
 .reader-chrome { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; background: rgba(40,36,30,.92); color: #f4ecdd; border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); }
 .chrome-bar { display: grid; grid-template-columns: repeat(3, 1fr); padding: 10px 6px 8px; }
 .chrome-bar button { border: 0; background: transparent; color: inherit; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; opacity: .85; }

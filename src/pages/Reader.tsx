@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getContentChain, getToc, type Chapter, type ContentResult } from '../api'
-import { loadSettings, loadShelf, saveSettings, updateProgress, type PageMode, type Settings, type ThemeName } from '../store'
+import { addToShelf, loadSettings, loadShelf, saveSettings, updateProgress, type PageMode, type Settings, type ThemeName } from '../store'
 
 interface LocalChapter extends Chapter {
   content?: string
@@ -48,6 +48,8 @@ export default function Reader() {
   const nav = useNavigate()
   const initialUrl = params.get('url') || ''
   const bookUrl = params.get('book') || ''
+  const bookName = params.get('name') || ''
+  const bookAuthor = params.get('author') || ''
   const initialIdx = Number(params.get('idx') || 0)
   const isLocal = bookUrl.startsWith('local://')
 
@@ -67,6 +69,10 @@ export default function Reader() {
   const viewportRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
   const tocRef = useRef<HTMLDivElement>(null)
+  // 新书退出书架提示：记录进入时是否已在书架
+  const [askShelf, setAskShelf] = useState(false)
+  const [shelfBook, setShelfBook] = useState<{ url: string; name: string; author: string; coverUrl: string } | null>(null)
+  const touchStart = useRef<{ x: number; y: number } | null>(null)
 
   useEffect(() => {
     if (!bookUrl) return
@@ -205,6 +211,49 @@ export default function Reader() {
     patch({ theme: night ? 'night' : 'sepia', globalNight: night })
   }
 
+  // 退出阅读：若该书尚未加入书架，弹出提示询问是否加入。
+  function leaveReader() {
+    const onShelf = loadShelf().some(b => b.url === bookUrl)
+    if (!isLocal && bookUrl && !onShelf) {
+      setShelfBook({ url: bookUrl, name: bookName || '这本书', author: bookAuthor, coverUrl: '' })
+      setAskShelf(true)
+      return
+    }
+    nav(bookUrl ? '/book?url=' + encodeURIComponent(bookUrl) : '/')
+  }
+
+  function confirmShelf(add: boolean) {
+    if (add && shelfBook) addToShelf({ ...shelfBook, bookUrl: shelfBook.url })
+    setAskShelf(false)
+    nav(bookUrl ? '/book?url=' + encodeURIComponent(bookUrl) : '/')
+  }
+
+  // 左右滑动翻页：仅在主内容区生效，避免与顶部/底部控制栏冲突。
+  function onTouchStart(e: React.TouchEvent) {
+    const t = e.touches[0]
+    if (t) touchStart.current = { x: t.clientX, y: t.clientY }
+  }
+  function onTouchEnd(e: React.TouchEvent) {
+    const s = touchStart.current
+    touchStart.current = null
+    if (!s) return
+    const t = e.changedTouches[0]
+    if (!t) return
+    const dx = t.clientX - s.x
+    const dy = t.clientY - s.y
+    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return
+    turn(dx < 0 ? 1 : -1)
+  }
+
+  // 左边缘滑动返回由 App 派发事件到此，统一走加入书架提示
+  const backRef = useRef(leaveReader)
+  backRef.current = leaveReader
+  useEffect(() => {
+    const onBack = () => backRef.current()
+    window.addEventListener('zyyue-reader-back', onBack)
+    return () => window.removeEventListener('zyyue-reader-back', onBack)
+  }, [])
+
   const theme = useMemo(() => THEMES.find(t => t.key === settings.theme) || THEMES[0], [settings.theme])
   const pageClass = 'reader reader-' + settings.pageMode
   const tocItems = settings.invertChapter ? [...chapters].reverse() : chapters
@@ -213,7 +262,7 @@ export default function Reader() {
     <div className={pageClass} ref={viewportRef} style={{ background: theme.bg, color: theme.fg, filter: `brightness(${settings.brightness})` }}>
       {chrome && (
         <div className="reader-top reader-top-floating" onClick={e => e.stopPropagation()}>
-          <button className="icon-btn" onClick={() => nav(bookUrl ? '/book?url=' + encodeURIComponent(bookUrl) : '/')}>‹</button>
+          <button className="icon-btn" onClick={leaveReader}>‹</button>
           <div className="reader-top-page">{chapters.length ? (page + 1) + ' / ' + pageCount + ' 页 · ' + (idx + 1) + '/' + chapters.length + ' 章' : ''}</div>
           <button className="icon-btn" onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>☰</button>
         </div>
@@ -226,9 +275,9 @@ export default function Reader() {
         <article className="article" dangerouslySetInnerHTML={{ __html: data?.content || '' }} />
       </div>
 
-      <div className="page-tap page-tap-left" onClick={() => turn(-1)} aria-label="上一页" />
-      <div className="page-tap page-tap-center" onClick={() => { setChrome(!chrome); if (panel !== 'none') setPanel('none') }} aria-label="显示或隐藏控制栏" />
-      <div className="page-tap page-tap-right" onClick={() => turn(1)} aria-label="下一页" />
+      <div className="page-tap page-tap-left" onClick={() => turn(-1)} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="上一页" />
+      <div className="page-tap page-tap-center" onClick={() => { setChrome(!chrome); if (panel !== 'none') setPanel('none') }} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="显示或隐藏控制栏" />
+      <div className="page-tap page-tap-right" onClick={() => turn(1)} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="下一页" />
 
       {chrome && (
         <div className="reader-chrome" onClick={e => e.stopPropagation()}>
@@ -298,6 +347,19 @@ export default function Reader() {
               <button className="btn theme-back" onClick={() => setPanel('settings')}>返回设置</button>
             </div>
           )}
+        </div>
+      )}
+
+      {askShelf && shelfBook && (
+        <div className="shelf-dialog-mask" onClick={() => setAskShelf(false)}>
+          <div className="shelf-dialog" onClick={e => e.stopPropagation()}>
+            <div className="shelf-dialog-title">加入书架</div>
+            <div className="shelf-dialog-body">是否将《{shelfBook.name}》加入书架？</div>
+            <div className="shelf-dialog-actions">
+              <button className="btn" onClick={() => confirmShelf(false)}>暂不加入</button>
+              <button className="btn primary" onClick={() => confirmShelf(true)}>加入书架</button>
+            </div>
+          </div>
         </div>
       )}
     </div>

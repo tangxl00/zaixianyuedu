@@ -31,6 +31,7 @@ function TabBar() {
 // 屏幕左边缘右滑返回上一界面
 function useEdgeSwipeBack() {
   const nav = useNavigate()
+  const location = useLocation()
   const start = useRef<{ x: number; y: number; t: number } | null>(null)
 
   useEffect(() => {
@@ -51,7 +52,14 @@ function useEdgeSwipeBack() {
       const dy = t.clientY - s.y
       const dt = Date.now() - s.t
       // 向右滑动超过 70px、以水平方向为主、时长小于 800ms 视为返回手势
-      if (dx > 70 && Math.abs(dy) < dx * 0.6 && dt < 800) nav(-1)
+      if (dx > 70 && Math.abs(dy) < dx * 0.6 && dt < 800) {
+        // 阅读页交由 Reader 处理，以便弹出「加入书架」提示
+        if (location.pathname.startsWith('/read')) {
+          window.dispatchEvent(new Event('zyyue-reader-back'))
+        } else {
+          nav(-1)
+        }
+      }
     }
     window.addEventListener('touchstart', onStart, { passive: true })
     window.addEventListener('touchend', onEnd, { passive: true })
@@ -59,7 +67,7 @@ function useEdgeSwipeBack() {
       window.removeEventListener('touchstart', onStart)
       window.removeEventListener('touchend', onEnd)
     }
-  }, [nav])
+  }, [nav, location.pathname])
 }
 
 export default function App() {

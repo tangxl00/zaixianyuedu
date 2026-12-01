@@ -53,7 +53,7 @@ export default function Detail() {
           <div className="detail-meta">{book.author || '佚名'} · {book.kind || '小说'} · {book.wordCount || ''}</div>
           <div className="detail-meta">最新：{book.lastChapter || '—'}</div>
           <div className="detail-btns">
-            <button className="btn primary" onClick={() => nav('/read?url=' + encodeURIComponent(chapters[0]?.chapterUrl || tocUrl) + '&book=' + encodeURIComponent(url))}>
+            <button className="btn primary" onClick={() => nav('/read?url=' + encodeURIComponent(chapters[0]?.chapterUrl || tocUrl) + '&book=' + encodeURIComponent(url) + '&name=' + encodeURIComponent(book.name))}>
               开始阅读
             </button>
             <button className={'btn ' + (inShelf ? '' : 'primary')} onClick={toggleShelf}>
@@ -72,7 +72,7 @@ export default function Detail() {
           <div
             key={c.chapterUrl + i}
             className="toc-item"
-            onClick={() => nav('/read?url=' + encodeURIComponent(c.chapterUrl) + '&book=' + encodeURIComponent(url) + '&idx=' + i)}
+            onClick={() => nav('/read?url=' + encodeURIComponent(c.chapterUrl) + '&book=' + encodeURIComponent(url) + '&idx=' + i + '&name=' + encodeURIComponent(book.name))}
           >
             <span className="toc-idx">{i + 1}</span>{c.chapterName}
           </div>

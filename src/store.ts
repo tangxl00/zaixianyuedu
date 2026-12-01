@@ -163,7 +163,8 @@ export function loadReadHistory(): ReadRecord[] {
 }
 
 export function addReadHistory(rec: ReadRecord): void {
-  const list = [rec, ...loadReadHistory().filter(x => !(x.bookUrl === rec.bookUrl && x.chapterUrl === rec.chapterUrl))].slice(0, 100)
+  // 同一本书只保留最新一条阅读记录（最新章节）
+  const list = [rec, ...loadReadHistory().filter(x => x.bookUrl !== rec.bookUrl)].slice(0, 100)
   localStorage.setItem(READ_HISTORY_KEY, JSON.stringify(list))
 }
 
