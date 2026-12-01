@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { RELAY_BASE, RELAY_CODE } from './config'
 
-export const APP_VERSION = '1.5.2'
+export const APP_VERSION = '1.5.3'
 export const RELEASES_URL = 'https://github.com/tangxl00/zaixianyuedu/releases'
 
 export interface UpdateAsset {
@@ -69,6 +69,21 @@ export async function downloadAndInstall(asset: UpdateAsset): Promise<'installed
   // 非安卓端直接打开当前平台安装包的下载直链，不再跳发布页。
   window.open(asset.downloadUrl || relayUrl(asset.path), '_blank')
   return 'external'
+}
+
+// 自动识别当前平台，返回对应的安装包资产（Android=apk，iOS=ipa）。
+export function pickPlatformAsset(release: ReleaseInfo): UpdateAsset | undefined {
+  const isAndroid = Capacitor.getPlatform() === 'android'
+  const ext = isAndroid ? '.apk' : '.ipa'
+  return release.assets.find(a => a.name.toLowerCase().endsWith(ext))
+}
+
+// 直接打开当前平台安装包的下载直链，无需用户手动选择系统或资产。
+export function openPlatformDownload(release: ReleaseInfo): boolean {
+  const asset = pickPlatformAsset(release)
+  if (!asset) return false
+  window.open(asset.downloadUrl || relayUrl(asset.path), '_blank')
+  return true
 }
 
 export function formatSize(bytes: number): string {

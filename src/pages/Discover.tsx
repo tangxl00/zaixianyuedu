@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { explore, type SearchBook } from '../api'
 import { addSearchHistory, clearSearchHistory, loadSearchHistory } from '../store'
@@ -21,6 +21,7 @@ export default function Discover() {
   const [books, setBooks] = useState<SearchBook[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
   const nav = useNavigate()
 
   useEffect(() => {
@@ -43,15 +44,24 @@ export default function Discover() {
     if (!value) return
     addSearchHistory(value)
     setHistoryOpen(false)
+    inputRef.current?.blur()
     nav('/search?key=' + encodeURIComponent(value))
   }
 
   return (
     <section className="page discover-page">
       <div className="discover-search-wrap">
-        <div className="discover-search" onClick={() => setHistoryOpen(true)}>
+        <div className="discover-search">
           <span className="search-glass">⌕</span>
-          <span className="search-placeholder">{key || '搜索书名 / 作者'}</span>
+          <input
+            ref={inputRef}
+            className="discover-search-input"
+            value={key}
+            onFocus={() => setHistoryOpen(true)}
+            onChange={e => setKey(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') doSearch(key) }}
+            placeholder="搜索书名 / 作者"
+          />
         </div>
         {historyOpen && (
           <div className="history-panel">
@@ -59,14 +69,6 @@ export default function Discover() {
               <span>搜索历史</span>
               <button onClick={() => { clearSearchHistory(); setHistory([]) }}>清空</button>
             </div>
-            <input
-              className="history-input"
-              autoFocus
-              value={key}
-              onChange={e => setKey(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') doSearch(key) }}
-              placeholder="输入书名或作者"
-            />
             <div className="history-list">
               {history.length === 0 && <span className="muted">暂无搜索历史</span>}
               {history.map(h => (
@@ -76,7 +78,7 @@ export default function Discover() {
                 </div>
               ))}
             </div>
-            <button className="btn ghost history-close" onClick={() => setHistoryOpen(false)}>收起</button>
+            <button className="btn ghost history-close" onClick={() => { setHistoryOpen(false); inputRef.current?.blur() }}>收起</button>
           </div>
         )}
       </div>

@@ -49,7 +49,8 @@ export default function Shelf() {
   }
 
   const isList = settings.shelfMode === 'list'
-  const cols = isList ? 1 : Math.max(2, Math.min(5, settings.columns))
+  // 宫格模式固定一行三本，不再提供列数设置
+  const cols = isList ? 1 : 3
   const openRead = (b: ShelfBook) => nav('/read?url=' + encodeURIComponent(b.lastReadUrl || b.url) + '&book=' + encodeURIComponent(b.url))
 
   return (

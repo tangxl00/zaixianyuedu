@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { loadSettings } from './store'
 import Shelf from './pages/Shelf'
@@ -28,52 +28,25 @@ function TabBar() {
   )
 }
 
-// 屏幕左边缘右滑返回上一界面
-function useEdgeSwipeBack() {
+// 二级页面左上角返回箭头：阅读页走加入书架提示，其余页面返回上一级
+function BackArrow() {
   const nav = useNavigate()
   const location = useLocation()
-  const start = useRef<{ x: number; y: number; t: number } | null>(null)
-
-  useEffect(() => {
-    const onStart = (e: TouchEvent) => {
-      const t = e.touches[0]
-      if (!t) return
-      // 仅响应从屏幕左侧 28px 内开始的滑动
-      if (t.clientX > 28) return
-      start.current = { x: t.clientX, y: t.clientY, t: Date.now() }
-    }
-    const onEnd = (e: TouchEvent) => {
-      const s = start.current
-      start.current = null
-      if (!s) return
-      const t = e.changedTouches[0]
-      if (!t) return
-      const dx = t.clientX - s.x
-      const dy = t.clientY - s.y
-      const dt = Date.now() - s.t
-      // 向右滑动超过 70px、以水平方向为主、时长小于 800ms 视为返回手势
-      if (dx > 70 && Math.abs(dy) < dx * 0.6 && dt < 800) {
-        // 阅读页交由 Reader 处理，以便弹出「加入书架」提示
-        if (location.pathname.startsWith('/read')) {
-          window.dispatchEvent(new Event('zyyue-reader-back'))
-        } else {
-          nav(-1)
-        }
-      }
-    }
-    window.addEventListener('touchstart', onStart, { passive: true })
-    window.addEventListener('touchend', onEnd, { passive: true })
-    return () => {
-      window.removeEventListener('touchstart', onStart)
-      window.removeEventListener('touchend', onEnd)
-    }
-  }, [nav, location.pathname])
+  const p = location.pathname
+  const show = p.startsWith('/read') || p.startsWith('/book') || p.startsWith('/search') || p.startsWith('/history')
+  if (!show) return null
+  const onBack = () => {
+    if (p.startsWith('/read')) window.dispatchEvent(new Event('zyyue-reader-back'))
+    else nav(-1)
+  }
+  return (
+    <button className="back-arrow" onClick={onBack} aria-label="返回">‹</button>
+  )
 }
 
 export default function App() {
   const location = useLocation()
   const [night, setNight] = useState(() => loadSettings().globalNight)
-  useEdgeSwipeBack()
 
   useEffect(() => {
     const onStorage = () => setNight(loadSettings().globalNight)
@@ -92,6 +65,7 @@ export default function App() {
 
   return (
     <div className={shellClass}>
+      <BackArrow />
       <main className={'main' + (fullscreen ? ' main-full' : '')}>
         <Routes>
           <Route path="/" element={<Shelf />} />

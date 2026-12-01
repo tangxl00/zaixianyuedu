@@ -1,6 +1,6 @@
 // 书源网络配置。
-// 移动端直连 suduguu.com 在部分运营商网络下会在 TLS 握手阶段被重置，
-// 因此默认走服务端中转；中转不可用时再回退到直连。
+// 当前站点 www.sudugu520.com 直连稳定，默认直连；
+// 旧站 suduguu.com 在部分运营商网络下 TLS 握手会被重置，作为兜底保留服务端中转。
 export const RELAY_BASE = 'https://suduguu-relay.app.workbuddy.host'
 export const RELAY_CODE = '4IPYOT3MKX'
 

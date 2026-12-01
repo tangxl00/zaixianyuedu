@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Capacitor } from '@capacitor/core'
 import builtin from '../booksource/suduguu.json'
 import {
-  APP_VERSION, checkUpdate, downloadAndInstall, formatSize, RELEASES_URL,
-  type ReleaseInfo, type UpdateAsset
+  APP_VERSION, checkUpdate, openPlatformDownload, pickPlatformAsset,
+  type ReleaseInfo
 } from '../update'
 import {
   clearCache, clearReadHistory, loadReadHistory, loadSettings, saveSettings,
@@ -19,7 +18,6 @@ export default function Mine() {
   const [checking, setChecking] = useState(false)
   const [updateInfo, setUpdateInfo] = useState<{ hasUpdate: boolean; release: ReleaseInfo } | null>(null)
   const [updateMsg, setUpdateMsg] = useState('')
-  const [downloading, setDownloading] = useState(false)
   const nav = useNavigate()
 
   useEffect(() => { setRecords(loadReadHistory()) }, [])
@@ -29,24 +27,17 @@ export default function Mine() {
     setUpdateMsg('')
     setUpdateInfo(null)
     try {
-      setUpdateInfo(await checkUpdate())
+      const info = await checkUpdate()
+      setUpdateInfo(info)
+      // 发现新版本时自动识别平台并打开对应安装包下载直链
+      if (info.hasUpdate) {
+        const ok = openPlatformDownload(info.release)
+        setUpdateMsg(ok ? '已打开当前系统安装包下载链接' : '当前系统暂无可用安装包')
+      }
     } catch (e) {
       setUpdateMsg(String((e as Error).message || e))
     } finally {
       setChecking(false)
-    }
-  }
-
-  async function onDownload(asset: UpdateAsset) {
-    setDownloading(true)
-    setUpdateMsg('')
-    try {
-      const result = await downloadAndInstall(asset)
-      setUpdateMsg(result === 'installed' ? '更新包已下载，请按系统提示完成安装' : '已打开发布页面，请手动下载更新')
-    } catch (e) {
-      setUpdateMsg('下载失败：' + String((e as Error).message || e))
-    } finally {
-      setDownloading(false)
     }
   }
 
@@ -129,20 +120,9 @@ export default function Mine() {
               <>
                 <div className="update-panel-title">发现新版本 v{updateInfo.release.version}</div>
                 <div className="update-panel-body">{updateInfo.release.body}</div>
-                <div className="update-actions">
-                  {updateInfo.release.assets
-                    .filter((a) => (Capacitor.getPlatform() === 'android' ? a.name.endsWith('.apk') : a.name.endsWith('.ipa')))
-                    .map((a) => (
-                      <button className="update-btn" key={a.name} disabled={downloading} onClick={() => onDownload(a)}>
-                        {a.name.endsWith('.apk') ? '下载并安装' : '下载安装包'} · {formatSize(a.size)}
-                      </button>
-                    ))}
-                  <button className="update-btn ghost" onClick={() => {
-                    const isAndroid = Capacitor.getPlatform() === 'android'
-                    const asset = updateInfo.release.assets.find((a) => isAndroid ? a.name.endsWith('.apk') : a.name.endsWith('.ipa'))
-                    window.open(asset?.downloadUrl || updateInfo.release.url || RELEASES_URL, '_blank')
-                  }}>下载直链</button>
-                </div>
+                <button className="update-btn" onClick={() => openPlatformDownload(updateInfo.release)}>
+                  重新打开下载 · {pickPlatformAsset(updateInfo.release)?.name || '当前系统安装包'}
+                </button>
               </>
             ) : (
               <div className="update-ok">已是最新版本</div>

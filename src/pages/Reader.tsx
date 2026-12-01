@@ -62,12 +62,12 @@ export default function Reader() {
   const [chrome, setChrome] = useState(false)
   const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme'>('none')
 
-  // 屏幕自适应分页：按可视区域高度切页，内容超出自动增加页数。
-  const [pageCount, setPageCount] = useState(1)
+  // 物理分页：正文按段落切分为多屏，每屏独立成页，横向滑动切换。
+  const [pages, setPages] = useState<string[]>([])
   const [page, setPage] = useState(0)
-  const [pageHeight, setPageHeight] = useState(0)
+  const [viewport, setViewport] = useState({ w: 0, h: 0 })
   const viewportRef = useRef<HTMLDivElement>(null)
-  const innerRef = useRef<HTMLDivElement>(null)
+  const measureRef = useRef<HTMLDivElement>(null)
   const tocRef = useRef<HTMLDivElement>(null)
   // 新书退出书架提示：记录进入时是否已在书架
   const [askShelf, setAskShelf] = useState(false)
@@ -143,31 +143,49 @@ export default function Reader() {
     return () => { alive = false; window.clearTimeout(timer) }
   }, [idx, chapters, isLocal])
 
+  // 追踪视口尺寸，屏幕旋转或窗口变化时重新分页。
   useLayoutEffect(() => {
     const vp = viewportRef.current
-    const inner = innerRef.current
-    if (!vp || !inner) return
-    const measure = () => {
-      const h = vp.clientHeight
-      if (!h) return
-      const total = inner.scrollHeight
-      const count = Math.max(1, Math.ceil(total / h))
-      setPageHeight(h)
-      setPageCount(count)
-      setPage(p => Math.min(p, count - 1))
-    }
+    if (!vp) return
+    const measure = () => setViewport({ w: vp.clientWidth, h: vp.clientHeight })
     measure()
-    const raf = window.requestAnimationFrame(measure)
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
     ro?.observe(vp)
-    ro?.observe(inner)
     window.addEventListener('resize', measure)
-    return () => {
-      window.cancelAnimationFrame(raf)
-      ro?.disconnect()
-      window.removeEventListener('resize', measure)
+    return () => { ro?.disconnect(); window.removeEventListener('resize', measure) }
+  }, [])
+
+  const isScrollMode = settings.pageMode === 'scroll'
+
+  // 把正文按段落切分成"一屏一页"：测量容器与正文同宽、同 padding、同字体。
+  useLayoutEffect(() => {
+    if (!data?.content || !viewport.h) { setPages([]); return }
+    if (isScrollMode) { setPages([data.content]); return }
+    const measure = measureRef.current
+    if (!measure) return
+    const doc = new DOMParser().parseFromString(data.content, 'text/html')
+    const blocks = Array.from(doc.body.children).map(el => el.outerHTML)
+    measure.innerHTML = ''
+    const result: string[] = []
+    let currentParts: string[] = []
+    for (const block of blocks) {
+      measure.insertAdjacentHTML('beforeend', block)
+      if (measure.scrollHeight > viewport.h && currentParts.length) {
+        result.push(currentParts.join(''))
+        currentParts = []
+        measure.innerHTML = ''
+        measure.insertAdjacentHTML('beforeend', block)
+      }
+      currentParts.push(block)
     }
-  }, [data, settings.fontSize, settings.lineHeight, pageCount])
+    if (currentParts.length) result.push(currentParts.join(''))
+    if (!result.length) result.push(data.content)
+    setPages(result)
+    setPage(p => Math.min(p, result.length - 1))
+  }, [data, viewport.h, viewport.w, isScrollMode, settings.fontSize, settings.lineHeight])
+
+  const displayPages = useMemo(() => (isScrollMode ? (data ? [data.content] : []) : pages), [isScrollMode, data, pages])
+  const pageCount = displayPages.length
 
   const go = useCallback((next: number) => {
     if (next < 0 || next >= chapters.length) return
@@ -177,8 +195,9 @@ export default function Reader() {
     setPage(0)
   }, [chapters.length])
 
-  // 左区上一页，右区下一页；到本章末页自动翻到下一章。
+  // 横向翻页：右区/左滑进入下一页，左区/右滑返回上一页，越界自动翻章。
   const turn = useCallback((dir: -1 | 1) => {
+    if (!pageCount) return
     if (dir === 1) {
       if (page < pageCount - 1) setPage(p => p + 1)
       else go(idx + 1)
@@ -228,7 +247,7 @@ export default function Reader() {
     nav(bookUrl ? '/book?url=' + encodeURIComponent(bookUrl) : '/')
   }
 
-  // 左右滑动翻页：仅在主内容区生效，避免与顶部/底部控制栏冲突。
+  // 横向滑动翻页：仅在主内容区生效，避免与顶部/底部控制栏冲突。
   function onTouchStart(e: React.TouchEvent) {
     const t = e.touches[0]
     if (t) touchStart.current = { x: t.clientX, y: t.clientY }
@@ -245,7 +264,7 @@ export default function Reader() {
     turn(dx < 0 ? 1 : -1)
   }
 
-  // 左边缘滑动返回由 App 派发事件到此，统一走加入书架提示
+  // 左上角返回箭头由 App 派发事件到此，统一走加入书架提示
   const backRef = useRef(leaveReader)
   backRef.current = leaveReader
   useEffect(() => {
@@ -257,12 +276,13 @@ export default function Reader() {
   const theme = useMemo(() => THEMES.find(t => t.key === settings.theme) || THEMES[0], [settings.theme])
   const pageClass = 'reader reader-' + settings.pageMode
   const tocItems = settings.invertChapter ? [...chapters].reverse() : chapters
+  const trackTransform = isScrollMode ? 'none' : `translateX(-${page * 100}vw)`
 
   return (
     <div className={pageClass} ref={viewportRef} style={{ background: theme.bg, color: theme.fg, filter: `brightness(${settings.brightness})` }}>
       {chrome && (
         <div className="reader-top reader-top-floating" onClick={e => e.stopPropagation()}>
-          <button className="icon-btn" onClick={leaveReader}>‹</button>
+          <span className="icon-btn reader-top-spacer" />
           <div className="reader-top-page">{chapters.length ? (page + 1) + ' / ' + pageCount + ' 页 · ' + (idx + 1) + '/' + chapters.length + ' 章' : ''}</div>
           <button className="icon-btn" onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>☰</button>
         </div>
@@ -271,9 +291,19 @@ export default function Reader() {
       {error && <div className="error reader-message">{error}</div>}
       {loading && <div className="loading reader-message">加载正文…</div>}
 
-      <div className="page-inner" ref={innerRef} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, transform: `translateY(-${page * pageHeight}px)`, WebkitTransform: `translateY(-${page * pageHeight}px)` }}>
-        <article className="article" dangerouslySetInnerHTML={{ __html: data?.content || '' }} />
+      <div
+        className={'page-track page-track-' + settings.pageMode}
+        style={{ transform: trackTransform, WebkitTransform: trackTransform }}
+      >
+        {displayPages.map((html, i) => (
+          <div className="page-sheet" key={i} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight }}>
+            <article className="article" dangerouslySetInnerHTML={{ __html: html }} />
+          </div>
+        ))}
       </div>
+
+      {/* 隐藏测量容器：与正文同宽同 padding，用于按屏切分段落 */}
+      <div className="page-measure" ref={measureRef} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight }} />
 
       <div className="page-tap page-tap-left" onClick={() => turn(-1)} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="上一页" />
       <div className="page-tap page-tap-center" onClick={() => { setChrome(!chrome); if (panel !== 'none') setPanel('none') }} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="显示或隐藏控制栏" />

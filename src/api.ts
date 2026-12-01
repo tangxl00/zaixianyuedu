@@ -73,12 +73,14 @@ async function requestDirect(url: string, charset: string): Promise<string> {
 }
 
 async function requestHtml(url: string, charset = 'utf-8'): Promise<string> {
+  // 当前站点 www.sudugu520.com 直连稳定（旧站 suduguu.com 已被运营商重置），
+  // 因此优先直连，失败再回退到中转，保证新域名与旧网络环境都可用。
   try {
-    return await requestViaRelay(url, charset)
-  } catch (relayError) {
+    return await requestDirect(url, charset)
+  } catch (directError) {
     try {
-      return await requestDirect(url, charset)
-    } catch (directError) {
+      return await requestViaRelay(url, charset)
+    } catch (relayError) {
       throw new Error('连接书源失败，请检查网络后重试')
     }
   }

@@ -57,6 +57,17 @@ button { cursor: pointer; }
   border-radius: 50%; font-size: 21px; display: grid; place-items: center;
 }
 .icon-btn:active { background: rgba(127,127,127,.15); }
+.reader-top-spacer { display: block; }
+
+/* 二级页面左上角返回箭头（替代左滑返回） */
+.back-arrow {
+  position: fixed; top: calc(var(--safe-top) + 6px); left: 6px; z-index: 70;
+  width: 38px; height: 38px; border: 0; border-radius: 50%;
+  background: rgba(0,0,0,.16); color: var(--text); font-size: 28px; line-height: 1;
+  display: grid; place-items: center; padding: 0 0 3px; backdrop-filter: blur(4px);
+}
+.reader .back-arrow, .app-night .back-arrow { background: rgba(127,127,127,.18); color: var(--text); }
+.back-arrow:active { background: rgba(127,127,127,.32); }
 
 .btn {
   border: 1px solid var(--line); background: var(--surface); color: var(--text);
@@ -155,6 +166,12 @@ button { cursor: pointer; }
 }
 .app-night .discover-search { background: #2b2e35; }
 .search-glass { font-size: 20px; }
+.discover-search-input {
+  flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
+  color: var(--text); font-size: 14px; padding: 0;
+}
+.discover-search-input::placeholder { color: #8b93a1; }
+.app-night .discover-search-input::placeholder { color: #9aa1ad; }
 .history-panel {
   position: absolute; top: 60px; left: 0; right: 0; z-index: 35; background: var(--surface);
   border-radius: 12px; box-shadow: 0 10px 34px rgba(0,0,0,.18); padding: 14px; border: 1px solid var(--line);
@@ -249,12 +266,25 @@ button { cursor: pointer; }
 }
 .reader-top-page { flex: 1; text-align: center; font-size: 12px; opacity: .7; }
 .reader-message { position: fixed; left: 0; right: 0; top: calc(60px + var(--safe-top)); z-index: 22; margin: 0 auto; max-width: 80%; }
-.page-inner {
-  position: absolute; top: 0; left: 0; right: 0; padding: calc(46px + var(--safe-top)) 20px calc(24px + var(--safe-bottom));
-  will-change: transform; transition: transform .18s ease;
+/* 横向翻页轨道：每页一屏宽，通过 translateX 左右切换 */
+.page-track {
+  display: flex; height: 100%; width: 100%;
+  will-change: transform; transition: transform .28s cubic-bezier(.22,.61,.36,1);
 }
-.reader-slide .page-inner, .reader-cover .page-inner { transition: transform .26s ease; }
-.reader-none .page-inner { transition: none; }
+.page-track-none { transition: none; }
+.reader-slide .page-track { transition: transform .24s ease; }
+.reader-cover .page-track { transition: transform .3s cubic-bezier(.4,0,.2,1); }
+.reader-simulate .page-track { transition: transform .32s cubic-bezier(.25,.8,.25,1); }
+.page-sheet {
+  flex: 0 0 100vw; width: 100vw; height: 100%; overflow: hidden;
+  padding: calc(46px + var(--safe-top)) 20px calc(24px + var(--safe-bottom));
+}
+.reader-scroll .page-sheet { overflow-y: auto; }
+/* 隐藏测量容器：与正文同宽同 padding，用于按屏切分段落 */
+.page-measure {
+  position: absolute; left: 0; top: 0; width: 100vw; visibility: hidden; pointer-events: none;
+  padding: calc(46px + var(--safe-top)) 20px calc(24px + var(--safe-bottom));
+}
 .article { word-break: break-word; }
 .article p { margin: 0 0 1em; text-indent: 2em; }
 .page-tap { position: fixed; top: 0; bottom: 0; z-index: 5; }
@@ -292,6 +322,9 @@ button { cursor: pointer; }
 .theme-grid button.on i { border-color: #7ed67f; }
 .theme-back { width: 100%; margin-top: 16px; border-color: rgba(255,255,255,.3) !important; }
 
+/* 二级页面为左上角返回箭头留白 */
+.detail, .history-page { padding-top: 44px; }
+
 /* 详情页（保留） */
 .detail-head { display: flex; gap: 16px; background: var(--surface); border-radius: 10px; padding: 16px; }
 .detail-cover { width: 96px; height: 130px; flex: 0 0 auto; border-radius: 5px; overflow: hidden; background: linear-gradient(135deg,#d9dee7,#b9c0cc); display: grid; place-items: center; color: #fff; font-size: 28px; }
@@ -313,7 +346,7 @@ button { cursor: pointer; }
 .toc-idx { display: inline-block; width: 36px; color: var(--muted); font-size: 11px; }
 
 /* 搜索页 */
-.page-head { display: flex; align-items: center; justify-content: space-between; margin: 14px 0; }
+.page-head { display: flex; align-items: center; justify-content: space-between; margin: 14px 0; padding-left: 38px; }
 .page-head h1 { font-size: 19px; margin: 0; }
 .search-bar { display: flex; gap: 8px; margin-bottom: 14px; }
 .search-bar input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; background: var(--surface); color: var(--text); outline: none; }
