@@ -6,9 +6,8 @@ declare global {
 }
 
 import { Buffer } from 'buffer'
+import iconv from 'iconv-lite'
 window.Buffer = Buffer
-
-const iconv = require('iconv-lite')
 
 function encodeParam(text: string, charset: string): string {
   const enc = (charset || 'utf-8').toLowerCase().replace('gb2312', 'gbk')
