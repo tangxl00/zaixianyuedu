@@ -4,6 +4,7 @@ import {
   resolveSearchUrl, parseSearch, parseExplore, parseBookInfo, parseToc, parseContent,
   decodeHtml, absoluteUrl, type RuleSet
 } from './booksource/engine'
+import { relayRawUrl } from './config'
 
 export interface SearchBook {
   name: string
@@ -43,7 +44,17 @@ const SOURCE = builtin[0] as RuleSet
 const UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36'
 const isNative = Capacitor.isNativePlatform()
 
-async function requestHtml(url: string, charset = 'utf-8'): Promise<string> {
+async function requestViaRelay(url: string, charset: string): Promise<string> {
+  const resp = await fetch(relayRawUrl(url, charset), {
+    headers: { Accept: 'text/html,*/*' }
+  })
+  if (!resp.ok) throw new Error('relay HTTP ' + resp.status)
+  const text = await resp.text()
+  if (!text || text.startsWith('relay error:')) throw new Error(text || 'relay empty')
+  return text
+}
+
+async function requestDirect(url: string, charset: string): Promise<string> {
   if (isNative) {
     const resp = await CapacitorHttp.get({
       url,
@@ -59,6 +70,18 @@ async function requestHtml(url: string, charset = 'utf-8'): Promise<string> {
   const resp = await fetch('/api/raw?url=' + encodeURIComponent(url) + '&charset=' + encodeURIComponent(charset))
   if (!resp.ok) throw new Error('HTTP ' + resp.status)
   return resp.text()
+}
+
+async function requestHtml(url: string, charset = 'utf-8'): Promise<string> {
+  try {
+    return await requestViaRelay(url, charset)
+  } catch (relayError) {
+    try {
+      return await requestDirect(url, charset)
+    } catch (directError) {
+      throw new Error('连接书源失败，请检查网络后重试')
+    }
+  }
 }
 
 export const SOURCE_NAME = (builtin[0] as { bookSourceName: string }).bookSourceName
