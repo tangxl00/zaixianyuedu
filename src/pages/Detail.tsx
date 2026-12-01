@@ -30,6 +30,16 @@ export default function Detail() {
     return () => { alive = false }
   }, [url, tocUrl])
 
+  // 续读：若书架已有进度，优先跳到上次章节与页；否则从第一章开始。
+  function startReading() {
+    const saved = loadShelf().find(x => x.url === url)
+    const chapterUrl = saved?.lastReadUrl && chapters.some(c => c.chapterUrl === saved.lastReadUrl)
+      ? saved.lastReadUrl
+      : (chapters[0]?.chapterUrl || tocUrl)
+    const idx = chapters.findIndex(c => c.chapterUrl === chapterUrl)
+    nav('/read?url=' + encodeURIComponent(chapterUrl) + '&book=' + encodeURIComponent(url) + '&name=' + encodeURIComponent(book?.name || '') + '&idx=' + idx + '&page=' + (saved?.lastPage || 0))
+  }
+
   function toggleShelf() {
     if (!book) return
     if (inShelf) setInShelf(removeFromShelf(url).some(x => x.url === url))
@@ -53,8 +63,8 @@ export default function Detail() {
           <div className="detail-meta">{book.author || '佚名'} · {book.kind || '小说'} · {book.wordCount || ''}</div>
           <div className="detail-meta">最新：{book.lastChapter || '—'}</div>
           <div className="detail-btns">
-            <button className="btn primary" onClick={() => nav('/read?url=' + encodeURIComponent(chapters[0]?.chapterUrl || tocUrl) + '&book=' + encodeURIComponent(url) + '&name=' + encodeURIComponent(book.name))}>
-              开始阅读
+            <button className="btn primary" onClick={startReading}>
+              {loadShelf().find(x => x.url === url && x.lastReadUrl) ? '继续阅读' : '开始阅读'}
             </button>
             <button className={'btn ' + (inShelf ? '' : 'primary')} onClick={toggleShelf}>
               {inShelf ? '已在书架' : '加入书架'}

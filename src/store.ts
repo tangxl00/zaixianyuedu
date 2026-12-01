@@ -7,6 +7,8 @@ export interface ShelfBook {
   coverUrl: string
   lastReadUrl: string
   lastReadName: string
+  // 精确到章内第几页（0 基）。续读时据此定位到上次阅读页。
+  lastPage: number
   progress: number
   addedAt: number
   local?: boolean
@@ -55,6 +57,7 @@ export interface ReadRecord {
   chapterName: string
   time: number
   progress: number
+  page: number
 }
 
 function readJSON<T>(key: string, fallback: T): T {
@@ -100,6 +103,7 @@ export function addToShelf(book: BookInfo | { name: string; author: string; cove
       coverUrl: book.coverUrl || '',
       lastReadUrl: '',
       lastReadName: '',
+      lastPage: 0,
       progress: 0,
       addedAt: Date.now(),
       local: (book as ShelfBook).local,
@@ -116,22 +120,25 @@ export function removeFromShelf(url: string): ShelfBook[] {
   return books
 }
 
-export function updateProgress(url: string, chapter: Chapter, progress: number): void {
+export function updateProgress(url: string, chapter: Chapter, progress: number, page = 0): void {
   const books = loadShelf()
   const idx = books.findIndex(b => b.url === url)
+  const name = books[idx]?.name || ''
   if (idx >= 0) {
     books[idx].lastReadUrl = chapter.chapterUrl
     books[idx].lastReadName = chapter.chapterName
+    books[idx].lastPage = page
     books[idx].progress = progress
     saveShelf(books)
   }
   addReadHistory({
     bookUrl: url,
-    bookName: books[idx]?.name || '',
+    bookName: name,
     chapterUrl: chapter.chapterUrl,
     chapterName: chapter.chapterName,
     time: Date.now(),
-    progress
+    progress,
+    page
   })
 }
 

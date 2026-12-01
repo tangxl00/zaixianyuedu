@@ -50,8 +50,12 @@ export default function Reader() {
   const bookUrl = params.get('book') || ''
   const bookName = params.get('name') || ''
   const bookAuthor = params.get('author') || ''
-  const initialIdx = Number(params.get('idx') || 0)
+  const urlIdx = params.get('idx')
+  const urlPage = params.get('page')
+  const initialIdx = Number(urlIdx || 0)
   const isLocal = bookUrl.startsWith('local://')
+  // 续读：URL 未显式指定页码时，从书架读取上次保存的页（章节由 initialUrl 定位）。
+  const savedPage = urlPage !== null ? Number(urlPage) || 0 : (loadShelf().find(x => x.url === bookUrl)?.lastPage || 0)
 
   const [chapters, setChapters] = useState<Chapter[]>([])
   const [idx, setIdx] = useState(initialIdx)
@@ -73,6 +77,11 @@ export default function Reader() {
   const [askShelf, setAskShelf] = useState(false)
   const [shelfBook, setShelfBook] = useState<{ url: string; name: string; author: string; coverUrl: string } | null>(null)
   const touchStart = useRef<{ x: number; y: number } | null>(null)
+  // 是否处于首次续读：仅第一次载入章节时恢复保存的页码，之后切章归零。
+  const resumePending = useRef(true)
+  // 当前页镜像：供正文加载回调写入进度，避免把 page 放进 effect 依赖导致翻页重载正文。
+  const pageRef = useRef(0)
+  const chapterPercent = (i: number) => chapters.length ? ((i + 1) / chapters.length) * 100 : 0
 
   useEffect(() => {
     if (!bookUrl) return
@@ -82,9 +91,17 @@ export default function Reader() {
       return
     }
     let alive = true
-    void getToc(bookUrl).then(t => { if (alive) setChapters(t.chapters) }).catch(() => {})
+    void getToc(bookUrl).then(t => {
+      if (!alive) return
+      setChapters(t.chapters)
+      // 续读定位：URL 未带 idx 时，按上次阅读章节 URL 找到对应目录序号。
+      if (urlIdx === null && initialUrl) {
+        const found = t.chapters.findIndex(c => c.chapterUrl === initialUrl)
+        if (found >= 0) setIdx(found)
+      }
+    }).catch(() => {})
     return () => { alive = false }
-  }, [bookUrl, isLocal])
+  }, [bookUrl, isLocal, initialUrl, urlIdx])
 
   const current = chapters[idx]
   const targetUrl = current?.chapterUrl || initialUrl
@@ -94,7 +111,12 @@ export default function Reader() {
     let alive = true
     setLoading(true)
     setError('')
-    setPage(0)
+    if (resumePending.current) {
+      setPage(savedPage)
+      resumePending.current = false
+    } else {
+      setPage(0)
+    }
     if (isLocal) {
       const local = current as LocalChapter | undefined
       const html = (local?.content || '').split('\n').filter(Boolean).map(l => '<p>' + l + '</p>').join('')
@@ -105,7 +127,7 @@ export default function Reader() {
     const cached = contentCache.get(targetUrl)
     if (cached) {
       setData(cached)
-      if (bookUrl && current) updateProgress(bookUrl, current, chapters.length ? ((idx + 1) / chapters.length) * 100 : 0)
+      if (bookUrl && current) updateProgress(bookUrl, current, chapterPercent(idx), pageRef.current)
       setLoading(false)
       return
     }
@@ -114,7 +136,7 @@ export default function Reader() {
         if (!alive) return
         contentCache.set(targetUrl, d)
         setData(d)
-        if (bookUrl && current) updateProgress(bookUrl, current, chapters.length ? ((idx + 1) / chapters.length) * 100 : 0)
+        if (bookUrl && current) updateProgress(bookUrl, current, chapterPercent(idx), pageRef.current)
       })
       .catch(e => { if (alive) setError(String((e as Error).message || e)) })
       .finally(() => { if (alive) setLoading(false) })
@@ -192,20 +214,27 @@ export default function Reader() {
     setIdx(next)
     setData(null)
     setPanel('none')
+    pageRef.current = 0
     setPage(0)
   }, [chapters.length])
 
   // 横向翻页：右区/左滑进入下一页，左区/右滑返回上一页，越界自动翻章。
+  // 每次翻页立即落盘章/页进度，保证下次点开继续到相同位置。
   const turn = useCallback((dir: -1 | 1) => {
     if (!pageCount) return
+    const remember = (p: number) => {
+      pageRef.current = p
+      setPage(p)
+      if (bookUrl && chapters[idx]) updateProgress(bookUrl, chapters[idx], chapterPercent(idx), p)
+    }
     if (dir === 1) {
-      if (page < pageCount - 1) setPage(p => p + 1)
+      if (page < pageCount - 1) remember(page + 1)
       else go(idx + 1)
     } else {
-      if (page > 0) setPage(p => p - 1)
+      if (page > 0) remember(page - 1)
       else go(idx - 1)
     }
-  }, [page, pageCount, idx, go])
+  }, [page, pageCount, idx, go, bookUrl, chapters, chapterPercent])
 
   // 打开目录时自动定位到当前章节。
   useEffect(() => {
@@ -230,7 +259,7 @@ export default function Reader() {
     patch({ theme: night ? 'night' : 'sepia', globalNight: night })
   }
 
-  // 退出阅读：若该书尚未加入书架，弹出提示询问是否加入。
+  // 退出阅读：若该书尚未加入书架，弹出提示询问是否加入；随后退回上一层级界面。
   function leaveReader() {
     const onShelf = loadShelf().some(b => b.url === bookUrl)
     if (!isLocal && bookUrl && !onShelf) {
@@ -238,13 +267,13 @@ export default function Reader() {
       setAskShelf(true)
       return
     }
-    nav(bookUrl ? '/book?url=' + encodeURIComponent(bookUrl) : '/')
+    nav(-1)
   }
 
   function confirmShelf(add: boolean) {
     if (add && shelfBook) addToShelf({ ...shelfBook, bookUrl: shelfBook.url })
     setAskShelf(false)
-    nav(bookUrl ? '/book?url=' + encodeURIComponent(bookUrl) : '/')
+    nav(-1)
   }
 
   // 横向滑动翻页：仅在主内容区生效，避免与顶部/底部控制栏冲突。
@@ -264,26 +293,29 @@ export default function Reader() {
     turn(dx < 0 ? 1 : -1)
   }
 
-  // 左上角返回箭头由 App 派发事件到此，统一走加入书架提示
-  const backRef = useRef(leaveReader)
-  backRef.current = leaveReader
-  useEffect(() => {
-    const onBack = () => backRef.current()
-    window.addEventListener('zyyue-reader-back', onBack)
-    return () => window.removeEventListener('zyyue-reader-back', onBack)
-  }, [])
-
   const theme = useMemo(() => THEMES.find(t => t.key === settings.theme) || THEMES[0], [settings.theme])
   const pageClass = 'reader reader-' + settings.pageMode
   const tocItems = settings.invertChapter ? [...chapters].reverse() : chapters
   const trackTransform = isScrollMode ? 'none' : `translateX(-${page * 100}vw)`
 
+  // 菜单（顶部返回 + 底部菜单）唤起时，点击屏幕任意位置先收起菜单，不触发翻页。
+  function handleTap(zone: 'left' | 'center' | 'right') {
+    if (chrome || panel !== 'none') {
+      setChrome(false)
+      setPanel('none')
+      return
+    }
+    if (zone === 'center') setChrome(true)
+    else turn(zone === 'left' ? -1 : 1)
+  }
+
   return (
     <div className={pageClass} ref={viewportRef} style={{ background: theme.bg, color: theme.fg, filter: `brightness(${settings.brightness})` }}>
+      {/* 顶部返回箭头与底部菜单同步显示：仅在 chrome 时出现 */}
       {chrome && (
         <div className="reader-top reader-top-floating" onClick={e => e.stopPropagation()}>
-          <span className="icon-btn reader-top-spacer" />
-          <div className="reader-top-page">{chapters.length ? (page + 1) + ' / ' + pageCount + ' 页 · ' + (idx + 1) + '/' + chapters.length + ' 章' : ''}</div>
+          <button className="icon-btn reader-top-back" onClick={leaveReader} aria-label="返回">‹</button>
+          <span className="reader-top-spacer" />
           <button className="icon-btn" onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>☰</button>
         </div>
       )}
@@ -305,22 +337,21 @@ export default function Reader() {
       {/* 隐藏测量容器：与正文同宽同 padding，用于按屏切分段落 */}
       <div className="page-measure" ref={measureRef} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight }} />
 
-      <div className="page-tap page-tap-left" onClick={() => turn(-1)} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="上一页" />
-      <div className="page-tap page-tap-center" onClick={() => { setChrome(!chrome); if (panel !== 'none') setPanel('none') }} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="显示或隐藏控制栏" />
-      <div className="page-tap page-tap-right" onClick={() => turn(1)} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="下一页" />
+      <div className="page-tap page-tap-left" onClick={() => handleTap('left')} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="上一页" />
+      <div className="page-tap page-tap-center" onClick={() => handleTap('center')} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="显示或隐藏控制栏" />
+      <div className="page-tap page-tap-right" onClick={() => handleTap('right')} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="下一页" />
+
+      {/* 页码常显：固定在底部，不随菜单隐藏 */}
+      {chapters.length > 0 && (
+        <div className="reader-page-status">{page + 1} / {pageCount} 页 · {idx + 1}/{chapters.length} 章</div>
+      )}
 
       {chrome && (
         <div className="reader-chrome" onClick={e => e.stopPropagation()}>
           <div className="chrome-bar">
-            <button className={panel === 'toc' ? 'on' : ''} onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>
-              <span>☰</span><small>目录</small>
-            </button>
-            <button onClick={toggleDayNight}>
-              <span>{settings.theme === 'night' ? '☾' : '☀'}</span><small>{settings.theme === 'night' ? '黑夜' : '白天'}</small>
-            </button>
-            <button className={panel === 'settings' ? 'on' : ''} onClick={() => setPanel(panel === 'settings' ? 'none' : 'settings')}>
-              <span>⚙</span><small>设置</small>
-            </button>
+            <button className={panel === 'toc' ? 'on' : ''} onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>目录</button>
+            <button onClick={toggleDayNight}>{settings.theme === 'night' ? '白天' : '黑夜'}</button>
+            <button className={panel === 'settings' ? 'on' : ''} onClick={() => setPanel(panel === 'settings' ? 'none' : 'settings')}>设置</button>
           </div>
 
           {panel === 'toc' && (

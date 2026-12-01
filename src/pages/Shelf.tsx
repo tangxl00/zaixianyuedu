@@ -51,7 +51,7 @@ export default function Shelf() {
   const isList = settings.shelfMode === 'list'
   // 宫格模式固定一行三本，不再提供列数设置
   const cols = isList ? 1 : 3
-  const openRead = (b: ShelfBook) => nav('/read?url=' + encodeURIComponent(b.lastReadUrl || b.url) + '&book=' + encodeURIComponent(b.url))
+  const openRead = (b: ShelfBook) => nav('/read?url=' + encodeURIComponent(b.lastReadUrl || b.url) + '&book=' + encodeURIComponent(b.url) + '&page=' + (b.lastPage || 0))
 
   return (
     <section className="page shelf-page">

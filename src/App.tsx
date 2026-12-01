@@ -33,12 +33,10 @@ function BackArrow() {
   const nav = useNavigate()
   const location = useLocation()
   const p = location.pathname
-  const show = p.startsWith('/read') || p.startsWith('/book') || p.startsWith('/search') || p.startsWith('/history')
+  // 阅读页返回箭头内置于顶部菜单，随菜单显隐，这里不再渲染。
+  const show = p.startsWith('/book') || p.startsWith('/search') || p.startsWith('/history')
   if (!show) return null
-  const onBack = () => {
-    if (p.startsWith('/read')) window.dispatchEvent(new Event('zyyue-reader-back'))
-    else nav(-1)
-  }
+  const onBack = () => nav(-1)
   return (
     <button className="back-arrow" onClick={onBack} aria-label="返回">‹</button>
   )

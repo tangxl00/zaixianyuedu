@@ -41,11 +41,11 @@ export default function ReadingHistory() {
             <button
               className="history-full-row"
               key={r.bookUrl + r.chapterUrl + i}
-              onClick={() => nav('/read?url=' + encodeURIComponent(r.chapterUrl) + '&book=' + encodeURIComponent(r.bookUrl))}
+              onClick={() => nav('/read?url=' + encodeURIComponent(r.chapterUrl) + '&book=' + encodeURIComponent(r.bookUrl) + '&page=' + (r.page || 0))}
             >
               <div className="hfr-main">
                 <div className="hfr-book">{r.bookName}</div>
-                <div className="hfr-chapter">{r.chapterName}</div>
+                <div className="hfr-chapter">{r.chapterName}{r.page ? ' · 第' + (r.page + 1) + '页' : ''}</div>
               </div>
               <div className="hfr-side">
                 <div className="hfr-time">{fmtTime(r.time)}</div>
