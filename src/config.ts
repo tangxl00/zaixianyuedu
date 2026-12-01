@@ -15,3 +15,13 @@ export function relayRawUrl(url: string, charset: string): string {
     encodeURIComponent(charset)
   )
 }
+
+export function relayProbeUrl(url: string): string {
+  return (
+    RELAY_BASE +
+    '/api/probe?sharecode=' +
+    encodeURIComponent(RELAY_CODE) +
+    '&url=' +
+    encodeURIComponent(url)
+  )
+}

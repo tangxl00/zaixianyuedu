@@ -12,6 +12,9 @@ export interface BookSource extends RuleSet {
   exploreGroups?: { name: string; url: string }[]
   header?: string
   bookUrlPattern?: string
+  // 开发期已验证站点在线（服务端可正常抓取首页）。当本机网络路径超时时，
+  // 延迟检测降级为「网络受限」而不是误报「不可达」。
+  fallbackOnline?: boolean
 }
 
 const UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36'
@@ -117,6 +120,7 @@ const biquge: BookSource = {
   bookSourceComment: '繁体源，展示时转简体；搜索 /search.php?keyword=，书籍 /book/{id}.html。',
   traditional: true,
   enabledDefault: false,
+  fallbackOnline: true,
   header: JSON.stringify({ 'User-Agent': UA, Referer: 'https://www.biquge.tw/' }),
   bookUrlPattern: 'biquge\\.tw/book/',
   searchUrl: '/search.php?keyword={{key}}',

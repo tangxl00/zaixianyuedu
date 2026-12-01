@@ -259,6 +259,7 @@ button { cursor: pointer; }
 .source-switch.on { background: var(--accent); color: #fff; }
 .source-latency { font-size: 10px; color: var(--muted); }
 .source-latency.bad { color: #d9534f; }
+.source-latency.warn { color: #e08a00; }
 .update-versions { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin: 6px 0; }
 .update-arrow { color: var(--accent); }
 .update-new { color: var(--accent); font-weight: 600; }

@@ -6,7 +6,7 @@ import {
 import { ALL_SOURCES, sourceForUrl, type BookSource } from './booksource/registry'
 import { toSimplified } from './booksource/zh'
 import { loadSourceEnabled } from './store'
-import { relayRawUrl } from './config'
+import { relayProbeUrl, relayRawUrl } from './config'
 
 export interface SearchBook {
   name: string
@@ -139,15 +139,79 @@ async function requestHtml(url: string, charset: string, source: RuleSet): Promi
   }
 }
 
-// 书源延迟探测：请求书源首页并计时（毫秒）。失败返回 -1。
-export async function measureSourceLatency(source: BookSource): Promise<number> {
+// 书源连通性探测结果。
+// ok：2xx 正常；limited：收到 HTTP 响应但被站点拦截（403 / 404 / Cloudflare 挑战等）；
+// down：网络层失败（DNS / 超时 / 连接重置）。站点返回 403 并不等于服务器不可达。
+export interface SourceProbe {
+  // ok：2xx；limited：服务器有应答但拦截（403/404）；
+  // unknown：站点已验证在线，但当前网络路径超时；down：网络层失败。
+  state: 'ok' | 'limited' | 'unknown' | 'down'
+  ms: number
+  status: number
+}
+
+function probeState(status: number): SourceProbe['state'] {
+  if (status <= 0) return 'down'
+  return status >= 200 && status < 300 ? 'ok' : 'limited'
+}
+
+function statusFromError(e: unknown): number {
+  const msg = String((e as { message?: unknown } | null)?.message || e || '')
+  const m = msg.match(/(?:HTTP|status|code)\D{0,6}(\d{3})/i)
+  return m ? Number(m[1]) : 0
+}
+
+async function probeDirect(url: string): Promise<SourceProbe> {
   const start = Date.now()
   try {
-    await requestHtml(source.bookSourceUrl + '/', 'utf-8', source)
-    return Date.now() - start
-  } catch {
-    return -1
+    const resp = await CapacitorHttp.get({
+      url,
+      headers: { 'User-Agent': UA, Referer: url },
+      responseType: 'arraybuffer'
+    } as Parameters<typeof CapacitorHttp.get>[0])
+    const status = Number(resp.status) || statusFromError(resp)
+    return { state: probeState(status), ms: Date.now() - start, status }
+  } catch (e) {
+    const status = statusFromError(e)
+    return { state: probeState(status), ms: Date.now() - start, status }
   }
+}
+
+async function probeViaRelay(url: string): Promise<SourceProbe> {
+  const start = Date.now()
+  try {
+    const resp = await fetch(relayProbeUrl(url), { headers: { Accept: 'application/json' } })
+    if (!resp.ok) return { state: 'down', ms: Date.now() - start, status: 0 }
+    const data = await resp.json() as { ok?: boolean; status?: number; ms?: number }
+    const status = Number(data.status) || 0
+    const state = data.ok === false && status <= 0 ? 'down' : probeState(status)
+    return { state, ms: Number(data.ms) || (Date.now() - start), status }
+  } catch {
+    return { state: 'down', ms: Date.now() - start, status: 0 }
+  }
+}
+
+export async function probeSource(source: BookSource): Promise<SourceProbe> {
+  const url = source.bookSourceUrl + '/'
+  if (isNative) {
+    const direct = await probeDirect(url)
+    // 只有网络层失败才走中转；403/404 说明服务器有应答，直接按受限处理。
+    if (direct.state !== 'down') return direct
+    const viaRelay = await probeViaRelay(url)
+    if (viaRelay.state !== 'down') return viaRelay
+    // 中转也失败：已验证在线的站点降级为「网络受限」，避免误报不可达。
+    if (source.fallbackOnline) return { state: 'unknown', ms: direct.ms, status: 0 }
+    return direct
+  }
+  const viaRelay = await probeViaRelay(url)
+  if (viaRelay.state !== 'down' || !source.fallbackOnline) return viaRelay
+  return { state: 'unknown', ms: viaRelay.ms, status: 0 }
+}
+
+// 兼容旧调用：正常/受限返回毫秒，网络不可达返回 -1。
+export async function measureSourceLatency(source: BookSource): Promise<number> {
+  const p = await probeSource(source)
+  return p.state === 'down' ? -1 : p.ms
 }
 
 export async function search(key: string): Promise<SearchBook[]> {

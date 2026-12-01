@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ALL_SOURCES } from '../booksource/registry'
-import { clearSourceCache, getEnabledSources, measureSourceLatency } from '../api'
+import { clearSourceCache, getEnabledSources, probeSource, type SourceProbe } from '../api'
 import {
   APP_VERSION, checkUpdate, openPlatformDownload, pickPlatformAsset,
   type ReleaseInfo
@@ -20,7 +20,7 @@ export default function Mine() {
   const [updateInfo, setUpdateInfo] = useState<{ hasUpdate: boolean; release: ReleaseInfo } | null>(null)
   const [updateMsg, setUpdateMsg] = useState('')
   const [sourceState, setSourceState] = useState<Record<string, boolean>>(() => loadSourceEnabled())
-  const [latency, setLatency] = useState<Record<string, number>>({})
+  const [latency, setLatency] = useState<Record<string, SourceProbe>>({})
   const [testing, setTesting] = useState(false)
   const nav = useNavigate()
 
@@ -41,9 +41,9 @@ export default function Mine() {
 
   async function testSources() {
     setTesting(true)
-    const results: Record<string, number> = {}
+    const results: Record<string, SourceProbe> = {}
     await Promise.all(ALL_SOURCES.map(async s => {
-      results[s.id] = await measureSourceLatency(s)
+      results[s.id] = await probeSource(s)
     }))
     setLatency(results)
     setTesting(false)
@@ -122,7 +122,7 @@ export default function Mine() {
             </button>
             {ALL_SOURCES.map(s => {
               const on = isSourceOn(s.id)
-              const ms = latency[s.id]
+              const p = latency[s.id]
               return (
                 <div className={`source-item ${on ? '' : 'source-off'}`} key={s.id}>
                   <div className="source-head">
@@ -134,8 +134,16 @@ export default function Mine() {
                   <div className="source-url">{s.bookSourceUrl}</div>
                   <div className="source-foot">
                     <span className="source-tag">内置 · {on ? '使用中' : '已停用'}</span>
-                    <span className={`source-latency ${ms !== undefined && ms < 0 ? 'bad' : ''}`}>
-                      {ms === undefined ? '未检测' : ms < 0 ? '不可达' : ms + ' ms'}
+                    <span className={`source-latency ${!p ? '' : p.state === 'down' ? 'bad' : p.state === 'ok' ? '' : 'warn'}`}>
+                      {!p
+                        ? '未检测'
+                        : p.state === 'down'
+                          ? '不可达'
+                          : p.state === 'unknown'
+                            ? '网络受限'
+                            : p.state === 'limited'
+                              ? `${p.ms} ms · 站点限制 ${p.status}`
+                              : `${p.ms} ms`}
                     </span>
                   </div>
                 </div>
