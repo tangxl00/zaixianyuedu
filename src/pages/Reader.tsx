@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { getContentChain, getToc, type Chapter, type ContentResult } from '../api'
+import { contentCache, getContentChain, getToc, type Chapter, type ContentResult } from '../api'
 import { addToShelf, loadSettings, loadShelf, saveSettings, updateProgress, type PageMode, type Settings, type ThemeName } from '../store'
 
 interface LocalChapter extends Chapter {
   content?: string
 }
-
-// 章节正文缓存：当前章后面的 5 章会被预取，翻章时直接命中，避免等待网络。
-const contentCache = new Map<string, ContentResult>()
 
 function parseLocalChapters(text: string, base: string): LocalChapter[] {
   const lines = text.replace(/\r/g, '').split('\n')
@@ -52,6 +49,7 @@ export default function Reader() {
   const bookAuthor = params.get('author') || ''
   const urlIdx = params.get('idx')
   const urlPage = params.get('page')
+  const coverUrl = params.get('cover') || ''
   const initialIdx = Number(urlIdx || 0)
   const isLocal = bookUrl.startsWith('local://')
   // 续读：URL 未显式指定页码时，从书架读取上次保存的页（章节由 initialUrl 定位）。
@@ -81,6 +79,8 @@ export default function Reader() {
   const resumePending = useRef(true)
   // 当前页镜像：供正文加载回调写入进度，避免把 page 放进 effect 依赖导致翻页重载正文。
   const pageRef = useRef(0)
+  // 切章时的目标页：'end' 表示跳到目标章最后一页，数字表示具体页码。
+  const pendingPageRef = useRef<number | 'end' | null>(null)
   const chapterPercent = (i: number) => chapters.length ? ((i + 1) / chapters.length) * 100 : 0
 
   useEffect(() => {
@@ -203,14 +203,25 @@ export default function Reader() {
     if (currentParts.length) result.push(currentParts.join(''))
     if (!result.length) result.push(data.content)
     setPages(result)
-    setPage(p => Math.min(p, result.length - 1))
-  }, [data, viewport.h, viewport.w, isScrollMode, settings.fontSize, settings.lineHeight])
+    if (pendingPageRef.current !== null) {
+      const target = pendingPageRef.current === 'end' ? result.length - 1 : Math.min(pendingPageRef.current, result.length - 1)
+      pendingPageRef.current = null
+      pageRef.current = target
+      setPage(target)
+      if (bookUrl && chapters[idx]) {
+        updateProgress(bookUrl, chapters[idx], chapters.length ? ((idx + 1) / chapters.length) * 100 : 0, target)
+      }
+    } else {
+      setPage(p => Math.min(p, result.length - 1))
+    }
+  }, [data, viewport.h, viewport.w, isScrollMode, settings.fontSize, settings.lineHeight, bookUrl, idx])
 
   const displayPages = useMemo(() => (isScrollMode ? (data ? [data.content] : []) : pages), [isScrollMode, data, pages])
   const pageCount = displayPages.length
 
-  const go = useCallback((next: number) => {
+  const go = useCallback((next: number, atEnd = false) => {
     if (next < 0 || next >= chapters.length) return
+    pendingPageRef.current = atEnd ? 'end' : 0
     setIdx(next)
     setData(null)
     setPanel('none')
@@ -232,7 +243,7 @@ export default function Reader() {
       else go(idx + 1)
     } else {
       if (page > 0) remember(page - 1)
-      else go(idx - 1)
+      else go(idx - 1, true)
     }
   }, [page, pageCount, idx, go, bookUrl, chapters, chapterPercent])
 
@@ -263,7 +274,7 @@ export default function Reader() {
   function leaveReader() {
     const onShelf = loadShelf().some(b => b.url === bookUrl)
     if (!isLocal && bookUrl && !onShelf) {
-      setShelfBook({ url: bookUrl, name: bookName || '这本书', author: bookAuthor, coverUrl: '' })
+      setShelfBook({ url: bookUrl, name: bookName || '这本书', author: bookAuthor, coverUrl })
       setAskShelf(true)
       return
     }
@@ -315,7 +326,7 @@ export default function Reader() {
       {chrome && (
         <div className="reader-top reader-top-floating" onClick={e => e.stopPropagation()}>
           <button className="icon-btn reader-top-back" onClick={leaveReader} aria-label="返回">‹</button>
-          <span className="reader-top-spacer" />
+          <span className="reader-top-title">{chapters[idx]?.chapterName || data?.title || '正文'}</span>
           <button className="icon-btn" onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>☰</button>
         </div>
       )}
@@ -341,9 +352,13 @@ export default function Reader() {
       <div className="page-tap page-tap-center" onClick={() => handleTap('center')} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="显示或隐藏控制栏" />
       <div className="page-tap page-tap-right" onClick={() => handleTap('right')} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="下一页" />
 
-      {/* 页码常显：固定在底部，不随菜单隐藏 */}
+      {/* 底部页码条：上一章 / 页码 / 下一章，常显不随菜单隐藏 */}
       {chapters.length > 0 && (
-        <div className="reader-page-status">{page + 1} / {pageCount} 页 · {idx + 1}/{chapters.length} 章</div>
+        <div className="reader-page-bar" onClick={e => e.stopPropagation()}>
+          <button className="reader-chapter-btn" disabled={idx <= 0} onClick={() => go(idx - 1, true)}>‹ 上一章</button>
+          <span className="reader-page-status">{page + 1} / {pageCount} 页 · {idx + 1}/{chapters.length} 章</span>
+          <button className="reader-chapter-btn" disabled={idx >= chapters.length - 1} onClick={() => go(idx + 1)}>下一章 ›</button>
+        </div>
       )}
 
       {chrome && (

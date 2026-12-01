@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.5.5** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.5.5/zaixianyuedu-v1.5.5.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.5.5/zaixianyuedu-v1.5.5.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.5.6** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.5.6/zaixianyuedu-v1.5.6.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.5.6/zaixianyuedu-v1.5.6.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -83,6 +83,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.5.6 | 2026-12-01 | 阅读器菜单显示章节名、翻章到上一章末页、书架封面补全、页面紧凑化、更新改为选择式确认、目录与正文缓存加速、底部章节切换按钮、我的页精简 |
 | v1.5.5 | 2026-12-01 | 阅读器 8 项体验修复：左右点击/滑动翻页、返回箭头与菜单同步、底部菜单仅文字、页码常显、点击任意处收菜单、返回上一层级、书架三列自适应、章页级进度续读；正文两端对齐 |
 | v1.5.4 | 2026-12-01 | 修复 Android CapacitorHttp base64 未解码导致分类/搜索空列表；书架设置迁移强制三列宫格 |
 | v1.5.3 | 2026-12-01 | 书源切换到 www.sudugu520.com；阅读器改为物理分页左右翻页；检查更新自动直达平台安装包 |

@@ -44,6 +44,11 @@ const SOURCE = builtin[0] as RuleSet
 const UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36'
 const isNative = Capacitor.isNativePlatform()
 
+// 书籍信息、目录、正文的轻量内存缓存：详情页与阅读器共享，避免重复网络往返。
+const bookCache = new Map<string, BookInfo>()
+const tocCache = new Map<string, { chapters: Chapter[]; nextUrl: string }>()
+export const contentCache = new Map<string, ContentResult>()
+
 async function requestViaRelay(url: string, charset: string): Promise<string> {
   const resp = await fetch(relayRawUrl(url, charset), {
     headers: { Accept: 'text/html,*/*' }
@@ -120,15 +125,23 @@ export async function explore(url: string): Promise<SearchBook[]> {
 
 export async function getBook(url: string): Promise<BookInfo> {
   const full = absoluteUrl(url, SOURCE.bookSourceUrl)
+  const cached = bookCache.get(full)
+  if (cached) return cached
   const html = await requestHtml(full, 'utf-8')
-  return parseBookInfo(html, SOURCE, full) as unknown as BookInfo
+  const info = parseBookInfo(html, SOURCE, full) as unknown as BookInfo
+  bookCache.set(full, info)
+  return info
 }
 
 export async function getToc(url: string): Promise<{ chapters: Chapter[]; nextUrl: string }> {
   const full = absoluteUrl(url, SOURCE.bookSourceUrl)
+  const cached = tocCache.get(full)
+  if (cached) return cached
   const html = await requestHtml(full, 'utf-8')
   const r = parseToc(html, SOURCE, full)
-  return { chapters: r.chapters as unknown as Chapter[], nextUrl: r.nextUrl }
+  const result = { chapters: r.chapters as unknown as Chapter[], nextUrl: r.nextUrl }
+  tocCache.set(full, result)
+  return result
 }
 
 export async function getContent(url: string): Promise<ContentResult> {
@@ -138,6 +151,8 @@ export async function getContent(url: string): Promise<ContentResult> {
 }
 
 export async function getContentChain(firstUrl: string, maxPages = 5): Promise<ContentResult> {
+  const cached = contentCache.get(firstUrl)
+  if (cached) return cached
   let url = firstUrl
   let title = ''
   const parts: string[] = []
@@ -148,5 +163,17 @@ export async function getContentChain(firstUrl: string, maxPages = 5): Promise<C
     if (!r.nextUrl || r.nextUrl === url) break
     url = r.nextUrl
   }
-  return { title, content: parts.join('<hr/>'), nextUrl: '' }
+  const result = { title, content: parts.join('<hr/>'), nextUrl: '' }
+  contentCache.set(firstUrl, result)
+  return result
+}
+
+// 详情页点开阅读前后台预取正文，打开阅读器时直接命中缓存。
+export function prefetchContent(url: string): void {
+  if (url && !contentCache.has(url)) void getContentChain(url).catch(() => {})
+}
+
+// 书架中历史书籍缺少封面时，从书源重新解析并回填。
+export async function fetchCover(url: string): Promise<string> {
+  try { return (await getBook(url)).coverUrl || '' } catch { return '' }
 }

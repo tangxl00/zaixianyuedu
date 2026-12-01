@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { getBook, getToc, type BookInfo, type Chapter } from '../api'
+import { getBook, getToc, prefetchContent, type BookInfo, type Chapter } from '../api'
 import { addToShelf, loadShelf, removeFromShelf } from '../store'
 
 export default function Detail() {
@@ -37,7 +37,9 @@ export default function Detail() {
       ? saved.lastReadUrl
       : (chapters[0]?.chapterUrl || tocUrl)
     const idx = chapters.findIndex(c => c.chapterUrl === chapterUrl)
-    nav('/read?url=' + encodeURIComponent(chapterUrl) + '&book=' + encodeURIComponent(url) + '&name=' + encodeURIComponent(book?.name || '') + '&idx=' + idx + '&page=' + (saved?.lastPage || 0))
+    // 后台预取正文，阅读器打开时直接命中缓存，减少封面到正文的等待。
+    prefetchContent(chapterUrl)
+    nav('/read?url=' + encodeURIComponent(chapterUrl) + '&book=' + encodeURIComponent(url) + '&name=' + encodeURIComponent(book?.name || '') + '&idx=' + idx + '&page=' + (saved?.lastPage || 0) + '&cover=' + encodeURIComponent(book?.coverUrl || ''))
   }
 
   function toggleShelf() {
@@ -82,7 +84,10 @@ export default function Detail() {
           <div
             key={c.chapterUrl + i}
             className="toc-item"
-            onClick={() => nav('/read?url=' + encodeURIComponent(c.chapterUrl) + '&book=' + encodeURIComponent(url) + '&idx=' + i + '&name=' + encodeURIComponent(book.name))}
+            onClick={() => {
+              prefetchContent(c.chapterUrl)
+              nav('/read?url=' + encodeURIComponent(c.chapterUrl) + '&book=' + encodeURIComponent(url) + '&idx=' + i + '&name=' + encodeURIComponent(book.name) + '&cover=' + encodeURIComponent(book.coverUrl || ''))
+            }}
           >
             <span className="toc-idx">{i + 1}</span>{c.chapterName}
           </div>

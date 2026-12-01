@@ -27,18 +27,19 @@ export default function Mine() {
     setUpdateMsg('')
     setUpdateInfo(null)
     try {
-      const info = await checkUpdate()
-      setUpdateInfo(info)
-      // 发现新版本时自动识别平台并打开对应安装包下载直链
-      if (info.hasUpdate) {
-        const ok = openPlatformDownload(info.release)
-        setUpdateMsg(ok ? '已打开当前系统安装包下载链接' : '当前系统暂无可用安装包')
-      }
+      // 只展示版本信息，是否更新由用户选择
+      setUpdateInfo(await checkUpdate())
     } catch (e) {
       setUpdateMsg(String((e as Error).message || e))
     } finally {
       setChecking(false)
     }
+  }
+
+  function doUpdate() {
+    if (!updateInfo) return
+    const ok = openPlatformDownload(updateInfo.release)
+    setUpdateMsg(ok ? '已打开当前系统安装包下载链接' : '当前系统暂无可用安装包')
   }
 
   function toggleNight() {
@@ -69,7 +70,6 @@ export default function Mine() {
         <div className="avatar">阅</div>
         <div>
           <div className="mine-name">读书</div>
-          <div className="mine-sub">内置速读谷书源 · Android / iOS</div>
         </div>
       </div>
 
@@ -118,11 +118,14 @@ export default function Mine() {
           <div className="update-panel">
             {updateInfo.hasUpdate ? (
               <>
-                <div className="update-panel-title">发现新版本 v{updateInfo.release.version}</div>
+                <div className="update-panel-title">发现新版本 v{updateInfo.release.version}（当前 v{APP_VERSION}）</div>
                 <div className="update-panel-body">{updateInfo.release.body}</div>
-                <button className="update-btn" onClick={() => openPlatformDownload(updateInfo.release)}>
-                  重新打开下载 · {pickPlatformAsset(updateInfo.release)?.name || '当前系统安装包'}
-                </button>
+                <div className="update-actions">
+                  <button className="update-btn" onClick={doUpdate}>
+                    立即更新 · {pickPlatformAsset(updateInfo.release)?.name || '当前系统安装包'}
+                  </button>
+                  <button className="update-btn ghost" onClick={() => setUpdateInfo(null)}>暂不更新</button>
+                </div>
               </>
             ) : (
               <div className="update-ok">已是最新版本</div>

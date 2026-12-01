@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { addToShelf, loadShelf, loadSettings, removeFromShelf, saveShelf, saveSettings, type ShelfBook, type Settings } from '../store'
+import { getBook } from '../api'
+
+// 同一会话内每本书只尝试补全一次封面，避免反复进入书架重复请求。
+const coverAttempted = new Set<string>()
 
 export default function Shelf() {
   const [books, setBooks] = useState<ShelfBook[]>([])
@@ -11,7 +15,25 @@ export default function Shelf() {
   const fileRef = useRef<HTMLInputElement>(null)
   const nav = useNavigate()
 
-  useEffect(() => { setBooks(loadShelf()) }, [])
+  useEffect(() => {
+    const list = loadShelf()
+    setBooks(list)
+    // 历史书籍可能缺少封面：从书源重新解析封面并回填书架。
+    for (const b of list) {
+      if (b.local || b.coverUrl || coverAttempted.has(b.url)) continue
+      coverAttempted.add(b.url)
+      void getBook(b.url).then(info => {
+        if (!info.coverUrl) return
+        const latest = loadShelf()
+        const i = latest.findIndex(x => x.url === b.url)
+        if (i >= 0 && !latest[i].coverUrl) {
+          latest[i].coverUrl = info.coverUrl
+          saveShelf(latest)
+          setBooks([...latest])
+        }
+      }).catch(() => {})
+    }
+  }, [])
 
   function patch(p: Partial<Settings>) {
     const next = { ...settings, ...p }
@@ -51,7 +73,7 @@ export default function Shelf() {
   const isList = settings.shelfMode === 'list'
   // 宫格模式固定一行三本，不再提供列数设置
   const cols = isList ? 1 : 3
-  const openRead = (b: ShelfBook) => nav('/read?url=' + encodeURIComponent(b.lastReadUrl || b.url) + '&book=' + encodeURIComponent(b.url) + '&page=' + (b.lastPage || 0))
+  const openRead = (b: ShelfBook) => nav('/read?url=' + encodeURIComponent(b.lastReadUrl || b.url) + '&book=' + encodeURIComponent(b.url) + '&page=' + (b.lastPage || 0) + '&cover=' + encodeURIComponent(b.coverUrl || ''))
 
   return (
     <section className="page shelf-page">
@@ -86,7 +108,8 @@ export default function Shelf() {
           {books.map(b => (
             <div className={'shelf-card' + (isList ? ' list-card' : '')} key={b.url}>
               <div className="cover" onClick={() => openRead(b)}>
-                {b.coverUrl ? <img src={b.coverUrl} alt={b.name} /> : <span>{b.name.slice(0, 1)}</span>}
+                <span className="cover-fallback">{b.name.slice(0, 1)}</span>
+                {b.coverUrl && <img src={b.coverUrl} alt={b.name} onError={e => { e.currentTarget.style.display = 'none' }} />}
                 {b.progress > 0 && <i className="cover-progress">{b.progress.toFixed(1)}%</i>}
               </div>
               <div className="shelf-meta">
