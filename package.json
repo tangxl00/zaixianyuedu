@@ -1,10 +1,12 @@
 {
   "name": "zaixianyuedu",
-  "version": "1.0.0",
-  "description": "仿 tingshu 风格的在线读书软件，内置速读谷书源，编译为 Android 与 iOS 双端",
+  "version": "1.5.5",
+  "description": "读书 App：内置速读谷书源，仅编译 Android 与 iOS 双端",
   "private": true,
   "type": "module",
   "scripts": {
+    "prebuild": "node scripts/check-readme.mjs",
+    "readme:sync": "node scripts/sync-readme.mjs",
     "dev": "vite",
     "dev:server": "node server/proxy.cjs",
     "build": "tsc -b && vite build",

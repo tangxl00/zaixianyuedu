@@ -1,58 +1,106 @@
-# 在线阅读（zaixianyuedu）
+# 读书（zaixianyuedu）
 
-仿 tingshu 风格的在线读书软件。内置速读谷书源，一套代码编译 **Android + iOS 双端**（不做 PC 端）。
+仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
+
+<!-- VERSION:BEGIN -->
+**当前版本：v1.5.5** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.5.5/zaixianyuedu-v1.5.5.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.5.5/zaixianyuedu-v1.5.5.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+<!-- VERSION:END -->
 
 ## 技术栈
 
-- React 18 + TypeScript + Vite（Web 内核）
-- Capacitor 6（Android / iOS 原生容器）
-- 内置 Legado 格式书源（`src/booksource/suduguu.json`）
-- 浏览器端规则引擎（CSS / Default 规则 + 正则净化，DOMParser 解析）
+- React 18 + TypeScript + Vite + HashRouter（Web 内核）
+- Capacitor 6 原生容器：仓库内只有 `android/` 与 `ios/` 两个原生工程
+- 原生网络走 `CapacitorHttp`，规避 WebView 跨域；Android 的 `arraybuffer` 响应为 base64，统一还原字节后解码
+- Legado 3.x 书源规则引擎：`@css:` / Default 规则、正则净化、DOMParser 解析
+- `iconv-lite` 处理 UTF-8 / GBK，直连优先、失败回落中转 `/api/raw`
+- `localStorage` 持久化书架、阅读记录、设置与搜索历史
+- 线上更新：中转 `/api/update` 读取 GitHub `releases/latest`，按平台自动打开 apk / ipa 直链
+- iOS 打包：GitHub Actions（`macos-latest` + `xcodebuild`，推送 `ios-*` tag 触发）
 
 ## 功能
 
-- 搜索：调用 `/i/sor.aspx`，按 GBK 编码关键词
-- 发现：玄幻 / 仙侠 / 都市 / 历史 / 军事 / 科幻 / 言情 分类
-- 书籍详情：书名、作者、分类、字数、简介、封面
-- 目录：整本书章节列表
-- 阅读器：正文排版、字号 / 行距 / 主题设置、同章分页自动拼接、章节跳转、键盘翻页
-- 书架：本地持久化、阅读进度、继续阅读
+**书架**
+- 宽度自适应一行三列宫格 / 列表模式切换，封面比例适中，一屏约三行
+- 按阅读时间或书名排序、本地 txt 导入、阅读进度显示、继续阅读
+- 新书退出阅读时提示加入书架；阅读记录按书去重，只保留最新章节
+
+**发现 / 搜索**
+- 玄幻 / 仙侠 / 都市 / 历史 / 军事 / 科幻 / 言情 七个分类
+- 原地输入搜索框、搜索历史、书名 / 作者检索
+- 书籍详情：书名、作者、分类、字数、简介、封面、整本目录
+
+**阅读器**
+- 物理分页左右翻页：左 / 右点击区 + 左滑 / 右滑，越界自动翻章
+- 点击屏幕中间唤起菜单，返回箭头与菜单同步显隐；菜单唤起后点击任意位置收起
+- 底部菜单仅文字（目录 / 昼夜 / 设置）；页码「x/y 页 · a/b 章」底部常显
+- 字号、行距、主题、亮度、翻页模式、章节倒序、目录定位、正文两端对齐
+- 后 5 章预缓存；进度细化到「第几章第几页」，每次打开自动续读
+- iOS 刘海 / Home Indicator 与 Android 状态栏安全区适配
+
+**我的**
+- 阅读记录独立页、昼夜模式、书源管理、清理缓存
+- 检查更新：显示当前版本，发现新版后直接跳转对应平台安装包
 
 ## 开发
 
 ```bash
 npm install
-npm run dev:server   # 浏览器预览时的本地 API 代理（GBK + 跨域）
-npm run dev          # 打开 http://127.0.0.1:5173
+npm run dev            # http://127.0.0.1:5173（浏览器预览，经中转取数）
+npm run dev:server     # 本地 API 代理（仅开发调试用）
 ```
+
+浏览器预览使用 HashRouter；正式包在原生容器内用 `CapacitorHttp` 直连书源。
 
 ## 双端编译
 
 ```bash
-npm run build
-
-# Android
-npx cap add android
+npm run build          # prebuild 会自动校验 README 版本是否同步
 npx cap sync android
 cd android && ./gradlew assembleDebug
-
-# iOS（需 macOS + Xcode）
-npx cap add ios
-npx cap sync ios
-cd ios/App && xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug
 ```
 
-或直接使用脚本：
+产物：`android/app/build/outputs/apk/debug/app-debug.apk`。
+
+iOS 需 macOS + Xcode，仓库通过打 `ios-*` tag 触发 GitHub Actions 产出 IPA：
 
 ```bash
-npm run build:android
-npm run build:ios
+git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 ```
+
+也可在 macOS 上执行 `npm run build:ios`（内部为 `cap sync ios && cap build ios`）。
 
 ## 内置书源
 
-`suduguu.json` 为 Legado 3.x 书源数组，包含主源与 GBK 备用源。规则要点：
+`src/booksource/suduguu.json` 为 Legado 3.x 书源数组，主源与备用源均指向 **https://www.sudugu520.com**：
 
-- 搜索参数按 GBK 编码（`charset=gbk`）
-- 列表 `div.item`、详情 `.itemtxt h1 a`、目录 `#list li`、正文 `div.con`
+- 搜索 `/i/sor.aspx?key={{key}}`，关键词 **UTF-8** 编码（旧域名 `suduguu.com` 的 GBK 搜索已失效）
+- 列表 `div.container > div.item`、详情 `.itemtxt h1 a`、目录 `#list li`、正文 `div.con`
 - 翻页 `.prenext > span:last-child > a`，末页自动切换为下一章链接
+- 网络策略：直连优先，TLS 异常时回落中转 `RELAY_BASE/api/raw`
+
+## 版本记录
+
+<!-- CHANGELOG:BEGIN -->
+| 版本 | 日期 | 主要变更 |
+| --- | --- | --- |
+| v1.5.5 | 2026-12-01 | 阅读器 8 项体验修复：左右点击/滑动翻页、返回箭头与菜单同步、底部菜单仅文字、页码常显、点击任意处收菜单、返回上一层级、书架三列自适应、章页级进度续读；正文两端对齐 |
+| v1.5.4 | 2026-12-01 | 修复 Android CapacitorHttp base64 未解码导致分类/搜索空列表；书架设置迁移强制三列宫格 |
+| v1.5.3 | 2026-12-01 | 书源切换到 www.sudugu520.com；阅读器改为物理分页左右翻页；检查更新自动直达平台安装包 |
+| v1.5.1–1.5.2 | 2026-12-01 | 阅读记录去重、退出加书架提示、返回箭头、宫格三列、搜索原地输入、iOS 安全区与 UI 修正 |
+| v1.5.0 | 2026-11-30 | 三 Tab 重构、线上更新、应用改名「读书」与新图标、书源中转服务 |
+<!-- CHANGELOG:END -->
+
+## 维护约定：每次发版必须同步本页
+
+GitHub 仓库首页展示的就是本文件。每次迭代按以下顺序执行，缺少任一步 `npm run build` 会直接失败：
+
+```bash
+# 1. 修改 src/update.ts 中的 APP_VERSION（按 1.5.1 → 1.5.2 → … 递增）
+# 2. 同步 README 版本、下载直链与版本记录，并同步 package.json version
+npm run readme:sync -- --notes "本版变更说明"
+# 3. 构建（prebuild 自动校验 README / package.json / APP_VERSION 三者一致）
+npm run build
+# 4. 出双端包并发布 Release 后，把 README 一并推送到 main
+```
+
+`npm run readme:sync` 会更新 `<!-- VERSION:BEGIN -->` 区块、`<!-- CHANGELOG:BEGIN -->` 表格与 `package.json` 的 `version`；`scripts/check-readme.mjs` 是 `prebuild` 钩子，版本不一致时给出修复命令并中止构建。
