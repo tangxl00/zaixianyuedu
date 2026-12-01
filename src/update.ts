@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { RELAY_BASE, RELAY_CODE } from './config'
 
-export const APP_VERSION = '1.5.0'
+export const APP_VERSION = '1.5.1'
 export const RELEASES_URL = 'https://github.com/tangxl00/zaixianyuedu/releases'
 
 export interface UpdateAsset {
@@ -66,7 +66,8 @@ export async function downloadAndInstall(asset: UpdateAsset): Promise<'installed
     await Updater.install({ path: result.path })
     return 'installed'
   }
-  window.open(RELEASES_URL, '_blank')
+  // 非安卓端直接打开当前平台安装包的下载直链，不再跳发布页。
+  window.open(asset.downloadUrl || relayUrl(asset.path), '_blank')
   return 'external'
 }
 

@@ -77,7 +77,7 @@ export default function Mine() {
       <div className="mine-profile">
         <div className="avatar">阅</div>
         <div>
-          <div className="mine-name">在线阅读</div>
+          <div className="mine-name">读书</div>
           <div className="mine-sub">内置速读谷书源 · Android / iOS</div>
         </div>
       </div>
@@ -134,10 +134,14 @@ export default function Mine() {
                     .filter((a) => (Capacitor.getPlatform() === 'android' ? a.name.endsWith('.apk') : a.name.endsWith('.ipa')))
                     .map((a) => (
                       <button className="update-btn" key={a.name} disabled={downloading} onClick={() => onDownload(a)}>
-                        {a.name.endsWith('.apk') ? '下载并安装' : '查看更新'} · {formatSize(a.size)}
+                        {a.name.endsWith('.apk') ? '下载并安装' : '下载安装包'} · {formatSize(a.size)}
                       </button>
                     ))}
-                  <button className="update-btn ghost" onClick={() => window.open(updateInfo.release.url || RELEASES_URL, '_blank')}>发布说明</button>
+                  <button className="update-btn ghost" onClick={() => {
+                    const isAndroid = Capacitor.getPlatform() === 'android'
+                    const asset = updateInfo.release.assets.find((a) => isAndroid ? a.name.endsWith('.apk') : a.name.endsWith('.ipa'))
+                    window.open(asset?.downloadUrl || updateInfo.release.url || RELEASES_URL, '_blank')
+                  }}>下载直链</button>
                 </div>
               </>
             ) : (
