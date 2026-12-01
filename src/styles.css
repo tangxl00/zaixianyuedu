@@ -174,6 +174,21 @@ button { cursor: pointer; }
 .row-count { margin-left: auto; font-size: 12px; color: var(--muted); }
 .row-arrow { color: var(--muted); font-size: 18px; }
 .row-switch { margin-left: auto; color: var(--accent); font-size: 18px; }
+.mine-row:disabled { opacity: 0.6; }
+.update-row { align-items: center; }
+.update-ico { font-size: 20px; width: 24px; }
+.update-labels { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.update-primary { font-size: 14px; color: var(--text); }
+.update-secondary { font-size: 11px; color: var(--muted); }
+.update-panel { border-top: 1px solid var(--line); padding: 12px 16px 14px; }
+.update-panel-title { font-size: 13px; font-weight: 600; color: var(--accent); margin-bottom: 6px; }
+.update-panel-body { font-size: 12px; color: var(--muted); line-height: 1.6; white-space: pre-wrap; }
+.update-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.update-btn { border: 0; border-radius: 8px; background: var(--accent); color: #fff; padding: 9px 14px; font-size: 12px; cursor: pointer; }
+.update-btn:disabled { opacity: 0.6; cursor: default; }
+.update-btn.ghost { background: var(--bg); color: var(--text); border: 1px solid var(--line); }
+.update-ok { font-size: 12px; color: var(--muted); }
+.update-msg { border-top: 1px solid var(--line); padding: 10px 16px; font-size: 12px; color: var(--muted); }
 .history-block { padding: 0 16px 8px; }
 .history-empty { font-size: 12px; color: var(--muted); padding: 6px 0 12px; }
 .history-row { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--text); padding: 10px 0; text-align: left; font-size: 13px; }

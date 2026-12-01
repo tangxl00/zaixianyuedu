@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Capacitor } from '@capacitor/core'
 import builtin from '../booksource/suduguu.json'
+import {
+  APP_VERSION, checkUpdate, downloadAndInstall, formatSize, RELEASES_URL,
+  type ReleaseInfo, type UpdateAsset
+} from '../update'
 import {
   clearCache, clearReadHistory, loadReadHistory, loadSettings, saveSettings,
   type ReadRecord
@@ -11,9 +16,39 @@ export default function Mine() {
   const [night, setNight] = useState(() => loadSettings().globalNight)
   const [sourceOpen, setSourceOpen] = useState(false)
   const [cacheMsg, setCacheMsg] = useState('')
+  const [checking, setChecking] = useState(false)
+  const [updateInfo, setUpdateInfo] = useState<{ hasUpdate: boolean; release: ReleaseInfo } | null>(null)
+  const [updateMsg, setUpdateMsg] = useState('')
+  const [downloading, setDownloading] = useState(false)
   const nav = useNavigate()
 
   useEffect(() => { setRecords(loadReadHistory()) }, [])
+
+  async function onCheckUpdate() {
+    setChecking(true)
+    setUpdateMsg('')
+    setUpdateInfo(null)
+    try {
+      setUpdateInfo(await checkUpdate())
+    } catch (e) {
+      setUpdateMsg(String((e as Error).message || e))
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  async function onDownload(asset: UpdateAsset) {
+    setDownloading(true)
+    setUpdateMsg('')
+    try {
+      const result = await downloadAndInstall(asset)
+      setUpdateMsg(result === 'installed' ? '更新包已下载，请按系统提示完成安装' : '已打开发布页面，请手动下载更新')
+    } catch (e) {
+      setUpdateMsg('下载失败：' + String((e as Error).message || e))
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   function toggleNight() {
     const s = loadSettings()
@@ -86,9 +121,41 @@ export default function Mine() {
         <button className="mine-row" onClick={doClear}>
           <span className="row-ico">♲</span><span>清理缓存</span><span className="row-count">{cacheMsg || '搜索与阅读记录'}</span><span className="row-arrow">›</span>
         </button>
-        <div className="mine-row static">
-          <span className="row-ico">ⓘ</span><span>软件版本</span><span className="row-count">v1.2.0</span>
-        </div>
+      </div>
+
+      <div className="mine-group version-group">
+        <div className="group-title">版本</div>
+        <button className="mine-row update-row" onClick={onCheckUpdate} disabled={checking}>
+          <span className="row-ico update-ico">⤓</span>
+          <span className="update-labels">
+            <span className="update-primary">{checking ? '正在检查…' : '检查更新'}</span>
+            <span className="update-secondary">当前 v{APP_VERSION} · 对比 GitHub Release</span>
+          </span>
+          <span className="row-arrow">›</span>
+        </button>
+        {updateInfo && (
+          <div className="update-panel">
+            {updateInfo.hasUpdate ? (
+              <>
+                <div className="update-panel-title">发现新版本 v{updateInfo.release.version}</div>
+                <div className="update-panel-body">{updateInfo.release.body}</div>
+                <div className="update-actions">
+                  {updateInfo.release.assets
+                    .filter((a) => (Capacitor.getPlatform() === 'android' ? a.name.endsWith('.apk') : a.name.endsWith('.ipa')))
+                    .map((a) => (
+                      <button className="update-btn" key={a.name} disabled={downloading} onClick={() => onDownload(a)}>
+                        {a.name.endsWith('.apk') ? '下载并安装' : '查看更新'} · {formatSize(a.size)}
+                      </button>
+                    ))}
+                  <button className="update-btn ghost" onClick={() => window.open(updateInfo.release.url || RELEASES_URL, '_blank')}>发布说明</button>
+                </div>
+              </>
+            ) : (
+              <div className="update-ok">已是最新版本</div>
+            )}
+          </div>
+        )}
+        {updateMsg && <div className="update-msg">{updateMsg}</div>}
       </div>
     </section>
   )
