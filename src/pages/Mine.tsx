@@ -126,7 +126,7 @@ export default function Mine() {
               return (
                 <div className={`source-item ${on ? '' : 'source-off'}`} key={s.id}>
                   <div className="source-head">
-                    <div className="source-name">{s.bookSourceName}{s.traditional ? ' · 繁体转简体' : ''}</div>
+                    <div className="source-name">{s.bookSourceName}</div>
                     <button className={`source-switch ${on ? 'on' : ''}`} onClick={() => toggleSource(s.id)} aria-label="启用或禁用书源">
                       {on ? '启用' : '停用'}
                     </button>

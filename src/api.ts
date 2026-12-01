@@ -232,7 +232,8 @@ export async function search(key: string): Promise<SearchBook[]> {
   for (const r of results) {
     if (r.status !== 'fulfilled') continue
     for (const b of r.value) {
-      const dedupe = b.name.trim() + '|' + b.author.trim()
+      // 保留不同书源的同名书，由用户在结果里自行选择来源；仅同书源内去重。
+      const dedupe = b.name.trim() + '|' + b.author.trim() + '|' + b.sourceId
       if (!b.name || seen.has(dedupe)) continue
       seen.add(dedupe)
       merged.push(b)
@@ -241,8 +242,9 @@ export async function search(key: string): Promise<SearchBook[]> {
   return merged
 }
 
-export async function explore(groupUrl: string): Promise<SearchBook[]> {
-  const sources = getEnabledSources()
+export async function explore(groupUrl: string, sourceId?: string): Promise<SearchBook[]> {
+  // 指定书源时只从该书源加载分类；否则并发加载全部启用书源。
+  const sources = sourceId ? ALL_SOURCES.filter(s => s.id === sourceId) : getEnabledSources()
   const results = await Promise.allSettled(sources.map(async source => {
     // groupUrl 可能是速读谷分类路径，按文件名匹配其他源的同名分类。
     let target = groupUrl

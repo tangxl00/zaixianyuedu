@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { explore, getEnabledSources, type SearchBook } from '../api'
+import { explore, type SearchBook } from '../api'
+import { ALL_SOURCES } from '../booksource/registry'
 import { addSearchHistory, clearSearchHistory, loadSearchHistory } from '../store'
 
 const CATEGORIES = [
@@ -18,6 +19,7 @@ export default function Discover() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [history, setHistory] = useState<string[]>([])
   const [category, setCategory] = useState(0)
+  const [sourceId, setSourceId] = useState(ALL_SOURCES[0]?.id || '')
   const [books, setBooks] = useState<SearchBook[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -32,12 +34,12 @@ export default function Discover() {
     let alive = true
     setLoading(true)
     setError('')
-    void explore(CATEGORIES[category].url)
+    void explore(CATEGORIES[category].url, sourceId)
       .then(list => { if (alive) setBooks(list) })
       .catch(e => { if (alive) { setError(String((e as Error).message || e)); setBooks([]) } })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [category])
+  }, [category, sourceId])
 
   function doSearch(q: string) {
     const value = q.trim()
@@ -84,7 +86,13 @@ export default function Discover() {
       </div>
 
       <div className="category-tabs">
-        <span className="source-label">书源：{getEnabledSources().map(s => s.bookSourceName).join('、') || '未启用'}</span>
+        <label className="source-select">
+          <span>书源：</span>
+          <select value={sourceId} onChange={e => { setSourceId(e.target.value); setCategory(0) }}>
+            {ALL_SOURCES.map(s => <option key={s.id} value={s.id}>{s.bookSourceName}</option>)}
+          </select>
+          <i className="select-arrow">▾</i>
+        </label>
         <div className="category-scroll">
           {CATEGORIES.map((c, i) => (
             <button key={c.name} className={i === category ? 'on' : ''} onClick={() => setCategory(i)}>{c.name}</button>

@@ -87,12 +87,12 @@ export default function Reader() {
   const [askShelf, setAskShelf] = useState(false)
   const [shelfBook, setShelfBook] = useState<{ url: string; name: string; author: string; coverUrl: string } | null>(null)
   const touchStart = useRef<{ x: number; y: number } | null>(null)
-  // 是否处于首次续读：仅第一次载入章节时恢复保存的页码，之后切章归零。
-  const resumePending = useRef(true)
   // 当前页镜像：供正文加载回调写入进度，避免把 page 放进 effect 依赖导致翻页重载正文。
   const pageRef = useRef(0)
-  // 切章时的目标页：'end' 表示跳到目标章最后一页，数字表示具体页码。
-  const pendingPageRef = useRef<number | 'end' | null>(null)
+  // 目标页：'end' 表示跳到目标章最后一页，数字表示具体页码。
+  // 首次挂载时用续读页码初始化，分页结果就绪后由分页 effect 一次消费，
+  // 避免正文 effect 因目录加载 / 章节切换重跑时把恢复的页码冲成 0。
+  const pendingPageRef = useRef<number | 'end' | null>(savedPage)
   const chapterPercent = (i: number) => chapters.length ? ((i + 1) / chapters.length) * 100 : 0
 
   useEffect(() => {
@@ -123,12 +123,8 @@ export default function Reader() {
     let alive = true
     setLoading(true)
     setError('')
-    if (resumePending.current) {
-      setPage(savedPage)
-      resumePending.current = false
-    } else {
-      setPage(0)
-    }
+    // 页码恢复统一交给分页 effect 消费 pendingPageRef，此处不再重置 page，
+    // 否则目录加载导致 current/idx 变化时会把已恢复的页码清成 0。
     if (isLocal) {
       const local = current as LocalChapter | undefined
       const html = (local?.content || '').split('\n').filter(Boolean).map(l => '<p>' + l + '</p>').join('')
