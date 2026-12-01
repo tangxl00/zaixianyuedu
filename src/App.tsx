@@ -1,33 +1,64 @@
-import { NavLink, Route, Routes } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
+import { loadSettings } from './store'
 import Shelf from './pages/Shelf'
+import Discover from './pages/Discover'
+import Mine from './pages/Mine'
 import Search from './pages/Search'
 import Detail from './pages/Detail'
 import Reader from './pages/Reader'
 
-export default function App() {
+function TabBar() {
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand-mark">阅</span>
-          <div>
-            <div className="brand-name">在线阅读</div>
-            <div className="brand-sub">内置速读谷书源 · 桌面/网页双端</div>
-          </div>
-        </div>
-        <nav className="nav">
-          <NavLink to="/" end>书架</NavLink>
-          <NavLink to="/search">搜索</NavLink>
-        </nav>
-      </header>
-      <main className="main">
+    <nav className="tabbar">
+      <NavLink to="/" end className={({ isActive }) => 'tab' + (isActive ? ' active' : '')}>
+        <span className="tab-icon">▤</span>
+        <span>书架</span>
+      </NavLink>
+      <NavLink to="/discover" className={({ isActive }) => 'tab' + (isActive ? ' active' : '')}>
+        <span className="tab-icon">◎</span>
+        <span>发现</span>
+      </NavLink>
+      <NavLink to="/mine" className={({ isActive }) => 'tab' + (isActive ? ' active' : '')}>
+        <span className="tab-icon">♙</span>
+        <span>我的</span>
+      </NavLink>
+    </nav>
+  )
+}
+
+export default function App() {
+  const location = useLocation()
+  const [night, setNight] = useState(() => loadSettings().globalNight)
+
+  useEffect(() => {
+    const onStorage = () => setNight(loadSettings().globalNight)
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('zyyue-settings', onStorage)
+    const timer = window.setInterval(onStorage, 1000)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener('zyyue-settings', onStorage)
+      window.clearInterval(timer)
+    }
+  }, [])
+
+  const fullscreen = location.pathname.startsWith('/read') || location.pathname.startsWith('/book')
+  const shellClass = 'app-shell' + (night ? ' app-night' : '')
+
+  return (
+    <div className={shellClass}>
+      <main className={'main' + (fullscreen ? ' main-full' : '')}>
         <Routes>
           <Route path="/" element={<Shelf />} />
+          <Route path="/discover" element={<Discover />} />
+          <Route path="/mine" element={<Mine />} />
           <Route path="/search" element={<Search />} />
           <Route path="/book" element={<Detail />} />
           <Route path="/read" element={<Reader />} />
         </Routes>
       </main>
+      {!fullscreen && <TabBar />}
     </div>
   )
 }

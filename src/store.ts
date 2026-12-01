@@ -9,41 +9,86 @@ export interface ShelfBook {
   lastReadName: string
   progress: number
   addedAt: number
+  local?: boolean
+  content?: string
 }
 
 const SHELF_KEY = 'zyyue.shelf.v1'
-const SETTINGS_KEY = 'zyyue.settings.v1'
+const SETTINGS_KEY = 'zyyue.settings.v2'
+const SEARCH_HISTORY_KEY = 'zyyue.searchHistory.v1'
+const READ_HISTORY_KEY = 'zyyue.readHistory.v1'
+
+export type PageMode = 'simulate' | 'slide' | 'cover' | 'scroll' | 'none'
+export type ThemeName = 'paper' | 'sepia' | 'night' | 'green' | 'blue' | 'pink' | 'white'
 
 export interface Settings {
   fontSize: number
   lineHeight: number
-  theme: 'paper' | 'sepia' | 'night'
+  theme: ThemeName
   invertChapter: boolean
+  brightness: number
+  pageMode: PageMode
+  globalNight: boolean
+  shelfMode: 'grid' | 'list'
+  columns: number
 }
 
 export const defaultSettings: Settings = {
   fontSize: 18,
   lineHeight: 1.8,
-  theme: 'paper',
-  invertChapter: false
+  theme: 'sepia',
+  invertChapter: false,
+  brightness: 1,
+  pageMode: 'simulate',
+  globalNight: false,
+  shelfMode: 'grid',
+  columns: 3
 }
 
-export function loadShelf(): ShelfBook[] {
+export interface ReadRecord {
+  bookUrl: string
+  bookName: string
+  chapterUrl: string
+  chapterName: string
+  time: number
+  progress: number
+}
+
+function readJSON<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(SHELF_KEY)
-    return raw ? (JSON.parse(raw) as ShelfBook[]) : []
+    const raw = localStorage.getItem(key)
+    return raw ? { ...(fallback as object), ...JSON.parse(raw) } as T : fallback
+  } catch (e) {
+    return fallback
+  }
+}
+
+function readArray<T>(key: string): T[] {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw ? JSON.parse(raw) as T[] : []
   } catch (e) {
     return []
   }
 }
 
-export function saveShelf(books: ShelfBook[]): void {
-  localStorage.setItem(SHELF_KEY, JSON.stringify(books))
+export function loadShelf(): ShelfBook[] {
+  return readArray<ShelfBook>(SHELF_KEY)
 }
 
-export function addToShelf(book: BookInfo | { name: string; author: string; coverUrl: string; bookUrl: string }): ShelfBook[] {
+export function saveShelf(books: ShelfBook[]): void {
+  try {
+    localStorage.setItem(SHELF_KEY, JSON.stringify(books))
+  } catch (e) {
+    // 超出配额时尝试去掉本地正文保留书目
+    const lite = books.map(b => b.local ? { ...b, content: undefined } : b)
+    localStorage.setItem(SHELF_KEY, JSON.stringify(lite))
+  }
+}
+
+export function addToShelf(book: BookInfo | { name: string; author: string; coverUrl: string; bookUrl: string } | ShelfBook): ShelfBook[] {
   const books = loadShelf()
-  const url = (book as BookInfo).bookUrl || (book as { bookUrl: string }).bookUrl
+  const url = (book as ShelfBook).url || (book as BookInfo).bookUrl || (book as { bookUrl: string }).bookUrl
   if (!books.some(b => b.url === url)) {
     books.unshift({
       url,
@@ -53,7 +98,9 @@ export function addToShelf(book: BookInfo | { name: string; author: string; cove
       lastReadUrl: '',
       lastReadName: '',
       progress: 0,
-      addedAt: Date.now()
+      addedAt: Date.now(),
+      local: (book as ShelfBook).local,
+      content: (book as ShelfBook).content
     })
     saveShelf(books)
   }
@@ -75,17 +122,60 @@ export function updateProgress(url: string, chapter: Chapter, progress: number):
     books[idx].progress = progress
     saveShelf(books)
   }
+  addReadHistory({
+    bookUrl: url,
+    bookName: books[idx]?.name || '',
+    chapterUrl: chapter.chapterUrl,
+    chapterName: chapter.chapterName,
+    time: Date.now(),
+    progress
+  })
 }
 
 export function loadSettings(): Settings {
-  try {
-    const raw = localStorage.getItem(SETTINGS_KEY)
-    return raw ? { ...defaultSettings, ...JSON.parse(raw) } : defaultSettings
-  } catch (e) {
-    return defaultSettings
-  }
+  return readJSON<Settings>(SETTINGS_KEY, defaultSettings)
 }
 
 export function saveSettings(s: Settings): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(s))
+}
+
+export function loadSearchHistory(): string[] {
+  return readArray<string>(SEARCH_HISTORY_KEY)
+}
+
+export function addSearchHistory(key: string): string[] {
+  const q = key.trim()
+  if (!q) return loadSearchHistory()
+  const list = [q, ...loadSearchHistory().filter(x => x !== q)].slice(0, 20)
+  localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(list))
+  return list
+}
+
+export function clearSearchHistory(): void {
+  localStorage.removeItem(SEARCH_HISTORY_KEY)
+}
+
+export function loadReadHistory(): ReadRecord[] {
+  return readArray<ReadRecord>(READ_HISTORY_KEY)
+}
+
+export function addReadHistory(rec: ReadRecord): void {
+  const list = [rec, ...loadReadHistory().filter(x => !(x.bookUrl === rec.bookUrl && x.chapterUrl === rec.chapterUrl))].slice(0, 100)
+  localStorage.setItem(READ_HISTORY_KEY, JSON.stringify(list))
+}
+
+export function clearReadHistory(): void {
+  localStorage.removeItem(READ_HISTORY_KEY)
+}
+
+export function clearCache(): number {
+  const keys = ['searchHistory.v1', 'readHistory.v1']
+  let count = 0
+  keys.forEach(k => {
+    const full = 'zyyue.' + k
+    if (localStorage.getItem(full)) count++
+    localStorage.removeItem(full)
+  })
+  return count
 }

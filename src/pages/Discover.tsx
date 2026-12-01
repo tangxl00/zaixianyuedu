@@ -1,0 +1,112 @@
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { explore, type SearchBook } from '../api'
+import { addSearchHistory, clearSearchHistory, loadSearchHistory } from '../store'
+
+const CATEGORIES = [
+  { name: '玄幻', url: '/xuanhuan/' },
+  { name: '仙侠', url: '/xianxia/' },
+  { name: '都市', url: '/dushi/' },
+  { name: '历史', url: '/lishi/' },
+  { name: '军事', url: '/junshi/' },
+  { name: '科幻', url: '/kehuan/' },
+  { name: '言情', url: '/yanqing/' }
+]
+
+export default function Discover() {
+  const [key, setKey] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [history, setHistory] = useState<string[]>([])
+  const [category, setCategory] = useState(0)
+  const [books, setBooks] = useState<SearchBook[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const nav = useNavigate()
+
+  useEffect(() => {
+    setHistory(loadSearchHistory())
+  }, [historyOpen])
+
+  useEffect(() => {
+    let alive = true
+    setLoading(true)
+    setError('')
+    void explore(CATEGORIES[category].url)
+      .then(list => { if (alive) setBooks(list) })
+      .catch(e => { if (alive) { setError(String((e as Error).message || e)); setBooks([]) } })
+      .finally(() => { if (alive) setLoading(false) })
+    return () => { alive = false }
+  }, [category])
+
+  function doSearch(q: string) {
+    const value = q.trim()
+    if (!value) return
+    addSearchHistory(value)
+    setHistoryOpen(false)
+    nav('/search?key=' + encodeURIComponent(value))
+  }
+
+  return (
+    <section className="page discover-page">
+      <div className="discover-search-wrap">
+        <div className="discover-search" onClick={() => setHistoryOpen(true)}>
+          <span className="search-glass">⌕</span>
+          <span className="search-placeholder">{key || '搜索书名 / 作者'}</span>
+        </div>
+        {historyOpen && (
+          <div className="history-panel">
+            <div className="history-head">
+              <span>搜索历史</span>
+              <button onClick={() => { clearSearchHistory(); setHistory([]) }}>清空</button>
+            </div>
+            <input
+              className="history-input"
+              autoFocus
+              value={key}
+              onChange={e => setKey(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') doSearch(key) }}
+              placeholder="输入书名或作者"
+            />
+            <div className="history-list">
+              {history.length === 0 && <span className="muted">暂无搜索历史</span>}
+              {history.map(h => (
+                <div className="history-item" key={h}>
+                  <span onClick={() => doSearch(h)}>{h}</span>
+                  <button onClick={() => { setKey(h); doSearch(h) }}>搜索</button>
+                </div>
+              ))}
+            </div>
+            <button className="btn ghost history-close" onClick={() => setHistoryOpen(false)}>收起</button>
+          </div>
+        )}
+      </div>
+
+      <div className="category-tabs">
+        <span className="source-label">书源：速读谷</span>
+        <div className="category-scroll">
+          {CATEGORIES.map((c, i) => (
+            <button key={c.name} className={i === category ? 'on' : ''} onClick={() => setCategory(i)}>{c.name}</button>
+          ))}
+        </div>
+      </div>
+
+      {error && <div className="error">{error}</div>}
+      {loading && <div className="loading">加载中…</div>}
+      {!loading && !error && books.length === 0 && <div className="empty small"><p>暂无书籍</p></div>}
+      <div className="book-list">
+        {books.map(b => (
+          <div className="book-row" key={b.bookUrl} onClick={() => nav('/book?url=' + encodeURIComponent(b.bookUrl))}>
+            <div className="row-cover">
+              {b.coverUrl ? <img src={b.coverUrl} alt={b.name} /> : <span>{b.name.slice(0, 1)}</span>}
+            </div>
+            <div className="row-info">
+              <div className="row-title">{b.name}</div>
+              <div className="row-sub">{b.author || '佚名'} · {b.kind || '小说'}{b.wordCount ? ' · ' + b.wordCount : ''}</div>
+              <div className="row-last">{b.lastChapter ? '最新：' + b.lastChapter : ''}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}

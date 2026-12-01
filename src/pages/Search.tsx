@@ -1,21 +1,30 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { search, type SearchBook } from '../api'
+import { addSearchHistory } from '../store'
 
 const HOT = ['捞尸人', '离婚后，前妻闺蜜找上我', '玄鉴', '欢迎登陆我的屠宰场']
 
 export default function Search() {
-  const [key, setKey] = useState('')
+  const [params] = useSearchParams()
+  const initialKey = params.get('key') || ''
+  const [key, setKey] = useState(initialKey)
   const [results, setResults] = useState<SearchBook[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [searched, setSearched] = useState(false)
   const nav = useNavigate()
 
+  useEffect(() => {
+    if (initialKey) void doSearch(initialKey)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialKey])
+
   async function doSearch(k: string) {
     const q = k.trim()
     if (!q) return
     setKey(q)
+    addSearchHistory(q)
     setLoading(true)
     setError('')
     setSearched(true)
