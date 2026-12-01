@@ -14,7 +14,8 @@ export interface ShelfBook {
 }
 
 const SHELF_KEY = 'zyyue.shelf.v1'
-const SETTINGS_KEY = 'zyyue.settings.v2'
+const SETTINGS_KEY = 'zyyue.settings.v3'
+const LEGACY_SETTINGS_KEY = 'zyyue.settings.v2'
 const SEARCH_HISTORY_KEY = 'zyyue.searchHistory.v1'
 const READ_HISTORY_KEY = 'zyyue.readHistory.v1'
 
@@ -135,7 +136,19 @@ export function updateProgress(url: string, chapter: Chapter, progress: number):
 }
 
 export function loadSettings(): Settings {
-  return readJSON<Settings>(SETTINGS_KEY, defaultSettings)
+  const current = readJSON<Settings>(SETTINGS_KEY, defaultSettings)
+  // 从 v2 迁移：保留阅读偏好，书架强制回到宫格三列（列数由布局固定，不再读旧 columns）
+  if (!localStorage.getItem(SETTINGS_KEY)) {
+    const legacyRaw = localStorage.getItem(LEGACY_SETTINGS_KEY)
+    if (legacyRaw) {
+      try {
+        const legacy = JSON.parse(legacyRaw) as Partial<Settings>
+        Object.assign(current, { ...legacy, shelfMode: 'grid', columns: 3, sortBy: legacy.sortBy || 'added' })
+      } catch (e) { /* ignore */ }
+    }
+    saveSettings(current)
+  }
+  return current
 }
 
 export function saveSettings(s: Settings): void {

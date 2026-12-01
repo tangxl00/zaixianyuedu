@@ -54,6 +54,21 @@ async function requestViaRelay(url: string, charset: string): Promise<string> {
   return text
 }
 
+function base64ToArrayBuffer(value: string): ArrayBuffer {
+  // CapacitorHttp 在 Android 上把 responseType:'arraybuffer' 序列化为 base64 字符串，
+  // iOS 上则可能是标准 base64 或带 data: 前缀；这里统一还原成字节。
+  const clean = value.replace(/^data:[^,]*,/, '').replace(/\s/g, '')
+  const binary = atob(clean)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return bytes.buffer
+}
+
+function looksLikeBase64(value: string): boolean {
+  const clean = value.replace(/^data:[^,]*,/, '').replace(/\s/g, '')
+  return clean.length > 64 && clean.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(clean)
+}
+
 async function requestDirect(url: string, charset: string): Promise<string> {
   if (isNative) {
     const resp = await CapacitorHttp.get({
@@ -65,6 +80,9 @@ async function requestDirect(url: string, charset: string): Promise<string> {
     const data = resp.data
     if (data instanceof ArrayBuffer) return decodeHtml(data, charset)
     if (Array.isArray(data)) return decodeHtml(new Uint8Array(data).buffer, charset)
+    if (typeof data === 'string' && looksLikeBase64(data)) {
+      return decodeHtml(base64ToArrayBuffer(data), charset)
+    }
     return String(data)
   }
   const resp = await fetch('/api/raw?url=' + encodeURIComponent(url) + '&charset=' + encodeURIComponent(charset))
