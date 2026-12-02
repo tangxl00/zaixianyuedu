@@ -800,7 +800,12 @@ export default function Reader() {
                 <span>换源 <span className="muted">《{bookName || '当前书籍'}》</span></span>
                 <button onClick={() => setPanel('none')}>关闭</button>
               </div>
-              <div className="source-panel-tip">按书名从 {sourceStates.length || '—'} 个书源同步搜索，选择其他来源后自动定位到当前章节</div>
+              <div className="source-panel-tip">
+                按书名从 {sourceStates.length || '—'} 个书源同步搜索
+                {sourceLoading && sourceStates.length > 0
+                  ? `（已完成 ${sourceStates.filter(s => s.status !== 'pending').length}/${sourceStates.length}，结果出现后即可切换）`
+                  : ''}，选择其他来源后自动定位到当前章节
+              </div>
               <div className="source-panel-list">
                 {sourceLoading && sourceCandidates.length === 0 && <div className="loading small">正在搜索各书源…</div>}
                 {!sourceLoading && sourceCandidates.length === 0 && <div className="empty small"><p>其他书源暂无此书</p><span>可先在书源管理中启用更多书源</span></div>}
@@ -816,7 +821,7 @@ export default function Reader() {
                       </div>
                       <button
                         className={'btn ' + (isCurrent ? '' : 'primary')}
-                        disabled={isCurrent || sourceLoading}
+                        disabled={isCurrent}
                         onClick={() => void switchSource(b)}
                       >{isCurrent ? '当前' : '切换'}</button>
                     </div>
