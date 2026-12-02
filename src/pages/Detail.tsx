@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getBook, getToc, prefetchContent, type BookInfo, type Chapter } from '../api'
-import { addToShelf, loadShelf, removeFromShelf } from '../store'
+import { addToShelf, loadShelf, removeFromShelf, loadSettings, saveSettings } from '../store'
 
 export default function Detail() {
   const [params] = useSearchParams()
@@ -11,7 +11,18 @@ export default function Detail() {
   const [error, setError] = useState('')
   const [inShelf, setInShelf] = useState(false)
   const [descOpen, setDescOpen] = useState(false)
+  const [invert, setInvert] = useState(() => loadSettings().invertChapter)
   const nav = useNavigate()
+
+  const shownChapters = useMemo(() => invert ? [...chapters].reverse() : chapters, [chapters, invert])
+
+  function toggleInvert() {
+    const next = !invert
+    setInvert(next)
+    const s = loadSettings()
+    s.invertChapter = next
+    saveSettings(s)
+  }
 
   const tocUrl = useMemo(() => book?.tocUrl || url, [book, url])
 
@@ -78,20 +89,29 @@ export default function Detail() {
         <div className={'des-text ' + (descOpen ? '' : 'clamp')}>{book.intro || '暂无简介'}</div>
         <button className="link" onClick={() => setDescOpen(!descOpen)}>{descOpen ? '收起' : '展开全部'}</button>
       </div>
-      <div className="toc-head"><h2>目录</h2><span className="muted">共 {chapters.length} 章</span></div>
+      <div className="toc-head">
+        <h2>目录</h2>
+        <div className="toc-head-right">
+          <span className="muted">共 {chapters.length} 章</span>
+          <button className="toc-order-btn" onClick={toggleInvert}>{invert ? '倒序 ↓' : '正序 ↑'}</button>
+        </div>
+      </div>
       <div className="toc-list">
-        {chapters.map((c, i) => (
-          <div
-            key={c.chapterUrl + i}
-            className="toc-item"
-            onClick={() => {
-              prefetchContent(c.chapterUrl)
-              nav('/read?url=' + encodeURIComponent(c.chapterUrl) + '&book=' + encodeURIComponent(url) + '&idx=' + i + '&name=' + encodeURIComponent(book.name) + '&cover=' + encodeURIComponent(book.coverUrl || ''))
-            }}
-          >
-            <span className="toc-idx">{i + 1}</span>{c.chapterName}
-          </div>
-        ))}
+        {shownChapters.map((c, i) => {
+          const realIdx = invert ? chapters.length - 1 - i : i
+          return (
+            <div
+              key={c.chapterUrl + i}
+              className="toc-item"
+              onClick={() => {
+                prefetchContent(c.chapterUrl)
+                nav('/read?url=' + encodeURIComponent(c.chapterUrl) + '&book=' + encodeURIComponent(url) + '&idx=' + realIdx + '&name=' + encodeURIComponent(book.name) + '&cover=' + encodeURIComponent(book.coverUrl || ''))
+              }}
+            >
+              <span className="toc-idx">{realIdx + 1}</span>{c.chapterName}
+            </div>
+          )
+        })}
       </div>
     </section>
   )

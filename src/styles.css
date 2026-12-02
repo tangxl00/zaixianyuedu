@@ -1,3 +1,26 @@
+/* 内置思源字体子集：GB2312 常用字，四套真实字体文件，双端 WebView 通用。
+   族名 ZY* 避免与系统字体冲突，确保「黑体/宋体/楷体/仿宋」切换确实换字形。 */
+@font-face {
+  font-family: 'ZYHei';
+  src: url('/fonts/source-han-sans.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ZYSong';
+  src: url('/fonts/source-han-serif.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ZYKai';
+  src: url('/fonts/wenkai.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ZYFangSong';
+  src: url('/fonts/fangsong.woff2') format('woff2');
+  font-display: swap;
+}
+
 :root {
   --bg: #f6f7f9;
   --surface: #ffffff;
@@ -302,10 +325,11 @@ button { cursor: pointer; }
 /* 页码栏：仅居中页码，两侧上一章/下一章文字按钮 */
 .reader-page-bar {
   position: fixed; bottom: calc(2px + env(safe-area-inset-bottom)); left: 0; right: 0; z-index: 20;
-  display: flex; align-items: center; justify-content: center; gap: 18px; padding: 0 14px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 16px;
   font-variant-numeric: tabular-nums;
 }
-.reader-page-fraction { font-size: 13px; opacity: .88; }
+/* 页码绝对居中，两侧上一章/下一章各自贴边 */
+.reader-page-fraction { position: absolute; left: 50%; transform: translateX(-50%); font-size: 13px; opacity: .88; }
 .reader-page-fraction em { font-style: normal; opacity: .5; margin: 0 3px; }
 .reader-chapter-btn {
   border: 0; background: transparent; color: inherit;
@@ -426,9 +450,10 @@ button { cursor: pointer; }
 .chrome-grid .ci { width: 34px; height: 34px; border: 1.5px solid currentColor; border-radius: 50%; display: grid; place-items: center; font-size: 17px; font-style: normal; font-weight: 600; }
 .chrome-grid button:nth-child(3) .ci { font-size: 15px; }
 /* 字体名称：按钮文字直接用对应字体渲染，切换可见 */
-.font-row { display: flex; gap: 6px; flex: 1; justify-content: flex-end; }
+.font-row { display: flex; gap: 6px; flex: 1; justify-content: flex-start; flex-wrap: wrap; }
 .font-row button { border: 1px solid rgba(255,255,255,.2); background: transparent; color: inherit; border-radius: 14px; padding: 5px 10px; font-size: 13px; white-space: nowrap; }
 .font-row button.on { background: #5ec2ff; color: #12212c; border-color: #5ec2ff; }
+.font-source-note { font-size: 10px; line-height: 1.5; opacity: .55; padding: 8px 0 2px; }
 /* 亮度面板：滑条只在此处出现 */
 .brightness-panel-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 14px; }
 .brightness-panel-row input[type=range] { flex: 1; accent-color: #5ec2ff; }
@@ -460,7 +485,7 @@ button { cursor: pointer; }
 .mode-line { flex-wrap: wrap; }
 .mode-line > span:first-child { align-self: flex-start; padding-top: 6px; }
 /* 爱阅记布局预设快选 + 独立翻页面板 */
-.preset-row { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; flex: 1; }
+.preset-row { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-start; flex: 1; }
 .preset-row button, .mode-grid button {
   border: 1px solid rgba(255,255,255,.22); background: transparent; color: inherit;
   border-radius: 14px; padding: 5px 10px; font-size: 11px; white-space: nowrap;
@@ -508,6 +533,11 @@ button { cursor: pointer; }
 .link { border: 0; background: none; color: var(--accent); font-size: 12px; padding: 8px 0 0; }
 .toc-head { display: flex; justify-content: space-between; align-items: center; margin: 12px 0 6px; }
 .toc-head h2 { font-size: 15px; margin: 0; }
+.toc-head-right { display: flex; align-items: center; gap: 10px; }
+.toc-head-right .toc-order-btn {
+  border: 1px solid var(--accent); background: transparent; color: var(--accent);
+  border-radius: 14px; font-size: 11px; padding: 3px 10px;
+}
 .toc-list { background: var(--surface); border-radius: 10px; overflow: hidden; }
 .toc-item { padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 13px; cursor: pointer; }
 .toc-item:last-child { border-bottom: 0; }

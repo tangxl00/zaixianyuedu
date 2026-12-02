@@ -42,7 +42,7 @@ export default function Search() {
     <section className="page">
       <div className="page-head">
         <h1>搜索书籍</h1>
-        <span className="badge">书源：速读谷</span>
+        <span className="badge">全源搜索 · 自选书籍</span>
       </div>
       <div className="search-bar">
         <input
@@ -77,6 +77,7 @@ export default function Search() {
               <div className="row-title">{b.name}</div>
               <div className="row-sub">{b.author || '佚名'} · {b.kind || '小说'}{b.wordCount ? ' · ' + b.wordCount : ''}</div>
               <div className="row-last">{b.lastChapter ? '最新：' + b.lastChapter : ''}</div>
+              <div className="row-source">{b.sourceName || '未知书源'}</div>
             </div>
           </div>
         ))}

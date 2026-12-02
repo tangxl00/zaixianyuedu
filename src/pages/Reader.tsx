@@ -65,11 +65,13 @@ const LAYOUT_PRESETS: LayoutPreset[] = [
 
 // 字体名按 iOS / Android 双端系统字体族名排序，覆盖中文正文字形。
 // 黑体=无衬线、宋体=衬线、楷体/仿宋用系统楷体族；缺失时回退到衬线，保证切换可见。
+// 内置思源字体子集（GB2312 常用字 3755 个），@font-face 注册族名。
+// 不再依赖系统字体名——Android/iOS WebView 中宋体/楷体/仿宋普遍缺失导致切换无变化。
 const FONTS: { key: FontName; label: string; css: string; test: string }[] = [
-  { key: 'sans', label: '黑体', test: '黑体', css: '-apple-system, "PingFang SC", "Heiti SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif' },
-  { key: 'serif', label: '宋体', test: '宋体', css: '"Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", serif' },
-  { key: 'kai', label: '楷体', test: '楷体', css: '"Kaiti SC", "STKaiti", "KaiTi", "楷体", serif' },
-  { key: 'fangsong', label: '仿宋', test: '仿宋', css: '"STFangsong", "FangSong", "仿宋", serif' }
+  { key: 'sans', label: '黑体', test: '黑体', css: 'ZYHei, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif' },
+  { key: 'serif', label: '宋体', test: '宋体', css: 'ZYSong, "Songti SC", "SimSun", serif' },
+  { key: 'kai', label: '楷体', test: '楷体', css: 'ZYKai, "Kaiti SC", "KaiTi", serif' },
+  { key: 'fangsong', label: '仿宋', test: '仿宋', css: 'ZYFangSong, "STFangsong", "FangSong", serif' }
 ]
 
 // 与爱阅记「阅读翻页模式」九项一一对应
@@ -661,6 +663,7 @@ export default function Reader() {
                   ))}
                 </div>
               </div>
+              <div className="font-source-note">内置思源字体库：思源黑体 / 思源宋体 / 霞鹜文楷 / 开源仿宋，已随应用安装，切换即刻生效</div>
             </div>
           )}
 

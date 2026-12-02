@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.6.2** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.6.2/zaixianyuedu-v1.6.2.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.6.2/zaixianyuedu-v1.6.2.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.6.3** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.6.3/zaixianyuedu-v1.6.3.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.6.3/zaixianyuedu-v1.6.3.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -95,6 +95,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.6.3 | 2026-12-02 | 字体面板内容左对齐；内置思源字体库（思源黑体/宋体/霞鹜文楷/仿宋）真实字体文件，切换即刻生效；发现页书籍目录增加正序倒序；阅读器上一章下一章移至底部两端、页码居中 |
 | v1.6.2 | 2026-12-02 | 阅读器菜单精简：去返回/书架、字体面板去布局主题亮度二级入口、布局面板去字体名称、亮度独立面板、实装黑体宋体楷体仿宋切换；页码栏仅居中页码与上一章下一章；顶部章节名常显去读书前缀；末章末页再翻提示已是最后一页 |
 | v1.6.1-beta.1 | 2026-12-02 | 爱阅记 UI 层重做：12 套主题配色与 6 套布局预设、爱阅记风格底部菜单与页码组件，beta 预览版 |
 | v1.6.1 | 2026-12-02 | 书架更新角标支持一键刷新（顶部⟳与角标点击，强制绕过缓存）；目录增加正序/倒序切换；翻页模式对齐爱阅记九种（仿真/上下滑动分章/上下滑动连续/左右覆盖/左右平移/上下覆盖/上下平移/渐进淡出/无动画）；布局面板支持字号/加粗/字间距/上边距/正文距调节；修复返回上一页仍播放向右翻动画的方向错误 |
