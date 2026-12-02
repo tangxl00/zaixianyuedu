@@ -4,6 +4,10 @@ import {
   decodeHtml, absoluteUrl, type RuleSet
 } from './booksource/engine'
 import { ALL_SOURCES, sourceForUrl, type BookSource } from './booksource/registry'
+import {
+  guardSearch, guardExplore, guardBookAndToc, guardToc, guardContent,
+  type GuardBook, type GuardChapter, type GuardContent
+} from './booksource/suduguu-guard'
 import { toSimplified } from './booksource/zh'
 import { loadSourceEnabled } from './store'
 import { relayProbeUrl, relayRawUrl } from './config'
@@ -47,6 +51,19 @@ export interface ContentResult {
 
 const UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36'
 const isNative = Capacitor.isNativePlatform()
+
+// 速读谷红线隔离：命中内置 id 或站点域名即走专用通道，
+// 绕过通用规则引擎、自定义源注册与共享请求链路，后续任何改动均不影响它。
+const SUDUGUU_HOST = 'sudugu520.com'
+function isSuduguuUrl(url: string): boolean {
+  try { return new URL(url).hostname.endsWith(SUDUGUU_HOST) } catch { return false }
+}
+function isSuduguu(source: RuleSet): boolean {
+  return (source as RuleSet & { id?: string }).id === 'suduguu' || isSuduguuUrl(source.bookSourceUrl)
+}
+function guardBook(b: GuardBook): SearchBook {
+  return { ...b, sourceId: 'suduguu', sourceName: '速读谷', traditional: false }
+}
 
 // 轻量内存缓存：详情页与阅读器共享，避免重复网络往返。
 const bookCache = new Map<string, BookInfo>()
@@ -338,8 +355,10 @@ function withCleanCover<T extends object>(obj: T): T {
 // 单个书源的搜索：带超时与重试。
 // 速读谷是兜底红线，额外给两次重试与更宽松的超时，确保任何情况下都能返回结果。
 async function searchOneSource(source: BookSource, key: string): Promise<SearchBook[]> {
-  const isFallback = source.id === 'suduguu'
-  const attempts = isFallback ? 3 : 1
+  // 速读谷独立通道：不经过共享引擎与请求链路，空结果会自动换通道重试。
+  if (isSuduguu(source)) return (await guardSearch(key)).map(guardBook)
+  const isFallback = false
+  const attempts = 1
   let lastError: unknown
   for (let i = 0; i < attempts; i++) {
     try {
@@ -418,10 +437,17 @@ export async function explore(groupUrl: string, sourceId?: string, fresh = false
   // 指定书源时只从该书源加载分类；否则并发加载全部启用书源。
   const sources = sourceId ? ALL_SOURCES.filter(s => s.id === sourceId) : getEnabledSources()
   const results = await Promise.allSettled(sources.map(async source => {
+    // 速读谷独立通道：分类页也走专用解析，杜绝共享链路污染。
+    if (isSuduguu(source)) {
+      const name = SOURCE_CATEGORY_NAME(groupUrl)
+      const group = source.exploreGroups?.find(g => g.name === name)
+      const path = group?.url || groupUrl
+      return (await guardExplore(path)).map(guardBook)
+    }
     // groupUrl 可能是速读谷分类路径，按文件名匹配其他源的同名分类。
     let target = groupUrl
-    const name = SOURCE_CATEGORY_NAME(groupUrl)
-    const matched = source.exploreGroups?.find(g => g.name === name)
+    const exploreName = SOURCE_CATEGORY_NAME(groupUrl)
+    const matched = source.exploreGroups?.find(g => g.name === exploreName)
     if (matched) target = matched.url
     const full = absoluteUrl(target, source.bookSourceUrl)
     const html = await requestHtml(full, 'utf-8', source)
@@ -476,6 +502,15 @@ function sourceOf(url: string, sourceId?: string): BookSource {
 export async function getBook(url: string, sourceId?: string): Promise<BookInfo> {
   const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
+  if (isSuduguu(source) || isSuduguuUrl(full)) {
+    const cached = bookCache.get(full)
+    if (cached) return cached
+    const guardCached = await guardBookAndToc(full)
+    const final = { ...guardCached.info, bookUrl: full } as BookInfo
+    bookCache.set(full, final)
+    diskSet('book', full, final)
+    return final
+  }
   const cached = bookCache.get(full)
   if (cached) return cached
   const disk = diskGet<BookInfo>('book', full)
@@ -491,6 +526,15 @@ export async function getBook(url: string, sourceId?: string): Promise<BookInfo>
 export async function getToc(url: string, sourceId?: string): Promise<{ chapters: Chapter[]; nextUrl: string }> {
   const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
+  if (isSuduguu(source) || isSuduguuUrl(full)) {
+    const cached = tocCache.get(full)
+    if (cached) return cached
+    const chapters = await guardToc(full) as unknown as Chapter[]
+    const result = { chapters, nextUrl: '' }
+    tocCache.set(full, result)
+    diskSet('toc', full, result)
+    return result
+  }
   const cached = tocCache.get(full)
   if (cached) return cached
   const disk = diskGet<{ chapters: Chapter[]; nextUrl: string }>('toc', full)
@@ -518,6 +562,9 @@ export async function refreshToc(url: string, sourceId?: string): Promise<{ chap
 export async function getContent(url: string, sourceId?: string): Promise<ContentResult> {
   const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
+  if (isSuduguu(source) || isSuduguuUrl(full)) {
+    return await guardContent(full) as unknown as ContentResult
+  }
   const html = await requestHtml(full, 'utf-8', source)
   const r = parseContent(html, source, full)
   return applyTraditional(r, !!source.traditional) as ContentResult
