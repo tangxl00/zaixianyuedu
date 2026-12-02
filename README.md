@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.5.9** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.5.9/zaixianyuedu-v1.5.9.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.5.9/zaixianyuedu-v1.5.9.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.6.0** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.6.0/zaixianyuedu-v1.6.0.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.6.0/zaixianyuedu-v1.6.0.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -95,6 +95,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.6.0 | 2026-12-02 | 修复速读谷分章偏移（下一章标题不再混入上一章）；阅读正文严格锁定在内容区不越过页码栏（红线写死）；五种翻页模式按选择真实呈现差异化动画；书架非完本书启动检测更新并显示「有更新」角标；书籍/目录/分类持久化缓存与并发预取提速；阅读器排版对标爱阅记（首行缩进两字、标题加粗居中、段距、页脚时间电量） |
 | v1.5.9 | 2026-12-01 | 修复书架续读页码被重置为第一页的问题，精确恢复到上次章内具体页；搜索改为全源并发并保留各书源同名结果、结果标注来源供用户自选；发现页新增书源下拉，分类按所选书源加载；书源管理列表仅显示书源名称 |
 | v1.5.8 | 2026-12-01 | 修复书源可达性检测：Cloudflare 403 / 404 挑战页不再误报为不可达，新增「站点限制 / 网络受限 / 不可达」三态展示；笔趣阁网络超时降级为网络受限；中转探测端点与书源白名单扩展 |
 | v1.5.7 | 2026-12-01 | 书源管理支持延迟检测与选择性启用，新增全本/笔趣阁/小说狂人/天网四书源并繁体转简体；检查更新改为选择式并加免责声明；阅读器设置重排、新增字体选择与翻页差异化、正文不越过底部按钮行 |

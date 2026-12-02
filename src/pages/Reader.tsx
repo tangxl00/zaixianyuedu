@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { contentCache, getContentChain, getToc, type Chapter, type ContentResult } from '../api'
-import { addToShelf, loadSettings, loadShelf, saveSettings, updateProgress, type FontName, type PageMode, type Settings, type ThemeName } from '../store'
+import { addToShelf, loadSettings, loadShelf, markChapterBaseline, saveSettings, updateProgress, type FontName, type PageMode, type Settings, type ThemeName } from '../store'
 
 interface LocalChapter extends Chapter {
   content?: string
@@ -52,6 +52,33 @@ const PAGE_MODES: { key: PageMode; label: string }[] = [
   { key: 'cover', label: '覆盖' }, { key: 'scroll', label: '上下' }, { key: 'none', label: '无' }
 ]
 
+// 把超高段落按中文标点拆成句子级小块，避免单个长段落撑破一屏。
+// 测量在 article 内进行，与 page-sheet 完全同构；红线：正文任何情况不越出内容区。
+function splitOversized(raw: string, box: HTMLElement, limit: number): string[] {
+  box.innerHTML = ''
+  box.insertAdjacentHTML('beforeend', raw)
+  if (box.scrollHeight <= limit || raw.length < 300) return [raw]
+  const wrap = document.createElement('div')
+  wrap.innerHTML = raw
+  const el = wrap.firstElementChild as HTMLElement | null
+  if (!el || el.tagName !== 'P') return [raw]
+  const text = el.textContent || ''
+  const sentences = text.match(/[^。！？!?；;\n]+[。！？!?；;]?/g) || [text]
+  let buf = ''
+  const parts: string[] = []
+  for (const s of sentences) {
+    box.innerHTML = '<p>' + buf + s + '</p>'
+    if (box.scrollHeight > limit && buf) {
+      parts.push('<p>' + buf + '</p>')
+      buf = s
+    } else {
+      buf += s
+    }
+  }
+  if (buf) parts.push('<p>' + buf + '</p>')
+  return parts.length ? parts : [raw]
+}
+
 export default function Reader() {
   const [params] = useSearchParams()
   const nav = useNavigate()
@@ -79,6 +106,28 @@ export default function Reader() {
   // 物理分页：正文按段落切分为多屏，每屏独立成页，横向滑动切换。
   const [pages, setPages] = useState<string[]>([])
   const [page, setPage] = useState(0)
+  // 翻页动画：origin 为动画起始页，seq 递增以触发 CSS 过渡；动画结束后归位。
+  const [anim, setAnim] = useState<{ origin: number; seq: number }>({ origin: 0, seq: 0 })
+  const animTimer = useRef<number | null>(null)
+  // 爱阅记风格页脚：实时时间 + 电量，每分钟刷新一次。
+  const [clock, setClock] = useState(() => new Date())
+  const [battery, setBattery] = useState<number | null>(null)
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(new Date()), 60 * 1000)
+    // 电量 API（Capacitor Battery 或浏览器 Battery Status），不可用时隐藏。
+    type BatteryLike = { level: number; charging?: boolean; addEventListener?: (t: string, cb: () => void) => void }
+    const navAny = navigator as Navigator & { getBattery?: () => Promise<BatteryLike> }
+    let batteryObj: BatteryLike | null = null
+    const onLevel = () => setBattery(batteryObj ? Math.round(batteryObj.level * 100) : null)
+    if (navAny.getBattery) {
+      void navAny.getBattery().then(b => {
+        batteryObj = b
+        onLevel()
+        b.addEventListener?.('levelchange', onLevel)
+      }).catch(() => {})
+    }
+    return () => { window.clearInterval(timer); if (animTimer.current) window.clearTimeout(animTimer.current) }
+  }, [])
   const [viewport, setViewport] = useState({ w: 0, h: 0 })
   const viewportRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
@@ -106,6 +155,8 @@ export default function Reader() {
     void getToc(bookUrl).then(t => {
       if (!alive) return
       setChapters(t.chapters)
+      // 阅读时刷新章节基线：更新检测以此为对比起点，避免把已读到的章节误报为「有更新」。
+      if (t.chapters.length) markChapterBaseline(bookUrl, t.chapters.length, t.chapters[t.chapters.length - 1].chapterName)
       // 续读定位：URL 未带 idx 时，按上次阅读章节 URL 找到对应目录序号。
       if (urlIdx === null && initialUrl) {
         const found = t.chapters.findIndex(c => c.chapterUrl === initialUrl)
@@ -174,12 +225,17 @@ export default function Reader() {
   }, [idx, chapters, isLocal])
 
   // 追踪视口尺寸，屏幕旋转或窗口变化时重新分页。
+  // 测量容器与 page-sheet 使用完全相同的 CSS 变量（--reader-pad-*），
+  // 因此 measure 的可视高度即正文可用高度，超出即分页，正文不会越过页码栏。
   useLayoutEffect(() => {
     const vp = viewportRef.current
-    if (!vp) return
-    // measure 容器与 page-sheet 同 padding（顶部 46px、底部 52px 已避开按钮行），
-    // 因此以完整 clientHeight 作为分页阈值即可保证文字不越过底部按钮行。
-    const measure = () => setViewport({ w: vp.clientWidth, h: vp.clientHeight })
+    const measureEl = measureRef.current
+    if (!vp || !measureEl) return
+    const measure = () => {
+      const cs = window.getComputedStyle(measureEl)
+      const innerH = Math.max(120, measureEl.clientHeight - parseFloat(cs.paddingTop || '0') - parseFloat(cs.paddingBottom || '0'))
+      setViewport({ w: measureEl.clientWidth, h: innerH })
+    }
     measure()
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
     ro?.observe(vp)
@@ -189,29 +245,44 @@ export default function Reader() {
 
   const isScrollMode = settings.pageMode === 'scroll'
 
-  // 把正文按段落切分成"一屏一页"：测量容器与正文同宽、同 padding、同字体。
+  // 把正文按段落切分成"一屏一页"。
+  // 测量容器与 page-sheet 完全同构：同样的 --reader-pad-*、同样的 article 包裹、同样的字体；
+  // 因此 scrollHeight 超过可用高度即判定越界，正文不可能越过底部页码栏（红线）。
   useLayoutEffect(() => {
-    if (!data?.content || !viewport.h) { setPages([]); return }
+    if (!data?.content) { setPages([]); return }
     if (isScrollMode) { setPages([data.content]); return }
     const measure = measureRef.current
-    if (!measure) return
+    if (!measure || !viewport.h) return
+    // 在测量容器里放一个与正文完全一致的 article，保证 p 的缩进/段距/首行样式一致。
+    let box = measure.querySelector('article')
+    if (!box) { measure.innerHTML = '<article class="article"></article>'; box = measure.firstElementChild as HTMLElement }
+    const article = box as HTMLElement
     const doc = new DOMParser().parseFromString(data.content, 'text/html')
-    const blocks = Array.from(doc.body.children).map(el => el.outerHTML)
-    measure.innerHTML = ''
+    const rawBlocks = Array.from(doc.body.children).map(el => {
+      // 首个「第X章 …」段落标记为章节标题：居中加粗，不计入首行缩进。
+      if (!el.classList.contains('chapter-title') && /^第[0-9零一二三四五六七八九十百千万两]+[章节回卷部]/.test((el.textContent || '').trim())) {
+        el.classList.add('chapter-title')
+      }
+      return el.outerHTML
+    })
+    const blocks: string[] = []
+    for (const raw of rawBlocks) blocks.push(...splitOversized(raw, article, viewport.h))
+    article.innerHTML = ''
     const result: string[] = []
     let currentParts: string[] = []
     for (const block of blocks) {
-      measure.insertAdjacentHTML('beforeend', block)
-      if (measure.scrollHeight > viewport.h && currentParts.length) {
+      article.insertAdjacentHTML('beforeend', block)
+      if (article.scrollHeight > viewport.h && currentParts.length) {
         result.push(currentParts.join(''))
         currentParts = []
-        measure.innerHTML = ''
-        measure.insertAdjacentHTML('beforeend', block)
+        article.innerHTML = ''
+        article.insertAdjacentHTML('beforeend', block)
       }
       currentParts.push(block)
     }
     if (currentParts.length) result.push(currentParts.join(''))
     if (!result.length) result.push(data.content)
+    article.innerHTML = ''
     setPages(result)
     if (pendingPageRef.current !== null) {
       const target = pendingPageRef.current === 'end' ? result.length - 1 : Math.min(pendingPageRef.current, result.length - 1)
@@ -243,19 +314,28 @@ export default function Reader() {
   // 每次翻页立即落盘章/页进度，保证下次点开继续到相同位置。
   const turn = useCallback((dir: -1 | 1) => {
     if (!pageCount) return
-    const remember = (p: number) => {
+    const commit = (p: number) => {
       pageRef.current = p
       setPage(p)
       if (bookUrl && chapters[idx]) updateProgress(bookUrl, chapters[idx], chapterPercent(idx), p)
     }
+    const animateTo = (p: number) => {
+      // 无动画/上下滚动：直接切换。
+      if (settings.pageMode === 'none' || isScrollMode) { commit(p); return }
+      // 先渲染动画起点（旧页在原位），下一帧再改 page 让 transform 产生过渡。
+      setAnim({ origin: page, seq: Date.now() })
+      if (animTimer.current) window.clearTimeout(animTimer.current)
+      animTimer.current = window.setTimeout(() => setAnim(a => ({ ...a, origin: -1 })), 520)
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => commit(p)))
+    }
     if (dir === 1) {
-      if (page < pageCount - 1) remember(page + 1)
+      if (page < pageCount - 1) animateTo(page + 1)
       else go(idx + 1)
     } else {
-      if (page > 0) remember(page - 1)
+      if (page > 0) animateTo(page - 1)
       else go(idx - 1, true)
     }
-  }, [page, pageCount, idx, go, bookUrl, chapters, chapterPercent])
+  }, [page, pageCount, idx, go, bookUrl, chapters, chapterPercent, settings.pageMode, isScrollMode])
 
   // 打开目录时自动定位到当前章节。
   useEffect(() => {
@@ -318,12 +398,39 @@ export default function Reader() {
   const fontCss = FONTS.find(f => f.key === settings.fontName)?.css || FONTS[1].css
   const pageClass = 'reader reader-' + settings.pageMode + ' font-' + settings.fontName
   const tocItems = settings.invertChapter ? [...chapters].reverse() : chapters
-  // 不同翻页模式采用不同的轨道位移语义，形成可见差异。
-  const trackTransform = isScrollMode
-    ? 'none'
-    : settings.pageMode === 'cover'
-      ? `translateX(-${page * 22}vw)`
-      : `translateX(-${page * 100}vw)`
+
+  // 翻页视觉：按模式返回每一页的 transform / zIndex / className。
+  // origin >= 0 表示正在翻页动画中（起点页 = origin），此时目标页从起始位过渡到当前位。
+  function sheetVisual(i: number): { transform: string; z: number; cls: string } {
+    const mode = settings.pageMode
+    const moving = anim.origin >= 0
+    const isOrigin = moving && i === anim.origin
+    const isCur = i === page
+    // 静态位置：当前页居中(0)，左侧历史页(-100%)，右侧未来页(100%)。
+    // 动画结束后 origin 归 -1 时回到该布局，不会跳变。
+    const resting = (i - page) * 100
+    if (mode === 'scroll') return { transform: 'translateY(0)', z: isCur ? 2 : 1, cls: '' }
+    if (mode === 'none') {
+      return { transform: `translateX(${resting}%)`, z: isCur ? 2 : 1, cls: '' }
+    }
+    if (mode === 'slide') {
+      // 平移：起点页向左推出一屏，目标页从右进入；整体轨道一起位移。
+      const base = moving && !isCur ? (isOrigin ? (anim.origin - page) * 100 - 100 : (i - page) * 100) : resting
+      return { transform: `translateX(${base}%)`, z: isCur ? 3 : 2, cls: '' }
+    }
+    if (mode === 'cover') {
+      // 覆盖：起点页静止在 0（下层），目标页从右侧 100% 滑到 0（上层盖住）。
+      if (isOrigin) return { transform: 'translateX(0)', z: 4, cls: '' }
+      if (isCur && moving) return { transform: 'translateX(0)', z: 6, cls: 'pg-enter' }
+      return { transform: `translateX(${resting}%)`, z: isCur ? 6 : 1, cls: '' }
+    }
+    // simulate 仿真：起点页绕左边缘 3D 卷起并向左翻走，目标页在下层静止露出。
+    if (isOrigin && anim.origin !== page) {
+      return { transform: 'translateX(-100%) rotateY(-62deg)', z: 8, cls: 'pg-leave' }
+    }
+    if (isCur && moving) return { transform: 'translateX(0)', z: 5, cls: '' }
+    return { transform: `translateX(${resting}%)`, z: isCur ? 5 : 2, cls: '' }
+  }
 
   // 菜单（顶部返回 + 底部菜单）唤起时，点击屏幕任意位置先收起菜单，不触发翻页。
   function handleTap(zone: 'left' | 'center' | 'right') {
@@ -350,15 +457,28 @@ export default function Reader() {
       {error && <div className="error reader-message">{error}</div>}
       {loading && <div className="loading reader-message">加载正文…</div>}
 
-      <div
-        className={'page-track page-track-' + settings.pageMode}
-        style={{ transform: trackTransform, WebkitTransform: trackTransform }}
-      >
-        {displayPages.map((html, i) => (
-          <div className="page-sheet" key={i} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, fontFamily: fontCss }}>
-            <article className="article" dangerouslySetInnerHTML={{ __html: html }} />
-          </div>
-        ))}
+      <div className={'page-track page-track-' + settings.pageMode}>
+        {displayPages.map((html, i) => {
+          const v = sheetVisual(i)
+          // 只渲染当前页与动画相关页，避免整章几十页同时挂载拖慢渲染。
+          // key 必须稳定（仅用 i），否则重新挂载会丢失 CSS transition 的起始状态。
+          const keep = i === page || (anim.origin >= 0 && i === anim.origin) || (anim.origin >= 0 && i === page - 1) || (anim.origin >= 0 && i === page + 1)
+          if (!keep) return null
+          return (
+            <div
+              key={i}
+              className={'pg ' + v.cls}
+              style={{
+                transform: v.transform, WebkitTransform: v.transform, zIndex: v.z,
+                fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, fontFamily: fontCss
+              }}
+            >
+              <div className="page-sheet">
+                <article className="article" dangerouslySetInnerHTML={{ __html: html }} />
+              </div>
+            </div>
+          )
+        })}
       </div>
 
       {/* 隐藏测量容器：与正文同宽同 padding，用于按屏切分段落 */}
@@ -372,7 +492,13 @@ export default function Reader() {
       {chapters.length > 0 && (
         <div className="reader-page-bar" onClick={e => e.stopPropagation()}>
           <button className="reader-chapter-btn" disabled={idx <= 0} onClick={() => go(idx - 1, true)}>‹ 上一章</button>
-          <span className="reader-page-status">{page + 1} / {pageCount} 页 · {idx + 1}/{chapters.length} 章</span>
+          <span className="reader-page-status">
+            {page + 1} / {pageCount} 页 · {idx + 1}/{chapters.length} 章
+            <small className="reader-page-extra">
+              {String(clock.getHours()).padStart(2, '0')}:{String(clock.getMinutes()).padStart(2, '0')}
+              {battery !== null ? ' · ' + battery + '%' : ''}
+            </small>
+          </span>
           <button className="reader-chapter-btn" disabled={idx >= chapters.length - 1} onClick={() => go(idx + 1)}>下一章 ›</button>
         </div>
       )}

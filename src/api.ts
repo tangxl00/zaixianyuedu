@@ -53,6 +53,29 @@ const bookCache = new Map<string, BookInfo>()
 const tocCache = new Map<string, { chapters: Chapter[]; nextUrl: string }>()
 export const contentCache = new Map<string, ContentResult>()
 
+// 持久化缓存：书籍详情与目录跨会话复用，显著降低书架/详情首屏等待。
+// 仅缓存体积小的元数据，正文仍走内存缓存 + 预取，避免撑爆 localStorage 配额。
+const DISK_CACHE_KEY = 'zyyue.diskCache.v1'
+const DISK_TTL: Record<string, number> = { book: 10 * 60 * 1000, toc: 10 * 60 * 1000 }
+interface DiskEntry<T> { t: number; v: T }
+function readDiskCache(): Record<string, DiskEntry<unknown>> {
+  try { return JSON.parse(localStorage.getItem(DISK_CACHE_KEY) || '{}') } catch { return {} }
+}
+let diskCache = readDiskCache()
+function diskGet<T>(kind: string, key: string): T | null {
+  const entry = diskCache[kind + '|' + key] as DiskEntry<T> | undefined
+  if (!entry || Date.now() - entry.t > (DISK_TTL[kind] || 0)) return null
+  return entry.v
+}
+function diskSet<T>(kind: string, key: string, value: T): void {
+  diskCache[kind + '|' + key] = { t: Date.now(), v: value } as DiskEntry<unknown>
+  try { localStorage.setItem(DISK_CACHE_KEY, JSON.stringify(diskCache)) } catch { /* 配额满时忽略 */ }
+}
+function dropDisk(kind: string, key: string): void {
+  delete diskCache[kind + '|' + key]
+  try { localStorage.setItem(DISK_CACHE_KEY, JSON.stringify(diskCache)) } catch { /* ignore */ }
+}
+
 // 当前启用的书源：读取一次并缓存，书源管理变更时通过 clearSourceCache 刷新。
 let enabledSourcesCache: BookSource[] | null = null
 
@@ -242,7 +265,14 @@ export async function search(key: string): Promise<SearchBook[]> {
   return merged
 }
 
-export async function explore(groupUrl: string, sourceId?: string): Promise<SearchBook[]> {
+// 分类结果内存缓存：同一分类短期内重复进入不再往返书源。
+const exploreCache = new Map<string, { at: number; books: SearchBook[] }>()
+const EXPLORE_TTL = 10 * 60 * 1000
+
+export async function explore(groupUrl: string, sourceId?: string, fresh = false): Promise<SearchBook[]> {
+  const cacheKey = (sourceId || 'all') + '|' + groupUrl
+  const cached = exploreCache.get(cacheKey)
+  if (!fresh && cached && Date.now() - cached.at < EXPLORE_TTL) return cached.books
   // 指定书源时只从该书源加载分类；否则并发加载全部启用书源。
   const sources = sourceId ? ALL_SOURCES.filter(s => s.id === sourceId) : getEnabledSources()
   const results = await Promise.allSettled(sources.map(async source => {
@@ -272,7 +302,15 @@ export async function explore(groupUrl: string, sourceId?: string): Promise<Sear
       merged.push(b)
     }
   }
+  exploreCache.set(cacheKey, { at: Date.now(), books: merged })
   return merged
+}
+
+// 后台预取相邻分类，首屏切换分类时命中缓存，消除等待。
+export function prefetchExplore(groupUrl: string, sourceId?: string): void {
+  const cacheKey = (sourceId || 'all') + '|' + groupUrl
+  if (exploreCache.has(cacheKey)) return
+  void explore(groupUrl, sourceId).catch(() => {})
 }
 
 function SOURCE_CATEGORY_NAME(path: string): string {
@@ -289,10 +327,13 @@ export async function getBook(url: string): Promise<BookInfo> {
   const full = absoluteUrl(url, source.bookSourceUrl)
   const cached = bookCache.get(full)
   if (cached) return cached
+  const disk = diskGet<BookInfo>('book', full)
+  if (disk) { bookCache.set(full, disk); return disk }
   const html = await requestHtml(full, 'utf-8', source)
   const info = parseBookInfo(html, source, full) as unknown as BookInfo
   const final = applyTraditional(info, !!source.traditional) as BookInfo
   bookCache.set(full, final)
+  diskSet('book', full, final)
   return final
 }
 
@@ -301,6 +342,8 @@ export async function getToc(url: string): Promise<{ chapters: Chapter[]; nextUr
   const full = absoluteUrl(url, source.bookSourceUrl)
   const cached = tocCache.get(full)
   if (cached) return cached
+  const disk = diskGet<{ chapters: Chapter[]; nextUrl: string }>('toc', full)
+  if (disk) { tocCache.set(full, disk); return disk }
   const html = await requestHtml(full, 'utf-8', source)
   const r = parseToc(html, source, full)
   const result = {
@@ -308,7 +351,17 @@ export async function getToc(url: string): Promise<{ chapters: Chapter[]; nextUr
     nextUrl: r.nextUrl
   }
   tocCache.set(full, result)
+  diskSet('toc', full, result)
   return result
+}
+
+// 强制刷新目录（更新检测专用）：跳过磁盘缓存，成功写回缓存。
+export async function refreshToc(url: string): Promise<{ chapters: Chapter[]; nextUrl: string }> {
+  const source = sourceForUrl(url)
+  const full = absoluteUrl(url, source.bookSourceUrl)
+  dropDisk('toc', full)
+  tocCache.delete(full)
+  return await getToc(full)
 }
 
 export async function getContent(url: string): Promise<ContentResult> {
@@ -319,16 +372,46 @@ export async function getContent(url: string): Promise<ContentResult> {
   return applyTraditional(r, !!source.traditional) as ContentResult
 }
 
+// 从正文 HTML 中识别章节标题段落。速读谷每章正文首个 <p> 即「第X章 …」标题，
+// 站点在章末「下一页」直接跳到下一章时，该标题会混入上一章正文，需要剔除。
+function chapterTitleFromHtml(html: string): string {
+  const first = html.match(/<p[^>]*>\s*([\s\S]*?)\s*<\/p>/i)
+  if (!first) return ''
+  const text = first[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+  return /^第[0-9零一二三四五六七八九十百千万两]+[章节回卷部]/.test(text) ? text : ''
+}
+
+// 提取章节序号用于跨章比对：优先阿拉伯数字，其次中文数字。
+function chapterNumber(text: string): string {
+  const m = text.match(/第\s*([0-9零一二三四五六七八九十百千万两]+)\s*[章节回卷部]/)
+  return m ? m[1] : ''
+}
+
 export async function getContentChain(firstUrl: string, maxPages = 5): Promise<ContentResult> {
   const cached = contentCache.get(firstUrl)
   if (cached) return cached
   let url = firstUrl
   let title = ''
+  let baseNo = ''
   const parts: string[] = []
+  const seen = new Set<string>()
   for (let i = 0; i < maxPages && url; i++) {
+    if (seen.has(url)) break
+    seen.add(url)
     const r = await getContent(url)
     title = title || r.title
-    parts.push(r.content)
+    const inlineTitle = chapterTitleFromHtml(r.content)
+    const pageNo = chapterNumber(inlineTitle || r.title)
+    if (i === 0) baseNo = pageNo
+    // 跨章保护：分页正文或标题出现与本章不同的章节号，说明站点「下一页」已跳到下一章，停止拼接。
+    // 这是速读谷分章偏移的根因：章末「下一页」指向下一章首页，导致下一章前半段混入上一章。
+    if (i > 0 && pageNo && baseNo && pageNo !== baseNo) break
+    // 剔除本章后续分页里重复的本章标题段（首页保留标题，后续页去掉）。
+    let content = r.content
+    if (i > 0 && inlineTitle && chapterNumber(inlineTitle) === baseNo) {
+      content = content.replace(/<p[^>]*>\s*[\s\S]*?<\/p>/i, '')
+    }
+    parts.push(content)
     if (!r.nextUrl || r.nextUrl === url) break
     url = r.nextUrl
   }

@@ -13,6 +13,14 @@ export interface ShelfBook {
   addedAt: number
   local?: boolean
   content?: string
+  // 更新检测：加入书架时记录的目录章节总数（用于判断非完本是否有新章）。
+  totalChapters?: number
+  // 上次检测到的最新章节名，供「有更新」提示对比。
+  lastKnownChapter?: string
+  // 是否有新章节未读（点击阅读或进入详情后清除）。
+  hasUpdate?: boolean
+  // 上次检测时间戳，用于节流。
+  lastCheckAt?: number
 }
 
 const SHELF_KEY = 'zyyue.shelf.v1'
@@ -144,6 +152,40 @@ export function updateProgress(url: string, chapter: Chapter, progress: number, 
     progress,
     page
   })
+}
+
+// 记录书架书籍的章节快照（加入书架 / 打开详情时调用），作为更新检测基线。
+export function markChapterBaseline(url: string, total: number, lastChapter: string): void {
+  const books = loadShelf()
+  const i = books.findIndex(b => b.url === url)
+  if (i < 0) return
+  if (books[i].totalChapters === undefined || total >= (books[i].totalChapters || 0)) {
+    books[i].totalChapters = total
+    books[i].lastKnownChapter = lastChapter
+  }
+  books[i].lastCheckAt = Date.now()
+  saveShelf(books)
+}
+
+// 更新检测写入：有新章则置位角标。
+export function markBookUpdate(url: string, total: number, lastChapter: string, hasUpdate: boolean): void {
+  const books = loadShelf()
+  const i = books.findIndex(b => b.url === url)
+  if (i < 0) return
+  books[i].totalChapters = total
+  books[i].lastKnownChapter = lastChapter
+  books[i].lastCheckAt = Date.now()
+  books[i].hasUpdate = hasUpdate
+  saveShelf(books)
+}
+
+// 清除更新角标：进入阅读时调用。
+export function clearBookUpdate(url: string): void {
+  const books = loadShelf()
+  const i = books.findIndex(b => b.url === url)
+  if (i < 0 || !books[i].hasUpdate) return
+  books[i].hasUpdate = false
+  saveShelf(books)
 }
 
 // 书源启用状态：id -> enabled。未配置的源使用 registry 的 enabledDefault。

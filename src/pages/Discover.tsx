@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { explore, type SearchBook } from '../api'
+import { explore, prefetchExplore, type SearchBook } from '../api'
 import { ALL_SOURCES } from '../booksource/registry'
 import { addSearchHistory, clearSearchHistory, loadSearchHistory } from '../store'
 
@@ -35,7 +35,17 @@ export default function Discover() {
     setLoading(true)
     setError('')
     void explore(CATEGORIES[category].url, sourceId)
-      .then(list => { if (alive) setBooks(list) })
+      .then(list => {
+        if (!alive) return
+        setBooks(list)
+        // 当前分类加载完成后，延迟预取相邻分类，切换时秒开。
+        window.setTimeout(() => {
+          if (!alive) return
+          for (const next of [category + 1, category - 1, category + 2]) {
+            if (next >= 0 && next < CATEGORIES.length) prefetchExplore(CATEGORIES[next].url, sourceId)
+          }
+        }, 400)
+      })
       .catch(e => { if (alive) { setError(String((e as Error).message || e)); setBooks([]) } })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }

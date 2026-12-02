@@ -1,10 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { addToShelf, loadShelf, loadSettings, removeFromShelf, saveShelf, saveSettings, type ShelfBook, type Settings } from '../store'
-import { getBook } from '../api'
+import { addToShelf, clearBookUpdate, loadShelf, loadSettings, markBookUpdate, markChapterBaseline, removeFromShelf, saveShelf, saveSettings, type ShelfBook, type Settings } from '../store'
+import { getBook, getToc } from '../api'
 
 // 同一会话内每本书只尝试补全一次封面，避免反复进入书架重复请求。
 const coverAttempted = new Set<string>()
+// 更新检测节流：同一会话内每本书最多检测一次；跨会话按 lastCheckAt 6 小时节流。
+const updateChecked = new Set<string>()
+const UPDATE_INTERVAL = 6 * 60 * 60 * 1000
+
+// 判断是否为完本：书名/简介含「完结/完本/全文完」等标记时不再检测。
+function isCompleted(book: ShelfBook): boolean {
+  return /完结|完本|全文完|已完结|全本/.test(book.name)
+}
 
 export default function Shelf() {
   const [books, setBooks] = useState<ShelfBook[]>([])
@@ -18,21 +26,52 @@ export default function Shelf() {
   useEffect(() => {
     const list = loadShelf()
     setBooks(list)
-    // 历史书籍可能缺少封面：从书源重新解析封面并回填书架。
+    // 历史书籍可能缺少封面：并发补全（封面与目录互不依赖，一起发起）。
+    const coverJobs: Promise<void>[] = []
     for (const b of list) {
       if (b.local || b.coverUrl || coverAttempted.has(b.url)) continue
       coverAttempted.add(b.url)
-      void getBook(b.url).then(info => {
+      coverJobs.push(getBook(b.url).then(info => {
         if (!info.coverUrl) return
         const latest = loadShelf()
         const i = latest.findIndex(x => x.url === b.url)
         if (i >= 0 && !latest[i].coverUrl) {
           latest[i].coverUrl = info.coverUrl
+          // 同时记录章节基线，供更新检测使用。
+          const infoChapters = info.lastChapter ? 1 : 0
+          if (infoChapters && latest[i].totalChapters === undefined) latest[i].lastKnownChapter = info.lastChapter
           saveShelf(latest)
           setBooks([...latest])
         }
+      }).catch(() => {}))
+    }
+
+    // 非完本书更新检测：并发拉取目录，对比章节总数；带会话 + 时间双重节流。
+    const now = Date.now()
+    const candidates = list.filter(b =>
+      !b.local && !isCompleted(b) && b.url &&
+      !updateChecked.has(b.url) &&
+      now - (b.lastCheckAt || 0) > UPDATE_INTERVAL
+    )
+    for (const b of candidates) {
+      updateChecked.add(b.url)
+      void getToc(b.url).then(({ chapters }) => {
+        if (!chapters.length) return
+        const latest = loadShelf()
+        const i = latest.findIndex(x => x.url === b.url)
+        if (i < 0) return
+        const book = latest[i]
+        const lastChapter = chapters[chapters.length - 1].chapterName
+        if (book.totalChapters === undefined) {
+          // 首次检测：仅建立基线，不误报为有更新。
+          markChapterBaseline(b.url, chapters.length, lastChapter)
+        } else {
+          markBookUpdate(b.url, chapters.length, lastChapter, chapters.length > (book.totalChapters || 0))
+        }
+        setBooks(loadShelf())
       }).catch(() => {})
     }
+    void Promise.allSettled(coverJobs)
   }, [])
 
   function patch(p: Partial<Settings>) {
@@ -73,7 +112,13 @@ export default function Shelf() {
   const isList = settings.shelfMode === 'list'
   // 宫格模式固定一行三本，不再提供列数设置
   const cols = isList ? 1 : 3
-  const openRead = (b: ShelfBook) => nav('/read?url=' + encodeURIComponent(b.lastReadUrl || b.url) + '&book=' + encodeURIComponent(b.url) + '&page=' + (b.lastPage || 0) + '&cover=' + encodeURIComponent(b.coverUrl || ''))
+  const openRead = (b: ShelfBook) => {
+    if (b.hasUpdate) {
+      clearBookUpdate(b.url)
+      setBooks(loadShelf())
+    }
+    nav('/read?url=' + encodeURIComponent(b.lastReadUrl || b.url) + '&book=' + encodeURIComponent(b.url) + '&page=' + (b.lastPage || 0) + '&cover=' + encodeURIComponent(b.coverUrl || ''))
+  }
 
   return (
     <section className="page shelf-page">
@@ -111,6 +156,7 @@ export default function Shelf() {
                 <span className="cover-fallback">{b.name.slice(0, 1)}</span>
                 {b.coverUrl && <img src={b.coverUrl} alt={b.name} onError={e => { e.currentTarget.style.display = 'none' }} />}
                 {b.progress > 0 && <i className="cover-progress">{b.progress.toFixed(1)}%</i>}
+                {b.hasUpdate && <i className="cover-update">有更新</i>}
               </div>
               <div className="shelf-meta">
                 <div className="shelf-name" title={b.name}>{b.name}</div>
