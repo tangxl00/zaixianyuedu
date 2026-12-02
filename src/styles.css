@@ -292,29 +292,33 @@ button { cursor: pointer; }
 
 /* 阅读器：整屏自适应分页 */
 .reader { position: fixed; inset: 0; overflow: hidden; padding: 0; }
-.reader-top { display: flex; align-items: center; gap: 8px; height: 48px; }
+.reader-top { display: flex; align-items: center; gap: 8px; height: 44px; }
 .reader-top-floating {
   position: fixed; top: var(--safe-top); left: 0; right: 0; z-index: 30;
   padding: 0 16px; background: rgba(0,0,0,.06);
 }
 .reader-top-back { font-size: 28px; line-height: 1; padding: 0 0 4px; }
 .reader-top-spacer { flex: 1; }
-/* 爱阅记页码 widget：左下章节名 + 时间电量，中间上/下一章，右下「页码/总页」 */
+/* 页码栏：仅居中页码，两侧上一章/下一章文字按钮 */
 .reader-page-bar {
   position: fixed; bottom: calc(2px + env(safe-area-inset-bottom)); left: 0; right: 0; z-index: 20;
-  display: flex; align-items: flex-end; gap: 6px; padding: 0 14px;
+  display: flex; align-items: center; justify-content: center; gap: 18px; padding: 0 14px;
   font-variant-numeric: tabular-nums;
 }
-.reader-page-status { flex: 1; min-width: 0; text-align: left; font-size: 11px; white-space: nowrap; }
-.reader-page-chapter { display: block; font-size: 11px; opacity: .78; overflow: hidden; text-overflow: ellipsis; max-width: 52vw; }
-.reader-page-extra { display: block; font-size: 10px; opacity: .55; margin-top: 1px; }
-.reader-page-fraction { flex: 0 0 auto; font-size: 13px; opacity: .88; padding-bottom: 1px; }
+.reader-page-fraction { font-size: 13px; opacity: .88; }
 .reader-page-fraction em { font-style: normal; opacity: .5; margin: 0 3px; }
 .reader-chapter-btn {
-  flex: 0 0 auto; border: 0; border-radius: 50%; background: transparent; color: inherit;
-  width: 30px; height: 30px; font-size: 22px; line-height: 1; padding: 0 0 3px; opacity: .7;
+  border: 0; background: transparent; color: inherit;
+  font-size: 12px; line-height: 1; padding: 6px 4px; opacity: .78;
 }
 .reader-chapter-btn:disabled { opacity: .18; }
+.reader-chapter-btn.at-end { opacity: .3; }
+/* 末页轻提示 */
+.reader-toast {
+  position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 80;
+  transform: translateX(-50%); background: rgba(0,0,0,.78); color: #fff;
+  padding: 9px 18px; border-radius: 20px; font-size: 13px; white-space: nowrap;
+}
 .reader-message { position: fixed; left: 0; right: 0; top: calc(60px + var(--safe-top)); z-index: 22; margin: 0 auto; max-width: 80%; }
 /* ===== 阅读器内容区：红线——正文只能出现在正文框内，任何模式都不得越界 =====
    --reader-pad-*: 顶部避让状态栏/返回栏，底部避让页码栏，左右 20px 页边距。
@@ -323,6 +327,15 @@ button { cursor: pointer; }
   --reader-pad-x: 20px;
   --reader-pad-top: calc(46px + var(--safe-top));
   --reader-pad-bottom: calc(52px + var(--safe-bottom));
+}
+/* 正文字体：切换黑体/宋体/楷体/仿宋时真正改变 article 字形。
+   字体族名经 --reader-font 变量（JS 字符串，引号保留）注入，
+   避免 Vite CSS 压缩剥离带空格字体名的引号导致匹配失败。 */
+.font-sans .article, .font-sans .page-measure article,
+.font-serif .article, .font-serif .page-measure article,
+.font-kai .article, .font-kai .page-measure article,
+.font-fangsong .article, .font-fangsong .page-measure article {
+  font-family: var(--reader-font) !important;
 }
 .page-track {
   position: relative; height: 100%; width: 100%; overflow: hidden;
@@ -403,16 +416,23 @@ button { cursor: pointer; }
 .shelf-dialog-actions { display: flex; gap: 10px; }
 .shelf-dialog-actions .btn { flex: 1; padding: 10px 4px; }
 
-/* 爱阅记底部菜单：深色磨砂卡片 + 圆形图标九宫格 + 亮度滑条 */
+/* 爱阅记底部菜单：深色磨砂卡片 + 圆形图标（7 入口） */
 .reader-chrome { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; background: rgba(34,34,36,.96); color: #e8e8ea; backdrop-filter: blur(12px); border-radius: 18px 18px 0 0; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); box-shadow: 0 -4px 24px rgba(0,0,0,.28); }
 .chrome-grid { display: grid; grid-template-columns: repeat(9, 1fr); gap: 2px; }
+.chrome-grid-7 { grid-template-columns: repeat(7, 1fr); }
 .chrome-grid button { border: 0; background: transparent; color: inherit; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0 4px; opacity: .82; font-size: 10px; }
 .chrome-grid button.on { opacity: 1; }
 .chrome-grid button.on .ci, .chrome-grid button.on span { color: #5ec2ff; }
 .chrome-grid .ci { width: 34px; height: 34px; border: 1.5px solid currentColor; border-radius: 50%; display: grid; place-items: center; font-size: 17px; font-style: normal; font-weight: 600; }
-.chrome-grid button:nth-child(4) .ci { font-size: 15px; }
-.chrome-brightness { display: flex; align-items: center; gap: 10px; padding: 8px 8px 2px; font-size: 12px; opacity: .9; }
-.chrome-brightness input[type=range] { flex: 1; accent-color: #5ec2ff; }
+.chrome-grid button:nth-child(3) .ci { font-size: 15px; }
+/* 字体名称：按钮文字直接用对应字体渲染，切换可见 */
+.font-row { display: flex; gap: 6px; flex: 1; justify-content: flex-end; }
+.font-row button { border: 1px solid rgba(255,255,255,.2); background: transparent; color: inherit; border-radius: 14px; padding: 5px 10px; font-size: 13px; white-space: nowrap; }
+.font-row button.on { background: #5ec2ff; color: #12212c; border-color: #5ec2ff; }
+/* 亮度面板：滑条只在此处出现 */
+.brightness-panel-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 14px; }
+.brightness-panel-row input[type=range] { flex: 1; accent-color: #5ec2ff; }
+.brightness-panel-row button { border: 1px solid rgba(255,255,255,.2); background: transparent; color: inherit; border-radius: 14px; padding: 5px 12px; font-size: 11px; white-space: nowrap; }
 .reader-panel { max-height: 50vh; overflow-y: auto; background: rgba(255,255,255,.05); border-top: 1px solid rgba(255,255,255,.1); padding: 10px 14px 14px; }
 .panel-head { display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; margin-bottom: 12px; }
 .panel-toc { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; }
@@ -461,12 +481,6 @@ button { cursor: pointer; }
 .layout-group small { font-weight: 400; opacity: .65; margin-left: 6px; font-size: 10px; }
 .layout-card { background: rgba(255,255,255,.08); border-radius: 10px; padding: 3px 10px; }
 .layout-panel .set-line > span:first-child { width: auto; min-width: 78px; }
-.layout-fonts { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
-.layout-fonts button {
-  border: 1px solid rgba(255,255,255,.2); background: transparent; color: inherit;
-  border-radius: 12px; padding: 4px 9px; font-size: 11px;
-}
-.layout-fonts button.on { background: #5ec2ff; color: #12212c; border-color: #5ec2ff; }
 .layout-switch { width: 38px; height: 22px; border-radius: 11px; border: 0; background: rgba(255,255,255,.25); position: relative; padding: 0; }
 .layout-switch i { position: absolute; width: 18px; height: 18px; border-radius: 50%; background: #fff; top: 2px; left: 2px; transition: left .18s ease; }
 .layout-switch.on { background: #3b9cff; }

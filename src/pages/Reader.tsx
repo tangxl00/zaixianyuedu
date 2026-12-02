@@ -63,11 +63,13 @@ const LAYOUT_PRESETS: LayoutPreset[] = [
   { name: '无', fontSize: 15, lineHeight: 1.6, paraGap: 6, titleSize: 15, letterSpacing: 0, padTop: 6 }
 ]
 
-const FONTS: { key: FontName; label: string; css: string }[] = [
-  { key: 'sans', label: '黑体', css: '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif' },
-  { key: 'serif', label: '宋体', css: '"Songti SC", "SimSun", "Noto Serif CJK SC", serif' },
-  { key: 'kai', label: '楷体', css: '"Kaiti SC", "STKaiti", "KaiTi", serif' },
-  { key: 'fangsong', label: '仿宋', css: '"FangSong", "STFangsong", serif' }
+// 字体名按 iOS / Android 双端系统字体族名排序，覆盖中文正文字形。
+// 黑体=无衬线、宋体=衬线、楷体/仿宋用系统楷体族；缺失时回退到衬线，保证切换可见。
+const FONTS: { key: FontName; label: string; css: string; test: string }[] = [
+  { key: 'sans', label: '黑体', test: '黑体', css: '-apple-system, "PingFang SC", "Heiti SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif' },
+  { key: 'serif', label: '宋体', test: '宋体', css: '"Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", serif' },
+  { key: 'kai', label: '楷体', test: '楷体', css: '"Kaiti SC", "STKaiti", "KaiTi", "楷体", serif' },
+  { key: 'fangsong', label: '仿宋', test: '仿宋', css: '"STFangsong", "FangSong", "仿宋", serif' }
 ]
 
 // 与爱阅记「阅读翻页模式」九项一一对应
@@ -130,9 +132,11 @@ export default function Reader() {
   const [data, setData] = useState<ContentResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [toast, setToast] = useState('')
+  const toastTimer = useRef<number | null>(null)
   const [settings, setSettings] = useState<Settings>(() => loadSettings())
   const [chrome, setChrome] = useState(false)
-  const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout' | 'flip'>('none')
+  const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout' | 'flip' | 'brightness'>('none')
 
   // 物理分页：正文按段落切分为多屏，每屏独立成页，横向滑动切换。
   const [pages, setPages] = useState<string[]>([])
@@ -142,24 +146,9 @@ export default function Reader() {
   // 否则点击左侧回上一页时仍会播放向右翻的动画。
   const [anim, setAnim] = useState<{ origin: number; dir: -1 | 1; seq: number }>({ origin: -1, dir: 1, seq: 0 })
   const animTimer = useRef<number | null>(null)
-  // 爱阅记风格页脚：实时时间 + 电量，每分钟刷新一次。
-  const [clock, setClock] = useState(() => new Date())
-  const [battery, setBattery] = useState<number | null>(null)
-  useEffect(() => {
-    const timer = window.setInterval(() => setClock(new Date()), 60 * 1000)
-    // 电量 API（Capacitor Battery 或浏览器 Battery Status），不可用时隐藏。
-    type BatteryLike = { level: number; charging?: boolean; addEventListener?: (t: string, cb: () => void) => void }
-    const navAny = navigator as Navigator & { getBattery?: () => Promise<BatteryLike> }
-    let batteryObj: BatteryLike | null = null
-    const onLevel = () => setBattery(batteryObj ? Math.round(batteryObj.level * 100) : null)
-    if (navAny.getBattery) {
-      void navAny.getBattery().then(b => {
-        batteryObj = b
-        onLevel()
-        b.addEventListener?.('levelchange', onLevel)
-      }).catch(() => {})
-    }
-    return () => { window.clearInterval(timer); if (animTimer.current) window.clearTimeout(animTimer.current) }
+  useEffect(() => () => {
+    if (animTimer.current) window.clearTimeout(animTimer.current)
+    if (toastTimer.current) window.clearTimeout(toastTimer.current)
   }, [])
   const [viewport, setViewport] = useState({ w: 0, h: 0 })
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -390,7 +379,8 @@ export default function Reader() {
     }
     if (dir === 1) {
       if (page < pageCount - 1) animateTo(page + 1)
-      else go(idx + 1)
+      else if (idx < chapters.length - 1) go(idx + 1)
+      else showToast('已是最后一页')
     } else {
       if (page > 0) animateTo(page - 1)
       else go(idx - 1, true)
@@ -407,6 +397,13 @@ export default function Reader() {
     }, 40)
     return () => window.clearTimeout(timer)
   }, [panel, targetUrl])
+
+  // 轻提示：读到最后一章最后一页再翻时给出反馈，2 秒后自动消失。
+  function showToast(msg: string) {
+    setToast(msg)
+    if (toastTimer.current) window.clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => setToast(''), 2000)
+  }
 
   function patch(p: Partial<Settings>) {
     const next = { ...settings, ...p }
@@ -471,7 +468,10 @@ export default function Reader() {
     '--reader-letter': settings.letterSpacing + 'px',
     '--reader-title-size': settings.titleSize + 'px',
     '--reader-title-weight': String(settings.titleBold >= 1.5 ? 700 : settings.titleBold >= 0.5 ? 600 : 400),
-    '--reader-sub': theme.sub
+    '--reader-sub': theme.sub,
+    // 字体族名带空格必须保留引号；Vite CSS 压缩会剥离硬编码字体名的引号，
+    // 故经 CSS 变量从 JS 字符串注入，确保 WebView 正确解析。
+    '--reader-font': fontCss
   } as React.CSSProperties
 
   // 翻页视觉：按模式 + 方向返回每一页的 transform / zIndex / className。
@@ -533,14 +533,11 @@ export default function Reader() {
 
   return (
     <div className={pageClass} ref={viewportRef} style={{ background: theme.bg, color: theme.fg, filter: `brightness(${settings.brightness})`, ...readerVars }}>
-      {/* 顶部返回箭头与底部菜单同步显示：仅在 chrome 时出现 */}
-      {chrome && (
-        <div className="reader-top reader-top-floating" onClick={e => e.stopPropagation()}>
-          <button className="icon-btn reader-top-back" onClick={leaveReader} aria-label="返回">‹</button>
-          <span className="reader-top-title">{bookName || '读书'}{chapters[idx]?.chapterName ? ' · ' + chapters[idx].chapterName : ''}</span>
-          <button className="icon-btn" onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>☰</button>
-        </div>
-      )}
+      {/* 顶部章节名常显：仅章节名，去掉「读书」前缀与右侧目录按钮 */}
+      <div className="reader-top reader-top-floating" onClick={e => e.stopPropagation()}>
+        <button className="icon-btn reader-top-back" onClick={leaveReader} aria-label="返回">‹</button>
+        <span className="reader-top-title">{chapters[idx]?.chapterName || data?.title || '正文'}</span>
+      </div>
 
       {error && <div className="error reader-message">{error}</div>}
       {loading && <div className="loading reader-message">加载正文…</div>}
@@ -577,33 +574,28 @@ export default function Reader() {
       <div className="page-tap page-tap-center" onClick={() => handleTap('center')} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="显示或隐藏控制栏" />
       <div className="page-tap page-tap-right" onClick={() => handleTap('right')} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="下一页" />
 
-      {/* 爱阅记页码 widget：常显，左下章节名 / 右下「页码 / 总页」，上一章下一章同栏 */}
+      {/* 页码栏：仅居中页码，两侧为上一章/下一章；读到末页再翻会提示 */}
       {chapters.length > 0 && (
         <div className="reader-page-bar" onClick={e => e.stopPropagation()}>
-          <button className="reader-chapter-btn" disabled={idx <= 0} onClick={() => go(idx - 1, true)}>‹</button>
-          <span className="reader-page-status">
-            <small className="reader-page-chapter">{chapters[idx]?.chapterName || ''}</small>
-            <small className="reader-page-extra">
-              {String(clock.getHours()).padStart(2, '0')}:{String(clock.getMinutes()).padStart(2, '0')}
-              {battery !== null ? ' · ' + battery + '%' : ''}
-            </small>
-          </span>
+          <button className="reader-chapter-btn reader-chapter-text" disabled={idx <= 0} onClick={() => go(idx - 1, true)}>上一章</button>
           <span className="reader-page-fraction">{page + 1}<em>/</em>{pageCount}</span>
-          <button className="reader-chapter-btn" disabled={idx >= chapters.length - 1} onClick={() => go(idx + 1)}>›</button>
+          <button className={'reader-chapter-btn reader-chapter-text' + (idx >= chapters.length - 1 ? ' at-end' : '')} onClick={() => {
+            if (idx >= chapters.length - 1) showToast('已是最后一页')
+            else go(idx + 1)
+          }}>下一章</button>
         </div>
       )}
 
+      {toast && <div className="reader-toast" role="status">{toast}</div>}
+
       {chrome && (
         <div className="reader-chrome" onClick={e => e.stopPropagation()}>
-          <div className="chrome-grid">
+          <div className="chrome-grid chrome-grid-7">
             <button className={panel === 'toc' ? 'on' : ''} onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>
               <i className="ci">☰</i><span>目录</span>
             </button>
             <button onClick={toggleDayNight}>
               <i className="ci">{settings.theme === 'night' ? '☀' : '☾'}</i><span>{settings.theme === 'night' ? '白天' : '夜间'}</span>
-            </button>
-            <button onClick={leaveReader}>
-              <i className="ci">‹</i><span>返回</span>
             </button>
             <button className={panel === 'settings' ? 'on' : ''} onClick={() => setPanel(panel === 'settings' ? 'none' : 'settings')}>
               <i className="ci">Aa</i><span>字体</span>
@@ -617,17 +609,9 @@ export default function Reader() {
             <button className={panel === 'flip' ? 'on' : ''} onClick={() => setPanel(panel === 'flip' ? 'none' : 'flip')}>
               <i className="ci">⇄</i><span>翻页</span>
             </button>
-            <button onClick={() => patch({ brightness: settings.brightness <= 0.7 ? 1 : 0.65 })}>
+            <button className={panel === 'brightness' ? 'on' : ''} onClick={() => setPanel(panel === 'brightness' ? 'none' : 'brightness')}>
               <i className="ci">☼</i><span>亮度</span>
             </button>
-            <button onClick={() => { setChrome(false); setPanel('none'); if (bookUrl) window.history.back() }}>
-              <i className="ci">⌂</i><span>书架</span>
-            </button>
-          </div>
-          <div className="chrome-brightness">
-            <span>☾</span>
-            <input type="range" min="0.45" max="1" step="0.01" value={settings.brightness} onChange={e => patch({ brightness: Number(e.target.value) })} />
-            <span>☀</span>
           </div>
 
           {panel === 'toc' && (
@@ -656,11 +640,6 @@ export default function Reader() {
           {panel === 'settings' && (
             <div className="reader-panel settings-panel">
               <div className="set-line">
-                <span>亮度</span>
-                <input type="range" min="0.5" max="1" step="0.05" value={settings.brightness} onChange={e => patch({ brightness: Number(e.target.value) })} />
-                <button onClick={() => patch({ brightness: 1 })}>常亮</button>
-              </div>
-              <div className="set-line">
                 <span>字号</span>
                 <button onClick={() => patch({ fontSize: Math.max(14, settings.fontSize - 1) })}>A-</button>
                 <b>{settings.fontSize}</b>
@@ -668,9 +647,11 @@ export default function Reader() {
               </div>
               <div className="set-line">
                 <span>字体</span>
-                {FONTS.map(f => (
-                  <button key={f.key} className={settings.fontName === f.key ? 'on' : ''} onClick={() => patch({ fontName: f.key })}>{f.label}</button>
-                ))}
+                <div className="font-row">
+                  {FONTS.map(f => (
+                    <button key={f.key} className={settings.fontName === f.key ? 'on' : ''} style={{ fontFamily: f.css }} onClick={() => patch({ fontName: f.key })}>{f.test}</button>
+                  ))}
+                </div>
               </div>
               <div className="set-line">
                 <span>版式</span>
@@ -680,13 +661,17 @@ export default function Reader() {
                   ))}
                 </div>
               </div>
-              <div className="set-line">
-                <span>布局</span>
-                <button className="on" onClick={() => setPanel('layout')}>修改阅读布局配置</button>
-              </div>
-              <div className="set-line">
-                <span>主题</span>
-                <button className="on" onClick={() => setPanel('theme')}>阅读主题</button>
+            </div>
+          )}
+
+          {panel === 'brightness' && (
+            <div className="reader-panel settings-panel">
+              <div className="panel-head">亮度</div>
+              <div className="brightness-panel-row">
+                <span>☾</span>
+                <input type="range" min="0.45" max="1" step="0.01" value={settings.brightness} onChange={e => patch({ brightness: Number(e.target.value) })} />
+                <span>☀</span>
+                <button onClick={() => patch({ brightness: 1 })}>常亮</button>
               </div>
             </div>
           )}
@@ -715,7 +700,7 @@ export default function Reader() {
                   </button>
                 ))}
               </div>
-              <button className="btn theme-back" onClick={() => setPanel('settings')}>返回设置</button>
+              <button className="btn theme-back" onClick={() => setPanel('none')}>完成</button>
             </div>
           )}
 
@@ -724,14 +709,6 @@ export default function Reader() {
               <div className="panel-head">修改阅读布局配置</div>
               <div className="layout-group">常规</div>
               <div className="layout-card">
-                <div className="set-line">
-                  <span>字体名称</span>
-                  <div className="layout-fonts">
-                    {FONTS.map(f => (
-                      <button key={f.key} className={settings.fontName === f.key ? 'on' : ''} onClick={() => patch({ fontName: f.key })}>{f.label}</button>
-                    ))}
-                  </div>
-                </div>
                 <div className="set-line">
                   <span>状态栏常显</span>
                   <button className={'layout-switch' + (settings.showStatusBar ? ' on' : '')} onClick={() => patch({ showStatusBar: !settings.showStatusBar })}><i /></button>
@@ -762,14 +739,14 @@ export default function Reader() {
                 ))}
               </div>
               <div className="layout-actions">
-                <button className="btn" onClick={() => setPanel('settings')}>取消</button>
+                <button className="btn" onClick={() => setPanel('none')}>取消</button>
                 <button className="btn" onClick={() => patch({
                   titleSize: defaultSettings.titleSize, titleBold: defaultSettings.titleBold,
                   letterSpacing: defaultSettings.letterSpacing, padTop: defaultSettings.padTop,
                   paraGap: defaultSettings.paraGap, showTitle: defaultSettings.showTitle,
                   showStatusBar: defaultSettings.showStatusBar
                 })}>还原</button>
-                <button className="btn primary" onClick={() => setPanel('settings')}>完成</button>
+                <button className="btn primary" onClick={() => setPanel('none')}>完成</button>
               </div>
             </div>
           )}
