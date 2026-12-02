@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type TouchEvent } from 'react'
 import {
-  ALL_SOURCES, exportSources, importSources, removeSource, updateSource,
+  ALL_SOURCES, importSources, removeSource, updateSource,
   type BookSource
 } from '../booksource/registry'
 import { clearSourceCache, probeSource, type SourceProbe } from '../api'
@@ -9,7 +9,7 @@ import { loadSourceEnabled, saveSourceEnabled } from '../store'
 const PACK_URL = 'https://suduguu-relay.app.workbuddy.host/novel-sources.json?sharecode=4IPYOT3MKX'
 const RULE_KEYS = ['ruleSearch', 'ruleExplore', 'ruleBookInfo', 'ruleToc', 'ruleContent'] as const
 
-type Modal = 'import' | 'export' | null
+type Modal = 'import' | null
 
 function latencyText(p?: SourceProbe): string {
   if (!p) return '未检测'
@@ -128,35 +128,6 @@ export default function SourceManage() {
     catch (e) { setMsg('JSON 解析失败：' + String((e as Error).message || e)) }
   }
 
-  const exportText = JSON.stringify(exportSources(), null, 2)
-
-  function downloadExport() {
-    try {
-      const blob = new Blob([exportText], { type: 'application/json;charset=utf-8' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = 'zaixianyuedu-sources.json'
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 2000)
-      setMsg(`已导出 ${sources.length} 个书源`)
-    } catch (e) {
-      setMsg('下载失败：' + String((e as Error).message || e))
-    }
-  }
-
-  async function copyExport() {
-    try {
-      if (!navigator.clipboard) throw new Error('当前环境不支持剪贴板')
-      await navigator.clipboard.writeText(exportText)
-      setMsg('书源 JSON 已复制')
-    } catch (e) {
-      setMsg('复制失败：' + String((e as Error).message || e))
-    }
-  }
-
   function onTouchStart(e: TouchEvent<HTMLDivElement>, id: string) {
     touchX.current = e.touches[0]?.clientX ?? null
     if (openId && openId !== id) setOpenId(null)
@@ -232,7 +203,6 @@ export default function SourceManage() {
       <div className="sm-toolbar">
         <button className="btn primary" onClick={() => setModal('import')}>导入书源</button>
         <button className="btn" onClick={testSources} disabled={testing}>{testing ? '检测中…' : '检测书源延迟'}</button>
-        <button className="btn" onClick={() => setModal('export')}>导出书源</button>
       </div>
       {msg && <div className="sm-msg">{msg}</div>}
 
@@ -309,24 +279,6 @@ export default function SourceManage() {
               <button className="btn ghost" onClick={() => setModal(null)}>取消</button>
             </div>
             <div className="sm-tip">支持 Legado JSON 数组或单条书源；内置速读谷不会被覆盖。</div>
-          </div>
-        </div>
-      )}
-
-      {modal === 'export' && (
-        <div className="shelf-dialog-mask" onClick={() => setModal(null)}>
-          <div className="sm-dialog" onClick={e => e.stopPropagation()}>
-            <div className="shelf-dialog-title">导出书源 · JSON</div>
-            <div className="sm-field">
-              <label>当前 {sources.length} 个书源</label>
-              <textarea rows={9} readOnly value={exportText} />
-            </div>
-            <div className="sm-dialog-actions">
-              <button className="btn primary" onClick={downloadExport}>下载 JSON</button>
-              <button className="btn" onClick={copyExport}>复制</button>
-              <button className="btn ghost" onClick={() => setModal(null)}>关闭</button>
-            </div>
-            <div className="sm-tip">导出的 JSON 可在本应用或其他 Legado 兼容阅读器中重新导入。</div>
           </div>
         </div>
       )}

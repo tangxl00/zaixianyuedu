@@ -237,32 +237,58 @@ export async function measureSourceLatency(source: BookSource): Promise<number> 
   return p.state === 'down' ? -1 : p.ms
 }
 
-export async function search(key: string): Promise<SearchBook[]> {
+// 单个书源的搜索进度：供搜索页做「多源同步搜索」实时展示与来源标记。
+export interface SourceSearchState {
+  id: string
+  name: string
+  status: 'pending' | 'ok' | 'fail'
+  count: number
+  ms: number
+}
+
+// 多源同步搜索：每个书源独立并发，任一源返回即推送一次结果，
+// 让搜索页实时显示各源状态与「来源」角标（参考千阅多源搜索）。
+export function searchWithProgress(
+  key: string,
+  onUpdate: (states: SourceSearchState[], books: SearchBook[]) => void
+): Promise<SearchBook[]> {
   const sources = getEnabledSources()
-  const results = await Promise.allSettled(sources.map(async source => {
-    const target = resolveSearchUrl(source, key)
-    const html = await requestHtml(target.url, target.charset, source)
-    const list = parseSearch(html, source) as unknown as Record<string, string>[]
-    return list.map(item => applyTraditional({
-      ...item,
-      sourceId: source.id,
-      sourceName: source.bookSourceName,
-      traditional: !!source.traditional
-    }, !!source.traditional)) as unknown as SearchBook[]
-  }))
+  const states: SourceSearchState[] = sources.map(s => ({ id: s.id, name: s.bookSourceName, status: 'pending', count: 0, ms: 0 }))
   const merged: SearchBook[] = []
   const seen = new Set<string>()
-  for (const r of results) {
-    if (r.status !== 'fulfilled') continue
-    for (const b of r.value) {
-      // 保留不同书源的同名书，由用户在结果里自行选择来源；仅同书源内去重。
-      const dedupe = b.name.trim() + '|' + b.author.trim() + '|' + b.sourceId
-      if (!b.name || seen.has(dedupe)) continue
-      seen.add(dedupe)
-      merged.push(b)
+  const push = (books: SearchBook[]) => onUpdate(states.map(s => ({ ...s })), books.slice())
+  push([])
+  return Promise.all(sources.map(async (source, si) => {
+    const start = Date.now()
+    try {
+      const target = resolveSearchUrl(source, key)
+      const html = await requestHtml(target.url, target.charset, source)
+      const list = parseSearch(html, source) as unknown as Record<string, string>[]
+      const books = list.map(item => applyTraditional({
+        ...item,
+        sourceId: source.id,
+        sourceName: source.bookSourceName,
+        traditional: !!source.traditional
+      }, !!source.traditional)) as unknown as SearchBook[]
+      let added = 0
+      for (const b of books) {
+        // 保留不同书源的同名书，由用户在结果里自行选择来源；仅同书源内去重。
+        const dedupe = b.name.trim() + '|' + b.author.trim() + '|' + b.sourceId
+        if (!b.name || seen.has(dedupe)) continue
+        seen.add(dedupe)
+        merged.push(b)
+        added++
+      }
+      states[si] = { ...states[si], status: 'ok', count: added, ms: Date.now() - start }
+    } catch {
+      states[si] = { ...states[si], status: 'fail', ms: Date.now() - start }
     }
-  }
-  return merged
+    push(merged)
+  })).then(() => merged)
+}
+
+export async function search(key: string): Promise<SearchBook[]> {
+  return searchWithProgress(key, () => {})
 }
 
 // 分类结果内存缓存：同一分类短期内重复进入不再往返书源。
