@@ -17,7 +17,7 @@ const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 const problems = []
 
-const shown = readme.match(/当前版本：v([\d.]+)/)?.[1]
+const shown = readme.match(/当前版本：v([\w.-]+)/)?.[1]
 if (shown !== version) problems.push(`README 当前版本为 ${shown || '缺失'}，应为 ${version}`)
 
 const block = readme.match(/<!-- VERSION:BEGIN -->([\s\S]*?)<!-- VERSION:END -->/)?.[1] || ''

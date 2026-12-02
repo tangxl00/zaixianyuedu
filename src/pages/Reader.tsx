@@ -31,13 +31,36 @@ function parseLocalChapters(text: string, base: string): LocalChapter[] {
   return chapters
 }
 
-const THEMES: { key: ThemeName; label: string; bg: string; fg: string }[] = [
-  { key: 'sepia', label: '黄卷', bg: '#f3e9d2', fg: '#4a3b28' },
-  { key: 'green', label: '浅绿', bg: '#e5f2e5', fg: '#2f4a35' },
-  { key: 'blue', label: '浅蓝', bg: '#e6f0f8', fg: '#2c4255' },
-  { key: 'pink', label: '粉色', bg: '#f8e8ef', fg: '#59333f' },
-  { key: 'white', label: '白色', bg: '#ffffff', fg: '#222222' },
-  { key: 'night', label: '夜间', bg: '#1b1d22', fg: '#c9cdd4' }
+// 爱阅记 12 套主题配色，bg/fg 直取 IPA themes.ict 的 101/100 色号，sub 取 102。
+// 旧 key（paper/sepia/pink）保留为同色别名，兼容历史存档。
+const THEMES: { key: ThemeName; label: string; bg: string; fg: string; sub: string }[] = [
+  { key: 'white', label: '白色恋人', bg: '#FFFFFF', fg: '#0F1215', sub: '#767676' },
+  { key: 'paper', label: '白灰', bg: '#F3F3F9', fg: '#414441', sub: '#72706B' },
+  { key: 'sepia', label: '浅杏', bg: '#F8F0D8', fg: '#4A5560', sub: '#82622C' },
+  { key: 'orange', label: '橘色撩心', bg: '#F4EBD0', fg: '#685210', sub: '#CAB679' },
+  { key: 'apricot', label: '阅-浅杏', bg: '#F8F0D8', fg: '#4A5560', sub: '#FDE293' },
+  { key: 'green', label: '阅-浅绿', bg: '#D4EDD0', fg: '#17500E', sub: '#37832B' },
+  { key: 'teal', label: '阅-青绿', bg: '#B5EECD', fg: '#414C41', sub: '#266F45' },
+  { key: 'brown', label: '阅-土棕', bg: '#D5C6AC', fg: '#494C49', sub: '#82622C' },
+  { key: 'gray', label: '阅-白灰', bg: '#EAEAEF', fg: '#414441', sub: '#72706B' },
+  { key: 'graywhite', label: '阅-灰白', bg: '#EBEBEB', fg: '#5A5A5A', sub: '#8A8A8A' },
+  { key: 'blue', label: '蓝色传说', bg: '#FFF6EF', fg: '#415062', sub: '#3B8EDD' },
+  { key: 'deepcyan', label: '阅-深青', bg: '#123340', fg: '#9AD6ED', sub: '#67AEC9' },
+  { key: 'colorful', label: '流光溢彩', bg: '#1C1A18', fg: '#FFE2C7', sub: '#FFBA00' },
+  { key: 'night', label: '黑夜琉璃', bg: '#000000', fg: '#C6C6C6', sub: '#65696D' },
+  { key: 'pink', label: '浅杏粉', bg: '#F8F0D8', fg: '#59333F', sub: '#FDE293' }
+]
+
+// 爱阅记 6 套阅读布局（readLayouts.irl）：字号/行距/段距/标题字号/字间距/首行缩进。
+// 数值按 iPhone 逻辑点映射到本项目 px 体系。
+interface LayoutPreset { name: string; fontSize: number; lineHeight: number; paraGap: number; titleSize: number; letterSpacing: number; padTop: number }
+const LAYOUT_PRESETS: LayoutPreset[] = [
+  { name: '超大', fontSize: 26, lineHeight: 1.75, paraGap: 14, titleSize: 30, letterSpacing: 1.2, padTop: 12 },
+  { name: '常规', fontSize: 18, lineHeight: 1.8, paraGap: 12, titleSize: 24, letterSpacing: 0.2, padTop: 10 },
+  { name: '简洁', fontSize: 16, lineHeight: 1.7, paraGap: 10, titleSize: 20, letterSpacing: 0.2, padTop: 8 },
+  { name: '超紧凑', fontSize: 14, lineHeight: 1.5, paraGap: 3, titleSize: 16, letterSpacing: 0, padTop: 4 },
+  { name: '竖排', fontSize: 17, lineHeight: 1.8, paraGap: 18, titleSize: 22, letterSpacing: -2, padTop: 10 },
+  { name: '无', fontSize: 15, lineHeight: 1.6, paraGap: 6, titleSize: 15, letterSpacing: 0, padTop: 6 }
 ]
 
 const FONTS: { key: FontName; label: string; css: string }[] = [
@@ -109,7 +132,7 @@ export default function Reader() {
   const [error, setError] = useState('')
   const [settings, setSettings] = useState<Settings>(() => loadSettings())
   const [chrome, setChrome] = useState(false)
-  const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout'>('none')
+  const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout' | 'flip'>('none')
 
   // 物理分页：正文按段落切分为多屏，每屏独立成页，横向滑动切换。
   const [pages, setPages] = useState<string[]>([])
@@ -397,6 +420,11 @@ export default function Reader() {
     patch({ theme: night ? 'night' : 'sepia', globalNight: night })
   }
 
+  // 爱阅记 6 套布局预设：一键套用字号/行距/段距/标题/字间距/上边距。
+  function applyPreset(p: LayoutPreset) {
+    patch({ ...p, layoutPreset: p.name } as Partial<Settings>)
+  }
+
   // 退出阅读：若该书尚未加入书架，弹出提示询问是否加入；随后退回上一层级界面。
   function leaveReader() {
     const onShelf = loadShelf().some(b => b.url === bookUrl)
@@ -442,7 +470,8 @@ export default function Reader() {
     '--reader-para-gap': settings.paraGap + 'px',
     '--reader-letter': settings.letterSpacing + 'px',
     '--reader-title-size': settings.titleSize + 'px',
-    '--reader-title-weight': String(settings.titleBold >= 1.5 ? 700 : settings.titleBold >= 0.5 ? 600 : 400)
+    '--reader-title-weight': String(settings.titleBold >= 1.5 ? 700 : settings.titleBold >= 0.5 ? 600 : 400),
+    '--reader-sub': theme.sub
   } as React.CSSProperties
 
   // 翻页视觉：按模式 + 方向返回每一页的 transform / zIndex / className。
@@ -508,7 +537,7 @@ export default function Reader() {
       {chrome && (
         <div className="reader-top reader-top-floating" onClick={e => e.stopPropagation()}>
           <button className="icon-btn reader-top-back" onClick={leaveReader} aria-label="返回">‹</button>
-          <span className="reader-top-title">{chapters[idx]?.chapterName || data?.title || '正文'}</span>
+          <span className="reader-top-title">{bookName || '读书'}{chapters[idx]?.chapterName ? ' · ' + chapters[idx].chapterName : ''}</span>
           <button className="icon-btn" onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>☰</button>
         </div>
       )}
@@ -548,27 +577,57 @@ export default function Reader() {
       <div className="page-tap page-tap-center" onClick={() => handleTap('center')} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="显示或隐藏控制栏" />
       <div className="page-tap page-tap-right" onClick={() => handleTap('right')} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="下一页" />
 
-      {/* 底部页码条：上一章 / 页码 / 下一章，常显不随菜单隐藏 */}
+      {/* 爱阅记页码 widget：常显，左下章节名 / 右下「页码 / 总页」，上一章下一章同栏 */}
       {chapters.length > 0 && (
         <div className="reader-page-bar" onClick={e => e.stopPropagation()}>
-          <button className="reader-chapter-btn" disabled={idx <= 0} onClick={() => go(idx - 1, true)}>‹ 上一章</button>
+          <button className="reader-chapter-btn" disabled={idx <= 0} onClick={() => go(idx - 1, true)}>‹</button>
           <span className="reader-page-status">
-            {page + 1} / {pageCount} 页 · {idx + 1}/{chapters.length} 章
+            <small className="reader-page-chapter">{chapters[idx]?.chapterName || ''}</small>
             <small className="reader-page-extra">
               {String(clock.getHours()).padStart(2, '0')}:{String(clock.getMinutes()).padStart(2, '0')}
               {battery !== null ? ' · ' + battery + '%' : ''}
             </small>
           </span>
-          <button className="reader-chapter-btn" disabled={idx >= chapters.length - 1} onClick={() => go(idx + 1)}>下一章 ›</button>
+          <span className="reader-page-fraction">{page + 1}<em>/</em>{pageCount}</span>
+          <button className="reader-chapter-btn" disabled={idx >= chapters.length - 1} onClick={() => go(idx + 1)}>›</button>
         </div>
       )}
 
       {chrome && (
         <div className="reader-chrome" onClick={e => e.stopPropagation()}>
-          <div className="chrome-bar">
-            <button className={panel === 'toc' ? 'on' : ''} onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>目录</button>
-            <button onClick={toggleDayNight}>{settings.theme === 'night' ? '白天' : '黑夜'}</button>
-            <button className={panel === 'settings' ? 'on' : ''} onClick={() => setPanel(panel === 'settings' ? 'none' : 'settings')}>设置</button>
+          <div className="chrome-grid">
+            <button className={panel === 'toc' ? 'on' : ''} onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>
+              <i className="ci">☰</i><span>目录</span>
+            </button>
+            <button onClick={toggleDayNight}>
+              <i className="ci">{settings.theme === 'night' ? '☀' : '☾'}</i><span>{settings.theme === 'night' ? '白天' : '夜间'}</span>
+            </button>
+            <button onClick={leaveReader}>
+              <i className="ci">‹</i><span>返回</span>
+            </button>
+            <button className={panel === 'settings' ? 'on' : ''} onClick={() => setPanel(panel === 'settings' ? 'none' : 'settings')}>
+              <i className="ci">Aa</i><span>字体</span>
+            </button>
+            <button className={panel === 'theme' ? 'on' : ''} onClick={() => setPanel(panel === 'theme' ? 'none' : 'theme')}>
+              <i className="ci">◐</i><span>主题</span>
+            </button>
+            <button className={panel === 'layout' ? 'on' : ''} onClick={() => setPanel(panel === 'layout' ? 'none' : 'layout')}>
+              <i className="ci">▤</i><span>布局</span>
+            </button>
+            <button className={panel === 'flip' ? 'on' : ''} onClick={() => setPanel(panel === 'flip' ? 'none' : 'flip')}>
+              <i className="ci">⇄</i><span>翻页</span>
+            </button>
+            <button onClick={() => patch({ brightness: settings.brightness <= 0.7 ? 1 : 0.65 })}>
+              <i className="ci">☼</i><span>亮度</span>
+            </button>
+            <button onClick={() => { setChrome(false); setPanel('none'); if (bookUrl) window.history.back() }}>
+              <i className="ci">⌂</i><span>书架</span>
+            </button>
+          </div>
+          <div className="chrome-brightness">
+            <span>☾</span>
+            <input type="range" min="0.45" max="1" step="0.01" value={settings.brightness} onChange={e => patch({ brightness: Number(e.target.value) })} />
+            <span>☀</span>
           </div>
 
           {panel === 'toc' && (
@@ -614,6 +673,14 @@ export default function Reader() {
                 ))}
               </div>
               <div className="set-line">
+                <span>版式</span>
+                <div className="preset-row">
+                  {LAYOUT_PRESETS.map(p => (
+                    <button key={p.name} className={settings.layoutPreset === p.name ? 'on' : ''} onClick={() => applyPreset(p)}>{p.name}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="set-line">
                 <span>布局</span>
                 <button className="on" onClick={() => setPanel('layout')}>修改阅读布局配置</button>
               </div>
@@ -621,8 +688,13 @@ export default function Reader() {
                 <span>主题</span>
                 <button className="on" onClick={() => setPanel('theme')}>阅读主题</button>
               </div>
-              <div className="set-line mode-line">
-                <span>翻页</span>
+            </div>
+          )}
+
+          {panel === 'flip' && (
+            <div className="reader-panel settings-panel">
+              <div className="panel-head">翻页方式</div>
+              <div className="mode-grid">
                 {PAGE_MODES.map(m => (
                   <button key={m.key} className={settings.pageMode === m.key ? 'on' : ''} onClick={() => patch({ pageMode: m.key })}>{m.label}</button>
                 ))}
@@ -635,8 +707,11 @@ export default function Reader() {
               <div className="panel-head">阅读主题</div>
               <div className="theme-grid">
                 {THEMES.map(t => (
-                  <button key={t.key} className={settings.theme === t.key ? 'on' : ''} onClick={() => patch({ theme: t.key, globalNight: t.key === 'night' })}>
-                    <i style={{ background: t.bg, color: t.fg }}>Aa</i><small>{t.label}</small>
+                  <button key={t.key} className={settings.theme === t.key ? 'on' : ''} onClick={() => {
+                    const dark = t.key === 'night' || t.key === 'colorful' || t.key === 'deepcyan'
+                    patch({ theme: t.key, globalNight: dark } as Partial<Settings>)
+                  }}>
+                    <i style={{ background: t.bg, color: t.fg, borderColor: t.sub }}>Aa</i><small>{t.label}</small>
                   </button>
                 ))}
               </div>

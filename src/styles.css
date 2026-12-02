@@ -299,19 +299,22 @@ button { cursor: pointer; }
 }
 .reader-top-back { font-size: 28px; line-height: 1; padding: 0 0 4px; }
 .reader-top-spacer { flex: 1; }
-/* 底部页码条：上一章 / 页码 / 下一章，常显不随菜单隐藏 */
+/* 爱阅记页码 widget：左下章节名 + 时间电量，中间上/下一章，右下「页码/总页」 */
 .reader-page-bar {
-  position: fixed; bottom: calc(6px + env(safe-area-inset-bottom)); left: 0; right: 0; z-index: 20;
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px;
-  opacity: .8;
+  position: fixed; bottom: calc(2px + env(safe-area-inset-bottom)); left: 0; right: 0; z-index: 20;
+  display: flex; align-items: flex-end; gap: 6px; padding: 0 14px;
+  font-variant-numeric: tabular-nums;
 }
-.reader-page-status { flex: 1; text-align: center; font-size: 11px; white-space: nowrap; }
-.reader-page-extra { display: block; font-size: 9px; opacity: .65; margin-top: 1px; }
+.reader-page-status { flex: 1; min-width: 0; text-align: left; font-size: 11px; white-space: nowrap; }
+.reader-page-chapter { display: block; font-size: 11px; opacity: .78; overflow: hidden; text-overflow: ellipsis; max-width: 52vw; }
+.reader-page-extra { display: block; font-size: 10px; opacity: .55; margin-top: 1px; }
+.reader-page-fraction { flex: 0 0 auto; font-size: 13px; opacity: .88; padding-bottom: 1px; }
+.reader-page-fraction em { font-style: normal; opacity: .5; margin: 0 3px; }
 .reader-chapter-btn {
-  flex: 0 0 auto; border: 1px solid rgba(127,127,127,.35); border-radius: 14px;
-  background: rgba(127,127,127,.12); color: inherit; padding: 4px 10px; font-size: 11px;
+  flex: 0 0 auto; border: 0; border-radius: 50%; background: transparent; color: inherit;
+  width: 30px; height: 30px; font-size: 22px; line-height: 1; padding: 0 0 3px; opacity: .7;
 }
-.reader-chapter-btn:disabled { opacity: .3; }
+.reader-chapter-btn:disabled { opacity: .18; }
 .reader-message { position: fixed; left: 0; right: 0; top: calc(60px + var(--safe-top)); z-index: 22; margin: 0 auto; max-width: 80%; }
 /* ===== 阅读器内容区：红线——正文只能出现在正文框内，任何模式都不得越界 =====
    --reader-pad-*: 顶部避让状态栏/返回栏，底部避让页码栏，左右 20px 页边距。
@@ -400,25 +403,31 @@ button { cursor: pointer; }
 .shelf-dialog-actions { display: flex; gap: 10px; }
 .shelf-dialog-actions .btn { flex: 1; padding: 10px 4px; }
 
-.reader-chrome { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; background: rgba(40,36,30,.92); color: #f4ecdd; border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); }
-.chrome-bar { display: grid; grid-template-columns: repeat(3, 1fr); padding: 5px 6px 4px; }
-.chrome-bar button { border: 0; background: transparent; color: inherit; display: block; text-align: center; font-size: 14px; padding: 8px 0; opacity: .85; }
-.chrome-bar button.on { color: #7ed67f; opacity: 1; }
-.reader-panel { max-height: 52vh; overflow-y: auto; background: rgba(255,255,255,.06); border-top: 1px solid rgba(255,255,255,.12); padding: 10px 14px 14px; }
+/* 爱阅记底部菜单：深色磨砂卡片 + 圆形图标九宫格 + 亮度滑条 */
+.reader-chrome { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; background: rgba(34,34,36,.96); color: #e8e8ea; backdrop-filter: blur(12px); border-radius: 18px 18px 0 0; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); box-shadow: 0 -4px 24px rgba(0,0,0,.28); }
+.chrome-grid { display: grid; grid-template-columns: repeat(9, 1fr); gap: 2px; }
+.chrome-grid button { border: 0; background: transparent; color: inherit; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0 4px; opacity: .82; font-size: 10px; }
+.chrome-grid button.on { opacity: 1; }
+.chrome-grid button.on .ci, .chrome-grid button.on span { color: #5ec2ff; }
+.chrome-grid .ci { width: 34px; height: 34px; border: 1.5px solid currentColor; border-radius: 50%; display: grid; place-items: center; font-size: 17px; font-style: normal; font-weight: 600; }
+.chrome-grid button:nth-child(4) .ci { font-size: 15px; }
+.chrome-brightness { display: flex; align-items: center; gap: 10px; padding: 8px 8px 2px; font-size: 12px; opacity: .9; }
+.chrome-brightness input[type=range] { flex: 1; accent-color: #5ec2ff; }
+.reader-panel { max-height: 50vh; overflow-y: auto; background: rgba(255,255,255,.05); border-top: 1px solid rgba(255,255,255,.1); padding: 10px 14px 14px; }
 .panel-head { display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; margin-bottom: 12px; }
 .panel-toc { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; }
 .panel-toc button { border: 1px solid rgba(255,255,255,.18); background: transparent; color: inherit; border-radius: 6px; padding: 8px 6px; font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.panel-toc button.on { border-color: #7ed67f; color: #7ed67f; }
+.panel-toc button.on { border-color: #5ec2ff; color: #5ec2ff; }
 .set-line { display: flex; align-items: center; gap: 8px; padding: 7px 0; font-size: 12px; }
 .set-line > span:first-child { width: 38px; flex: 0 0 auto; opacity: .8; }
-.set-line input[type=range] { flex: 1; accent-color: #7ed67f; }
+.set-line input[type=range] { flex: 1; accent-color: #5ec2ff; }
 .set-line button { border: 1px solid rgba(255,255,255,.2); background: transparent; color: inherit; border-radius: 14px; padding: 5px 10px; font-size: 11px; white-space: nowrap; }
-.set-line button.on { background: #7ed67f; color: #25301f; border-color: #7ed67f; }
+.set-line button.on { background: #5ec2ff; color: #12212c; border-color: #5ec2ff; }
 .set-line b { min-width: 22px; text-align: center; }
 .theme-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .theme-grid button { border: 0; background: transparent; color: inherit; display: flex; flex-direction: column; align-items: center; gap: 5px; font-size: 11px; }
 .theme-grid i { width: 100%; height: 46px; border-radius: 8px; display: grid; place-items: center; font-style: normal; font-size: 16px; font-weight: 700; border: 2px solid transparent; }
-.theme-grid button.on i { border-color: #7ed67f; }
+.theme-grid button.on i { border-color: #5ec2ff; }
 .theme-back { width: 100%; margin-top: 16px; border-color: rgba(255,255,255,.3) !important; }
 
 /* 书架一键更新检测 */
@@ -430,6 +439,15 @@ button { cursor: pointer; }
 /* 九种翻页模式按钮换行 */
 .mode-line { flex-wrap: wrap; }
 .mode-line > span:first-child { align-self: flex-start; padding-top: 6px; }
+/* 爱阅记布局预设快选 + 独立翻页面板 */
+.preset-row { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; flex: 1; }
+.preset-row button, .mode-grid button {
+  border: 1px solid rgba(255,255,255,.22); background: transparent; color: inherit;
+  border-radius: 14px; padding: 5px 10px; font-size: 11px; white-space: nowrap;
+}
+.preset-row button.on, .mode-grid button.on { background: #5ec2ff; color: #12212c; border-color: #5ec2ff; }
+.mode-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+.mode-grid button { padding: 10px 4px; font-size: 12px; border-radius: 8px; }
 
 /* 目录正序 / 倒序切换 */
 .toc-order-btn {
@@ -448,7 +466,7 @@ button { cursor: pointer; }
   border: 1px solid rgba(255,255,255,.2); background: transparent; color: inherit;
   border-radius: 12px; padding: 4px 9px; font-size: 11px;
 }
-.layout-fonts button.on { background: #7ed67f; color: #25301f; border-color: #7ed67f; }
+.layout-fonts button.on { background: #5ec2ff; color: #12212c; border-color: #5ec2ff; }
 .layout-switch { width: 38px; height: 22px; border-radius: 11px; border: 0; background: rgba(255,255,255,.25); position: relative; padding: 0; }
 .layout-switch i { position: absolute; width: 18px; height: 18px; border-radius: 50%; background: #fff; top: 2px; left: 2px; transition: left .18s ease; }
 .layout-switch.on { background: #3b9cff; }

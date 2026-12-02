@@ -36,7 +36,11 @@ export type PageMode =
   | 'simulate' | 'scrollChapter' | 'scrollContinuous'
   | 'cover' | 'slide' | 'coverVertical' | 'slideVertical'
   | 'fade' | 'none'
-export type ThemeName = 'paper' | 'sepia' | 'night' | 'green' | 'blue' | 'pink' | 'white'
+// 爱阅记 12 套主题配色（取自 iReadNote themes.ict），旧 key 保留兼容历史存档
+export type ThemeName =
+  | 'white' | 'blue' | 'orange' | 'night' | 'colorful'
+  | 'green' | 'teal' | 'brown' | 'gray' | 'graywhite' | 'deepcyan' | 'apricot'
+  | 'paper' | 'sepia' | 'pink'
 export type FontName = 'sans' | 'serif' | 'kai' | 'fangsong'
 
 export interface Settings {
@@ -59,6 +63,8 @@ export interface Settings {
   paraGap: number          // 正文段间距（px）
   showTitle: boolean       // 首页显示章节标题
   showStatusBar: boolean   // 状态栏常显（保留顶部安全区）
+  // 爱阅记 6 套阅读布局预设：超大/常规/简洁/超紧凑/竖排/无
+  layoutPreset: string
 }
 
 export const defaultSettings: Settings = {
@@ -79,7 +85,8 @@ export const defaultSettings: Settings = {
   padTop: 10,
   paraGap: 20,
   showTitle: true,
-  showStatusBar: true
+  showStatusBar: true,
+  layoutPreset: '常规'
 }
 
 export interface ReadRecord {
