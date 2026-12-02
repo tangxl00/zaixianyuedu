@@ -8,6 +8,7 @@ import Search from './pages/Search'
 import Detail from './pages/Detail'
 import Reader from './pages/Reader'
 import ReadingHistory from './pages/ReadingHistory'
+import SourceManage from './pages/SourceManage'
 
 function TabBar() {
   return (
@@ -34,7 +35,7 @@ function BackArrow() {
   const location = useLocation()
   const p = location.pathname
   // 阅读页返回箭头内置于顶部菜单，随菜单显隐，这里不再渲染。
-  const show = p.startsWith('/book') || p.startsWith('/search') || p.startsWith('/history')
+  const show = p.startsWith('/book') || p.startsWith('/search') || p.startsWith('/history') || p.startsWith('/sources')
   if (!show) return null
   const onBack = () => nav(-1)
   return (
@@ -58,7 +59,7 @@ export default function App() {
     }
   }, [])
 
-  const fullscreen = location.pathname.startsWith('/read') || location.pathname.startsWith('/book')
+  const fullscreen = location.pathname.startsWith('/read') || location.pathname.startsWith('/book') || location.pathname.startsWith('/sources')
   const shellClass = 'app-shell' + (night ? ' app-night' : '')
 
   return (
@@ -73,6 +74,7 @@ export default function App() {
           <Route path="/book" element={<Detail />} />
           <Route path="/read" element={<Reader />} />
           <Route path="/history" element={<ReadingHistory />} />
+          <Route path="/sources" element={<SourceManage />} />
         </Routes>
       </main>
       {!fullscreen && <TabBar />}

@@ -553,7 +553,42 @@ button { cursor: pointer; }
 .hot-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
 .tag { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 18px; padding: 6px 12px; font-size: 12px; }
 
+/* 书源管理二级页：顶部按钮行 + 左滑编辑删除，窄屏/平板自适应 */
+.source-manage-page { padding-top: 44px; }
+.sm-toolbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 4px 4px 10px; }
+.sm-toolbar .btn { min-width: 0; padding: 9px 3px; font-size: 12px; text-align: center; }
+.sm-msg { margin: 0 4px 10px; padding: 8px 10px; border-radius: 8px; background: var(--surface); color: var(--accent); font-size: 12px; line-height: 1.5; }
+.sm-summary { margin: 0 4px 10px; color: var(--muted); font-size: 11px; }
+.sm-list { padding: 0 4px 20px; }
+.sm-item { position: relative; overflow: hidden; border-radius: 10px; background: var(--surface); margin-bottom: 8px; }
+.sm-item.sm-off { opacity: .6; }
+.sm-ops { position: absolute; right: 0; top: 0; bottom: 0; width: 132px; display: flex; }
+.sm-ops button { flex: 1; border: 0; background: var(--line); color: var(--text); font-size: 14px; }
+.sm-ops button.danger { background: #e05252; color: #fff; }
+.sm-row {
+  position: relative; z-index: 1; background: var(--surface); padding: 11px 12px;
+  transition: transform .22s ease; touch-action: pan-y;
+}
+.sm-item.sm-open .sm-row { transform: translateX(-132px); }
+.sm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sm-head-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.sm-name { font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sm-builtin { font-size: 10px; font-weight: 400; color: #fff; background: var(--accent); border-radius: 4px; padding: 1px 5px; }
+.sm-hint { border: 0; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; padding: 2px 6px; }
+.sm-dialog { width: 100%; max-width: 520px; max-height: 84vh; overflow-y: auto; background: var(--surface); color: var(--text); border-radius: 14px; padding: 18px; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+.sm-field { margin: 12px 0; }
+.sm-field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+.sm-dialog input, .sm-dialog textarea {
+  width: 100%; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); color: var(--text); padding: 9px 10px; font-size: 12px; outline: none;
+}
+.sm-dialog textarea { resize: vertical; word-break: break-all; }
+.sm-dialog .sm-dialog-actions { gap: 8px; margin-top: 12px; }
+.sm-dialog-actions .btn { flex: 1; min-width: 0; padding: 9px 3px; }
+.sm-tip { margin-top: 10px; font-size: 11px; color: var(--muted); line-height: 1.5; }
+
 @media (min-width: 700px) {
   .main { max-width: 720px; margin: 0 auto; }
   .tabbar { max-width: 720px; left: 50%; transform: translateX(-50%); border-radius: 14px 14px 0 0; }
+  .sm-toolbar .btn { font-size: 13px; }
 }
