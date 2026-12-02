@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { contentCache, getContentChain, getToc, type Chapter, type ContentResult } from '../api'
-import { addToShelf, loadSettings, loadShelf, markChapterBaseline, saveSettings, updateProgress, type FontName, type PageMode, type Settings, type ThemeName } from '../store'
+import { addToShelf, defaultSettings, loadSettings, loadShelf, markChapterBaseline, saveSettings, updateProgress, type FontName, type PageMode, type Settings, type ThemeName } from '../store'
 
 interface LocalChapter extends Chapter {
   content?: string
@@ -47,9 +47,17 @@ const FONTS: { key: FontName; label: string; css: string }[] = [
   { key: 'fangsong', label: '仿宋', css: '"FangSong", "STFangsong", serif' }
 ]
 
+// 与爱阅记「阅读翻页模式」九项一一对应
 const PAGE_MODES: { key: PageMode; label: string }[] = [
-  { key: 'simulate', label: '仿真' }, { key: 'slide', label: '平移' },
-  { key: 'cover', label: '覆盖' }, { key: 'scroll', label: '上下' }, { key: 'none', label: '无' }
+  { key: 'simulate', label: '仿真' },
+  { key: 'scrollChapter', label: '上下滑动(分章)' },
+  { key: 'scrollContinuous', label: '上下滑动(连续)' },
+  { key: 'cover', label: '左右覆盖' },
+  { key: 'slide', label: '左右平移' },
+  { key: 'coverVertical', label: '上下覆盖' },
+  { key: 'slideVertical', label: '上下平移' },
+  { key: 'fade', label: '渐进淡出' },
+  { key: 'none', label: '无动画' }
 ]
 
 // 把超高段落按中文标点拆成句子级小块，避免单个长段落撑破一屏。
@@ -101,13 +109,15 @@ export default function Reader() {
   const [error, setError] = useState('')
   const [settings, setSettings] = useState<Settings>(() => loadSettings())
   const [chrome, setChrome] = useState(false)
-  const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme'>('none')
+  const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout'>('none')
 
   // 物理分页：正文按段落切分为多屏，每屏独立成页，横向滑动切换。
   const [pages, setPages] = useState<string[]>([])
   const [page, setPage] = useState(0)
-  // 翻页动画：origin 为动画起始页，seq 递增以触发 CSS 过渡；动画结束后归位。
-  const [anim, setAnim] = useState<{ origin: number; seq: number }>({ origin: 0, seq: 0 })
+  // 翻页动画：origin 为动画起始页，dir 为翻页方向（1 下一页 / -1 上一页），
+  // seq 递增以触发 CSS 过渡；动画结束后归位。方向必须参与视觉计算，
+  // 否则点击左侧回上一页时仍会播放向右翻的动画。
+  const [anim, setAnim] = useState<{ origin: number; dir: -1 | 1; seq: number }>({ origin: -1, dir: 1, seq: 0 })
   const animTimer = useRef<number | null>(null)
   // 爱阅记风格页脚：实时时间 + 电量，每分钟刷新一次。
   const [clock, setClock] = useState(() => new Date())
@@ -243,7 +253,9 @@ export default function Reader() {
     return () => { ro?.disconnect(); window.removeEventListener('resize', measure) }
   }, [])
 
-  const isScrollMode = settings.pageMode === 'scroll'
+  // 两种上下滑动模式都使用整章垂直滚动；连续模式额外拼接下一章正文。
+  const isScrollMode = settings.pageMode === 'scrollChapter' || settings.pageMode === 'scrollContinuous'
+  const isContinuous = settings.pageMode === 'scrollContinuous'
 
   // 把正文按段落切分成"一屏一页"。
   // 测量容器与 page-sheet 完全同构：同样的 --reader-pad-*、同样的 article 包裹、同样的字体；
@@ -258,12 +270,15 @@ export default function Reader() {
     if (!box) { measure.innerHTML = '<article class="article"></article>'; box = measure.firstElementChild as HTMLElement }
     const article = box as HTMLElement
     const doc = new DOMParser().parseFromString(data.content, 'text/html')
-    const rawBlocks = Array.from(doc.body.children).map(el => {
-      // 首个「第X章 …」段落标记为章节标题：居中加粗，不计入首行缩进。
-      if (!el.classList.contains('chapter-title') && /^第[0-9零一二三四五六七八九十百千万两]+[章节回卷部]/.test((el.textContent || '').trim())) {
+    const rawBlocks: string[] = []
+    Array.from(doc.body.children).forEach((el, i) => {
+      const isTitle = /^第[0-9零一二三四五六七八九十百千万两]+[章节回卷部]/.test((el.textContent || '').trim())
+      if (isTitle) {
+        // 爱阅记「首页显示标题」关闭时，去掉本章第一个标题段。
+        if (!settings.showTitle && i === 0) return
         el.classList.add('chapter-title')
       }
-      return el.outerHTML
+      rawBlocks.push(el.outerHTML)
     })
     const blocks: string[] = []
     for (const raw of rawBlocks) blocks.push(...splitOversized(raw, article, viewport.h))
@@ -295,9 +310,30 @@ export default function Reader() {
     } else {
       setPage(p => Math.min(p, result.length - 1))
     }
-  }, [data, viewport.h, viewport.w, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, bookUrl, idx])
+  }, [data, viewport.h, viewport.w, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, bookUrl, idx])
 
-  const displayPages = useMemo(() => (isScrollMode ? (data ? [data.content] : []) : pages), [isScrollMode, data, pages])
+  // 上下滑动(连续)：把下一章正文拼到当前章后面，滚动到底即可连续阅读。
+  const [continuousHtml, setContinuousHtml] = useState('')
+  useEffect(() => {
+    if (!isContinuous || !data || isLocal || idx >= chapters.length - 1) { setContinuousHtml(''); return }
+    const nextUrl = chapters[idx + 1].chapterUrl
+    const cached = contentCache.get(nextUrl)
+    if (cached) { setContinuousHtml(cached.content); return }
+    let alive = true
+    const timer = window.setTimeout(() => {
+      void getContentChain(nextUrl).then(d => {
+        if (!alive) return
+        contentCache.set(nextUrl, d)
+        setContinuousHtml(d.content)
+      }).catch(() => {})
+    }, 200)
+    return () => { alive = false; window.clearTimeout(timer) }
+  }, [isContinuous, data, idx, chapters, isLocal])
+
+  const displayPages = useMemo(
+    () => (isScrollMode ? (data ? [data.content + (isContinuous ? continuousHtml : '')] : []) : pages),
+    [isScrollMode, isContinuous, continuousHtml, data, pages]
+  )
   const pageCount = displayPages.length
 
   const go = useCallback((next: number, atEnd = false) => {
@@ -323,7 +359,8 @@ export default function Reader() {
       // 无动画/上下滚动：直接切换。
       if (settings.pageMode === 'none' || isScrollMode) { commit(p); return }
       // 先渲染动画起点（旧页在原位），下一帧再改 page 让 transform 产生过渡。
-      setAnim({ origin: page, seq: Date.now() })
+      // dir 一并写入动画状态，保证「回上一页」播放反向动画。
+      setAnim({ origin: page, dir, seq: Date.now() })
       if (animTimer.current) window.clearTimeout(animTimer.current)
       animTimer.current = window.setTimeout(() => setAnim(a => ({ ...a, origin: -1 })), 520)
       window.requestAnimationFrame(() => window.requestAnimationFrame(() => commit(p)))
@@ -398,38 +435,60 @@ export default function Reader() {
   const fontCss = FONTS.find(f => f.key === settings.fontName)?.css || FONTS[1].css
   const pageClass = 'reader reader-' + settings.pageMode + ' font-' + settings.fontName
   const tocItems = settings.invertChapter ? [...chapters].reverse() : chapters
+  // 爱阅记布局参数以 CSS 变量注入：page-sheet 与 page-measure 同时继承，
+  // 保证改字号/段距/字间距/上边距后测量与渲染仍完全同构（正文不越界红线）。
+  const readerVars = {
+    '--reader-pad-top': `calc(${36 + settings.padTop}px + ${settings.showStatusBar ? 'var(--safe-top)' : '0px'})`,
+    '--reader-para-gap': settings.paraGap + 'px',
+    '--reader-letter': settings.letterSpacing + 'px',
+    '--reader-title-size': settings.titleSize + 'px',
+    '--reader-title-weight': String(settings.titleBold >= 1.5 ? 700 : settings.titleBold >= 0.5 ? 600 : 400)
+  } as React.CSSProperties
 
-  // 翻页视觉：按模式返回每一页的 transform / zIndex / className。
-  // origin >= 0 表示正在翻页动画中（起点页 = origin），此时目标页从起始位过渡到当前位。
-  function sheetVisual(i: number): { transform: string; z: number; cls: string } {
+  // 翻页视觉：按模式 + 方向返回每一页的 transform / zIndex / className。
+  // origin >= 0 表示动画中（起点页 = origin），dir=1 下一页、-1 上一页。
+  // 方向必须参与计算：回上一页时起点页向右退出、目标页从左侧进入，
+  // 否则会播放成向右翻的动画。
+  function sheetVisual(i: number): { transform: string; z: number; cls: string; origin?: string } {
     const mode = settings.pageMode
+    const dir = anim.dir
     const moving = anim.origin >= 0
     const isOrigin = moving && i === anim.origin
     const isCur = i === page
-    // 静态位置：当前页居中(0)，左侧历史页(-100%)，右侧未来页(100%)。
-    // 动画结束后 origin 归 -1 时回到该布局，不会跳变。
     const resting = (i - page) * 100
-    if (mode === 'scroll') return { transform: 'translateY(0)', z: isCur ? 2 : 1, cls: '' }
-    if (mode === 'none') {
-      return { transform: `translateX(${resting}%)`, z: isCur ? 2 : 1, cls: '' }
+    const vertical = mode === 'coverVertical' || mode === 'slideVertical'
+    const tx = (v: number) => `translate${vertical ? 'Y' : 'X'}(${v}%)`
+
+    if (mode === 'scrollChapter' || mode === 'scrollContinuous') {
+      return { transform: 'translateY(0)', z: isCur ? 2 : 1, cls: '' }
     }
-    if (mode === 'slide') {
-      // 平移：起点页向左推出一屏，目标页从右进入；整体轨道一起位移。
-      const base = moving && !isCur ? (isOrigin ? (anim.origin - page) * 100 - 100 : (i - page) * 100) : resting
-      return { transform: `translateX(${base}%)`, z: isCur ? 3 : 2, cls: '' }
+    if (mode === 'none') return { transform: tx(resting), z: isCur ? 2 : 1, cls: '' }
+    if (mode === 'fade') {
+      if (isOrigin && !isCur) return { transform: tx(0), z: 4, cls: 'pg-fade-out' }
+      if (isCur && moving) return { transform: tx(0), z: 5, cls: 'pg-fade-in' }
+      return { transform: tx(resting), z: isCur ? 5 : 2, cls: '' }
     }
-    if (mode === 'cover') {
-      // 覆盖：起点页静止在 0（下层），目标页从右侧 100% 滑到 0（上层盖住）。
-      if (isOrigin) return { transform: 'translateX(0)', z: 4, cls: '' }
-      if (isCur && moving) return { transform: 'translateX(0)', z: 6, cls: 'pg-enter' }
-      return { transform: `translateX(${resting}%)`, z: isCur ? 6 : 1, cls: '' }
+    if (mode === 'slide' || mode === 'slideVertical') {
+      // 平移：起点页朝翻页反方向退出，目标页由 resting(±100%) 滑入 0。
+      if (isOrigin && !isCur) return { transform: tx(-dir * 100), z: 2, cls: '' }
+      return { transform: tx(isCur ? 0 : resting), z: isCur ? 3 : 2, cls: '' }
     }
-    // simulate 仿真：起点页绕左边缘 3D 卷起并向左翻走，目标页在下层静止露出。
-    if (isOrigin && anim.origin !== page) {
-      return { transform: 'translateX(-100%) rotateY(-62deg)', z: 8, cls: 'pg-leave' }
+    if (mode === 'cover' || mode === 'coverVertical') {
+      // 覆盖：起点页静止在下层，目标页从进入侧滑到 0 并盖住。
+      if (isOrigin) return { transform: tx(0), z: 4, cls: '' }
+      if (isCur && moving) return { transform: tx(0), z: 6, cls: dir === -1 ? 'pg-enter pg-enter-back' : 'pg-enter' }
+      return { transform: tx(isCur ? 0 : resting), z: isCur ? 6 : 1, cls: '' }
     }
-    if (isCur && moving) return { transform: 'translateX(0)', z: 5, cls: '' }
-    return { transform: `translateX(${resting}%)`, z: isCur ? 5 : 2, cls: '' }
+    // simulate 仿真：起点页绕进入侧的对边 3D 卷起，方向不同则旋转轴与旋转角相反。
+    if (isOrigin && !isCur) {
+      return {
+        transform: tx(-dir * 100) + ` rotateY(${dir === 1 ? -62 : 62}deg)`,
+        z: 8,
+        cls: dir === -1 ? 'pg-leave pg-leave-back' : 'pg-leave',
+        origin: dir === 1 ? 'left center' : 'right center'
+      }
+    }
+    return { transform: tx(isCur ? 0 : resting), z: isCur ? 5 : 2, cls: '' }
   }
 
   // 菜单（顶部返回 + 底部菜单）唤起时，点击屏幕任意位置先收起菜单，不触发翻页。
@@ -444,7 +503,7 @@ export default function Reader() {
   }
 
   return (
-    <div className={pageClass} ref={viewportRef} style={{ background: theme.bg, color: theme.fg, filter: `brightness(${settings.brightness})` }}>
+    <div className={pageClass} ref={viewportRef} style={{ background: theme.bg, color: theme.fg, filter: `brightness(${settings.brightness})`, ...readerVars }}>
       {/* 顶部返回箭头与底部菜单同步显示：仅在 chrome 时出现 */}
       {chrome && (
         <div className="reader-top reader-top-floating" onClick={e => e.stopPropagation()}>
@@ -470,6 +529,7 @@ export default function Reader() {
               className={'pg ' + v.cls}
               style={{
                 transform: v.transform, WebkitTransform: v.transform, zIndex: v.z,
+                transformOrigin: v.origin,
                 fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, fontFamily: fontCss
               }}
             >
@@ -513,7 +573,12 @@ export default function Reader() {
 
           {panel === 'toc' && (
             <div className="reader-panel" ref={tocRef}>
-              <div className="panel-head">目录 <span className="muted">共 {chapters.length} 章</span></div>
+              <div className="panel-head">
+                <span>目录 <span className="muted">共 {chapters.length} 章</span></span>
+                <button className="toc-order-btn" onClick={() => patch({ invertChapter: !settings.invertChapter })}>
+                  {settings.invertChapter ? '倒序 ↓' : '正序 ↑'}
+                </button>
+              </div>
               <div className="panel-toc">
                 {tocItems.map((c, i) => {
                   const realIdx = settings.invertChapter ? chapters.length - 1 - i : i
@@ -549,10 +614,14 @@ export default function Reader() {
                 ))}
               </div>
               <div className="set-line">
+                <span>布局</span>
+                <button className="on" onClick={() => setPanel('layout')}>修改阅读布局配置</button>
+              </div>
+              <div className="set-line">
                 <span>主题</span>
                 <button className="on" onClick={() => setPanel('theme')}>阅读主题</button>
               </div>
-              <div className="set-line">
+              <div className="set-line mode-line">
                 <span>翻页</span>
                 {PAGE_MODES.map(m => (
                   <button key={m.key} className={settings.pageMode === m.key ? 'on' : ''} onClick={() => patch({ pageMode: m.key })}>{m.label}</button>
@@ -572,6 +641,61 @@ export default function Reader() {
                 ))}
               </div>
               <button className="btn theme-back" onClick={() => setPanel('settings')}>返回设置</button>
+            </div>
+          )}
+
+          {panel === 'layout' && (
+            <div className="reader-panel layout-panel">
+              <div className="panel-head">修改阅读布局配置</div>
+              <div className="layout-group">常规</div>
+              <div className="layout-card">
+                <div className="set-line">
+                  <span>字体名称</span>
+                  <div className="layout-fonts">
+                    {FONTS.map(f => (
+                      <button key={f.key} className={settings.fontName === f.key ? 'on' : ''} onClick={() => patch({ fontName: f.key })}>{f.label}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="set-line">
+                  <span>状态栏常显</span>
+                  <button className={'layout-switch' + (settings.showStatusBar ? ' on' : '')} onClick={() => patch({ showStatusBar: !settings.showStatusBar })}><i /></button>
+                </div>
+              </div>
+              <div className="layout-group">大标题 <small>每章第一页最前面显示的标题</small></div>
+              <div className="layout-card">
+                <div className="set-line">
+                  <span>首页显示标题</span>
+                  <button className={'layout-switch' + (settings.showTitle ? ' on' : '')} onClick={() => patch({ showTitle: !settings.showTitle })}><i /></button>
+                </div>
+                {([
+                  ['字号', 'titleSize', 16, 36, 1],
+                  ['加粗', 'titleBold', 0, 2, 1],
+                  ['字间距', 'letterSpacing', -1, 4, 0.5],
+                  ['上边距', 'padTop', 0, 40, 2],
+                  ['正文距', 'paraGap', 0, 60, 2]
+                ] as const).map(([label, key, min, max, step]) => (
+                  <div className="set-line layout-slider" key={key}>
+                    <span>{label}</span>
+                    <input
+                      type="range" min={min} max={max} step={step} value={settings[key]}
+                      onChange={e => patch({ [key]: Number(e.target.value) } as Partial<Settings>)}
+                    />
+                    <button onClick={() => patch({ [key]: Math.min(max, Number(settings[key]) + step) } as Partial<Settings>)}>+</button>
+                    <b>{settings[key]}</b>
+                  </div>
+                ))}
+              </div>
+              <div className="layout-actions">
+                <button className="btn" onClick={() => setPanel('settings')}>取消</button>
+                <button className="btn" onClick={() => patch({
+                  titleSize: defaultSettings.titleSize, titleBold: defaultSettings.titleBold,
+                  letterSpacing: defaultSettings.letterSpacing, padTop: defaultSettings.padTop,
+                  paraGap: defaultSettings.paraGap, showTitle: defaultSettings.showTitle,
+                  showStatusBar: defaultSettings.showStatusBar
+                })}>还原</button>
+                <button className="btn primary" onClick={() => setPanel('settings')}>完成</button>
+              </div>
             </div>
           )}
         </div>

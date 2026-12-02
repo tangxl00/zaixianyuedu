@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { addToShelf, clearBookUpdate, loadShelf, loadSettings, markBookUpdate, markChapterBaseline, removeFromShelf, saveShelf, saveSettings, type ShelfBook, type Settings } from '../store'
-import { getBook, getToc } from '../api'
+import { getBook, getToc, refreshToc } from '../api'
 
 // 同一会话内每本书只尝试补全一次封面，避免反复进入书架重复请求。
 const coverAttempted = new Set<string>()
@@ -20,8 +20,50 @@ export default function Shelf() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [sortOpen, setSortOpen] = useState(false)
   const [layoutOpen, setLayoutOpen] = useState(false)
+  const [checking, setChecking] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const nav = useNavigate()
+
+  // 更新检测：force=true 时跳过会话节流与目录缓存，供「一键刷新」使用。
+  // only 限定单本书，供封面角标点击刷新使用。
+  async function checkUpdates(force = false, only?: string) {
+    const list = loadShelf()
+    if (force) {
+      if (only) updateChecked.delete(only)
+      else updateChecked.clear()
+    }
+    const now = Date.now()
+    const candidates = list.filter(b =>
+      !b.local && !isCompleted(b) && b.url &&
+      (!only || b.url === only) &&
+      (force || !updateChecked.has(b.url)) &&
+      (force || now - (b.lastCheckAt || 0) > UPDATE_INTERVAL)
+    )
+    if (!candidates.length) return
+    setChecking(true)
+    await Promise.allSettled(candidates.map(async b => {
+      updateChecked.add(b.url)
+      try {
+        const { chapters } = force ? await refreshToc(b.url) : await getToc(b.url)
+        if (!chapters.length) return
+        const latest = loadShelf()
+        const i = latest.findIndex(x => x.url === b.url)
+        if (i < 0) return
+        const book = latest[i]
+        const lastChapter = chapters[chapters.length - 1].chapterName
+        if (book.totalChapters === undefined) {
+          // 首次检测：仅建立基线，不误报为有更新。
+          markChapterBaseline(b.url, chapters.length, lastChapter)
+        } else {
+          markBookUpdate(b.url, chapters.length, lastChapter, chapters.length > (book.totalChapters || 0))
+        }
+        setBooks(loadShelf())
+      } catch {
+        // 单本失败不影响其他书籍的刷新结果。
+      }
+    }))
+    setChecking(false)
+  }
 
   useEffect(() => {
     const list = loadShelf()
@@ -47,30 +89,7 @@ export default function Shelf() {
     }
 
     // 非完本书更新检测：并发拉取目录，对比章节总数；带会话 + 时间双重节流。
-    const now = Date.now()
-    const candidates = list.filter(b =>
-      !b.local && !isCompleted(b) && b.url &&
-      !updateChecked.has(b.url) &&
-      now - (b.lastCheckAt || 0) > UPDATE_INTERVAL
-    )
-    for (const b of candidates) {
-      updateChecked.add(b.url)
-      void getToc(b.url).then(({ chapters }) => {
-        if (!chapters.length) return
-        const latest = loadShelf()
-        const i = latest.findIndex(x => x.url === b.url)
-        if (i < 0) return
-        const book = latest[i]
-        const lastChapter = chapters[chapters.length - 1].chapterName
-        if (book.totalChapters === undefined) {
-          // 首次检测：仅建立基线，不误报为有更新。
-          markChapterBaseline(b.url, chapters.length, lastChapter)
-        } else {
-          markBookUpdate(b.url, chapters.length, lastChapter, chapters.length > (book.totalChapters || 0))
-        }
-        setBooks(loadShelf())
-      }).catch(() => {})
-    }
+    void checkUpdates(false)
     void Promise.allSettled(coverJobs)
   }, [])
 
@@ -126,6 +145,7 @@ export default function Shelf() {
         <div className="head-left" />
         <div className="head-title">书架</div>
         <div className="head-right">
+          <button className={'icon-btn refresh-btn' + (checking ? ' spinning' : '')} title="一键检测更新" onClick={() => void checkUpdates(true)}>⟳</button>
           <button className="icon-btn" title="菜单" onClick={() => setMenuOpen(!menuOpen)}>☰</button>
           {menuOpen && (
             <>
@@ -156,7 +176,7 @@ export default function Shelf() {
                 <span className="cover-fallback">{b.name.slice(0, 1)}</span>
                 {b.coverUrl && <img src={b.coverUrl} alt={b.name} onError={e => { e.currentTarget.style.display = 'none' }} />}
                 {b.progress > 0 && <i className="cover-progress">{b.progress.toFixed(1)}%</i>}
-                {b.hasUpdate && <i className="cover-update">有更新</i>}
+                {b.hasUpdate && <i className="cover-update" title="点击重新检测" onClick={e => { e.stopPropagation(); void checkUpdates(true, b.url) }}>⟳ 有更新</i>}
               </div>
               <div className="shelf-meta">
                 <div className="shelf-name" title={b.name}>{b.name}</div>

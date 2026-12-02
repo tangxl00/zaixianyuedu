@@ -30,7 +30,12 @@ const SOURCES_KEY = 'zyyue.sources.v1'
 const SEARCH_HISTORY_KEY = 'zyyue.searchHistory.v1'
 const READ_HISTORY_KEY = 'zyyue.readHistory.v1'
 
-export type PageMode = 'simulate' | 'slide' | 'cover' | 'scroll' | 'none'
+// 爱阅记同款九种翻页模式：仿真 / 上下滑动(分章) / 上下滑动(连续) /
+// 左右覆盖 / 左右平移 / 上下覆盖 / 上下平移 / 渐进淡出 / 无动画。
+export type PageMode =
+  | 'simulate' | 'scrollChapter' | 'scrollContinuous'
+  | 'cover' | 'slide' | 'coverVertical' | 'slideVertical'
+  | 'fade' | 'none'
 export type ThemeName = 'paper' | 'sepia' | 'night' | 'green' | 'blue' | 'pink' | 'white'
 export type FontName = 'sans' | 'serif' | 'kai' | 'fangsong'
 
@@ -46,6 +51,14 @@ export interface Settings {
   shelfMode: 'grid' | 'list'
   columns: number
   sortBy: 'added' | 'name'
+  // 爱阅记「修改阅读布局配置」参数
+  titleSize: number        // 大标题字号
+  titleBold: number        // 大标题加粗档位（0 / 1 / 2）
+  letterSpacing: number    // 正文字间距（px）
+  padTop: number           // 正文上边距（px，叠加在状态栏避让之上）
+  paraGap: number          // 正文段间距（px）
+  showTitle: boolean       // 首页显示章节标题
+  showStatusBar: boolean   // 状态栏常显（保留顶部安全区）
 }
 
 export const defaultSettings: Settings = {
@@ -59,7 +72,14 @@ export const defaultSettings: Settings = {
   globalNight: false,
   shelfMode: 'grid',
   columns: 3,
-  sortBy: 'added'
+  sortBy: 'added',
+  titleSize: 24,
+  titleBold: 1,
+  letterSpacing: 0,
+  padTop: 10,
+  paraGap: 20,
+  showTitle: true,
+  showStatusBar: true
 }
 
 export interface ReadRecord {
