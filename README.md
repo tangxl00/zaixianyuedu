@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.6.3** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.6.3/zaixianyuedu-v1.6.3.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.6.3/zaixianyuedu-v1.6.3.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.6.4** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.6.4/zaixianyuedu-v1.6.4.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.6.4/zaixianyuedu-v1.6.4.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -75,17 +75,16 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 
 ## 内置书源
 
-`src/booksource/registry.ts` 为统一书源注册表，内置 5 个书源（Legado 3.x 规则）：
+`src/booksource/registry.ts` 为统一书源注册表，内置 2 个小说书源（Legado 3.x 规则，均经端到端检测可用）：
 
-| 书源 | 域名 | 语言 | 默认 |
-|---|---|---|---|
-| 速读谷 | sudugu520.com | 简体 | 启用 |
-| 全本小说网 | quanben.io | 简体 | 启用 |
-| 笔趣阁 | biquge.tw | 繁体转简体 | 停用 |
-| 小说狂人 | czbooks.net | 繁体转简体 | 停用 |
-| 天网小说 | twkan.com | 繁体转简体 | 停用 |
+| 书源 | 域名 | 语言 | 默认 | 检测 |
+|---|---|---|---|---|
+| 速读谷 | sudugu520.com | 简体 | 启用 | 搜索/详情/目录/正文全通 |
+| 全本小说网 | quanben.io | 简体 | 启用 | 搜索/详情/目录/正文全通 |
 
-- 搜索并发请求所有启用书源，按「书名 + 作者」去重；繁体源内容经内置 `zh.ts` 转简体展示
+> 2026-12-02 端到端实测：原笔趣阁（biquge.tw，网关超时 502）、小说狂人（czbooks.net）、天网小说（twkan.com，均解析到 IPv6 + Cloudflare 403）已确认不可达，从注册表移除。仅保留小说源，非小说内容与失效源不再内置。
+
+- 搜索并发请求所有启用书源，按「书名 + 作者」去重；繁体转换模块 `zh.ts` 保留以兼容历史书架数据
 - 速读谷搜索 `/i/sor.aspx?key={{key}}`（UTF-8），列表 `div.container > div.item`、目录 `#list li`、正文 `div.con`、翻页 `.prenext`
 - 全本小说网搜索 `/index.php?c=book&a=search&keywords=`，列表 `div.list2`、目录 `ul.list3 li`、正文 `#content`
 - 书源管理可一键检测延迟并按需启用 / 停用；网络策略为直连优先，TLS 异常时回落中转 `RELAY_BASE/api/raw`
@@ -95,6 +94,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.6.4 | 2026-12-02 | 端到端检测书源可用性，仅保留速读谷与全本小说网两个可用小说源，移除笔趣阁/小说狂人/天网小说三个不可达源 |
 | v1.6.3 | 2026-12-02 | 字体面板内容左对齐；内置思源字体库（思源黑体/宋体/霞鹜文楷/仿宋）真实字体文件，切换即刻生效；发现页书籍目录增加正序倒序；阅读器上一章下一章移至底部两端、页码居中 |
 | v1.6.2 | 2026-12-02 | 阅读器菜单精简：去返回/书架、字体面板去布局主题亮度二级入口、布局面板去字体名称、亮度独立面板、实装黑体宋体楷体仿宋切换；页码栏仅居中页码与上一章下一章；顶部章节名常显去读书前缀；末章末页再翻提示已是最后一页 |
 | v1.6.1-beta.1 | 2026-12-02 | 爱阅记 UI 层重做：12 套主题配色与 6 套布局预设、爱阅记风格底部菜单与页码组件，beta 预览版 |
