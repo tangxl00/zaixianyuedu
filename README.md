@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.6.7** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.6.7/zaixianyuedu-v1.6.7.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.6.7/zaixianyuedu-v1.6.7.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.6.8** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.6.8/zaixianyuedu-v1.6.8.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.6.8/zaixianyuedu-v1.6.8.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -94,6 +94,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.6.8 | 2026-12-02 | 修复真机发现页暂无书籍与书架加载失败；加固 CapacitorHttp 响应解码与 relay 兜底；书架发现页全程携带书源 ID |
 | v1.6.7 | 2026-12-02 | 修复搜索结果错位与精准匹配；速读谷兜底红线；修复换源与目录阅读链路；修正 5 个自定义书源规则 |
 | v1.6.6 | 2026-12-02 | 多源同步搜索与来源标记；阅读器菜单换源按钮与换源面板；书源管理移除导出书源 |
 | v1.6.5 | 2026-12-02 | 书源管理升级为二级页面：速读谷设为默认内置且不可删除/不可编辑，新增导入书源（链接/文件/粘贴 JSON）与导出 JSON，书源列表支持左滑编辑删除；内置 16 个检测可用的小说书源 JSON 包 |

@@ -2,6 +2,8 @@ import type { BookInfo, Chapter } from './api'
 
 export interface ShelfBook {
   url: string
+  // 加入书架时记录书源 id，避免历史书籍 URL 无法反查时误用默认源规则解析。
+  sourceId?: string
   name: string
   author: string
   coverUrl: string
@@ -137,6 +139,7 @@ export function addToShelf(book: BookInfo | { name: string; author: string; cove
   if (!books.some(b => b.url === url)) {
     books.unshift({
       url,
+      sourceId: (book as ShelfBook).sourceId || '',
       name: book.name,
       author: book.author || '',
       coverUrl: book.coverUrl || '',

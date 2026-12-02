@@ -108,11 +108,22 @@ function applyTraditional<T>(obj: T, traditional: boolean): T {
 }
 
 async function requestViaRelay(url: string, charset: string): Promise<string> {
-  const resp = await fetch(relayRawUrl(url, charset), {
-    headers: { Accept: 'text/html,*/*' }
-  })
-  if (!resp.ok) throw new Error('relay HTTP ' + resp.status)
-  const text = await resp.text()
+  const target = relayRawUrl(url, charset)
+  let text: string
+  if (isNative) {
+    // 真机用 CapacitorHttp 走中转，避免 WebView fetch 的 CORS 与证书差异。
+    const resp = await CapacitorHttp.get({
+      url: target,
+      headers: { 'User-Agent': UA, Accept: 'text/html,*/*' },
+      responseType: 'arraybuffer'
+    } as Parameters<typeof CapacitorHttp.get>[0])
+    if (resp.status < 200 || resp.status >= 300) throw new Error('relay HTTP ' + resp.status)
+    text = decodeNativeData(resp.data, charset)
+  } else {
+    const resp = await fetch(target, { headers: { Accept: 'text/html,*/*' } })
+    if (!resp.ok) throw new Error('relay HTTP ' + resp.status)
+    text = await resp.text()
+  }
   if (!text || text.startsWith('relay error:')) throw new Error(text || 'relay empty')
   return text
 }
@@ -125,9 +136,34 @@ function base64ToArrayBuffer(value: string): ArrayBuffer {
   return bytes.buffer
 }
 
-function looksLikeBase64(value: string): boolean {
-  const clean = value.replace(/^data:[^,]*,/, '').replace(/\s/g, '')
-  return clean.length > 64 && clean.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(clean)
+// CapacitorHttp 在不同 Android/iOS 版本与插件实现下，arraybuffer 响应可能表现为
+// ArrayBuffer、字节数组、base64 字符串（常缺末尾 padding）或 data URI。统一稳健解码，
+// 历史多次因 base64 未补 padding 导致正文/分类解析为 0 条（表现为「暂无书籍」）。
+function decodeNativeData(data: unknown, charset: string): string {
+  if (data instanceof ArrayBuffer) return decodeHtml(data, charset)
+  if (Array.isArray(data)) return decodeHtml(new Uint8Array(data).buffer, charset)
+  if (typeof data === 'string') {
+    const clean = data.replace(/^data:[^,]*,/, '').replace(/\s/g, '')
+    // 已是 HTML 文本：直接返回。
+    if (/<[a-z][\s\S]*>/i.test(clean)) return data
+    // 按 base64 处理：自动补齐 padding，不再要求原始长度是 4 的倍数。
+    if (clean && /^[A-Za-z0-9+/]+={0,2}$/.test(clean)) {
+      try {
+        const padded = clean + '='.repeat((4 - (clean.length % 4)) % 4)
+        const html = decodeHtml(base64ToArrayBuffer(padded), charset)
+        if (html && /<[a-z][\s\S]*>/i.test(html)) return html
+      } catch (e) { /* 继续走原样返回，由上层校验拦截 */ }
+    }
+    return data
+  }
+  return String(data == null ? '' : data)
+}
+
+// 判定响应是否为有效 HTML 页面；非 HTML（base64 文本 / SPA 壳 / 错误页）必须走 relay 兜底。
+function looksLikeHtml(text: string): boolean {
+  if (!text || text.length < 120) return false
+  if (/<div id="root"[\s>]/.test(text) || /<title>读书<\/title>/.test(text)) return false
+  return /<html|<body|<div|<ul|<li|<table|<article|<section/i.test(text)
 }
 
 async function requestDirect(url: string, charset: string, referer: string): Promise<string> {
@@ -138,21 +174,14 @@ async function requestDirect(url: string, charset: string, referer: string): Pro
       responseType: 'arraybuffer'
     } as Parameters<typeof CapacitorHttp.get>[0])
     if (resp.status < 200 || resp.status >= 300) throw new Error('HTTP ' + resp.status)
-    const data = resp.data
-    if (data instanceof ArrayBuffer) return decodeHtml(data, charset)
-    if (Array.isArray(data)) return decodeHtml(new Uint8Array(data).buffer, charset)
-    if (typeof data === 'string' && looksLikeBase64(data)) {
-      return decodeHtml(base64ToArrayBuffer(data), charset)
-    }
-    return String(data)
+    const text = decodeNativeData(resp.data, charset)
+    if (!looksLikeHtml(text)) throw new Error('直连响应无效')
+    return text
   }
   const resp = await fetch('/api/raw?url=' + encodeURIComponent(url) + '&charset=' + encodeURIComponent(charset))
   if (!resp.ok) throw new Error('HTTP ' + resp.status)
   const text = await resp.text()
-  // 预览/静态托管下 /api/raw 可能回退成 SPA 的 index.html，必须当作失败交给 relay 兜底。
-  if (!text || /<div id="root"[\s>]/.test(text) || /<title>读书<\/title>/.test(text)) {
-    throw new Error('代理返回无效内容')
-  }
+  if (!looksLikeHtml(text)) throw new Error('代理返回无效内容')
   return text
 }
 
@@ -449,12 +478,12 @@ export async function getToc(url: string, sourceId?: string): Promise<{ chapters
 }
 
 // 强制刷新目录（更新检测专用）：跳过磁盘缓存，成功写回缓存。
-export async function refreshToc(url: string): Promise<{ chapters: Chapter[]; nextUrl: string }> {
-  const source = sourceForUrl(url)
+export async function refreshToc(url: string, sourceId?: string): Promise<{ chapters: Chapter[]; nextUrl: string }> {
+  const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
   dropDisk('toc', full)
   tocCache.delete(full)
-  return await getToc(full)
+  return await getToc(full, sourceId)
 }
 
 export async function getContent(url: string, sourceId?: string): Promise<ContentResult> {

@@ -44,7 +44,7 @@ export default function Shelf() {
     await Promise.allSettled(candidates.map(async b => {
       updateChecked.add(b.url)
       try {
-        const { chapters } = force ? await refreshToc(b.url) : await getToc(b.url)
+        const { chapters } = force ? await refreshToc(b.url, b.sourceId) : await getToc(b.url, b.sourceId)
         if (!chapters.length) return
         const latest = loadShelf()
         const i = latest.findIndex(x => x.url === b.url)
@@ -73,7 +73,7 @@ export default function Shelf() {
     for (const b of list) {
       if (b.local || b.coverUrl || coverAttempted.has(b.url)) continue
       coverAttempted.add(b.url)
-      coverJobs.push(getBook(b.url).then(info => {
+      coverJobs.push(getBook(b.url, b.sourceId).then(info => {
         if (!info.coverUrl) return
         const latest = loadShelf()
         const i = latest.findIndex(x => x.url === b.url)
@@ -136,7 +136,12 @@ export default function Shelf() {
       clearBookUpdate(b.url)
       setBooks(loadShelf())
     }
-    nav('/read?url=' + encodeURIComponent(b.lastReadUrl || b.url) + '&book=' + encodeURIComponent(b.url) + '&page=' + (b.lastPage || 0) + '&cover=' + encodeURIComponent(b.coverUrl || ''))
+    nav('/read?url=' + encodeURIComponent(b.lastReadUrl || b.url)
+      + '&book=' + encodeURIComponent(b.url)
+      + '&name=' + encodeURIComponent(b.name)
+      + '&sourceId=' + encodeURIComponent(b.sourceId || '')
+      + '&page=' + (b.lastPage || 0)
+      + '&cover=' + encodeURIComponent(b.coverUrl || ''))
   }
 
   return (

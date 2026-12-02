@@ -62,7 +62,7 @@ export default function Detail() {
     if (!book) return
     if (inShelf) setInShelf(removeFromShelf(url).some(x => x.url === url))
     else {
-      addToShelf({ ...book, bookUrl: url })
+      addToShelf({ ...book, bookUrl: url, sourceId })
       setInShelf(true)
     }
   }

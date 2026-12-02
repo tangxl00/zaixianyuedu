@@ -115,7 +115,7 @@ export default function Discover() {
       {!loading && !error && books.length === 0 && <div className="empty small"><p>暂无书籍</p></div>}
       <div className="book-list">
         {books.map(b => (
-          <div className="book-row" key={b.bookUrl} onClick={() => nav('/book?url=' + encodeURIComponent(b.bookUrl))}>
+          <div className="book-row" key={b.bookUrl} onClick={() => nav('/book?url=' + encodeURIComponent(b.bookUrl) + '&sourceId=' + encodeURIComponent(b.sourceId || sourceId) + '&name=' + encodeURIComponent(b.name))}>
             <div className="row-cover">
               {b.coverUrl ? <img src={b.coverUrl} alt={b.name} /> : <span>{b.name.slice(0, 1)}</span>}
             </div>
