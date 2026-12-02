@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { searchWithProgress, type SearchBook } from '../api'
 import { addSearchHistory } from '../store'
+import { CoverImage } from '../components/CoverImage'
 
 const HOT = ['捞尸人', '离婚后，前妻闺蜜找上我', '玄鉴', '欢迎登陆我的屠宰场']
 
@@ -106,7 +107,7 @@ export default function Search() {
                   + '&author=' + encodeURIComponent(b.author || '')
                   + '&cover=' + encodeURIComponent(b.coverUrl || ''))}>
                   <div className="row-cover">
-                    {b.coverUrl ? <img src={b.coverUrl} alt={b.name} /> : <span>{b.name.slice(0, 1)}</span>}
+                    <CoverImage url={b.coverUrl} name={b.name} />
                   </div>
                   <div className="row-info">
                     <div className="row-title">{b.name}</div>

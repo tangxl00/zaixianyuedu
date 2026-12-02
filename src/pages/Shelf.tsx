@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { addToShelf, clearBookUpdate, loadShelf, loadSettings, markBookUpdate, markChapterBaseline, removeFromShelf, saveShelf, saveSettings, type ShelfBook, type Settings } from '../store'
 import { getBook, getToc, refreshToc } from '../api'
+import { CoverImage } from '../components/CoverImage'
 
 // 同一会话内每本书只尝试补全一次封面，避免反复进入书架重复请求。
 const coverAttempted = new Set<string>()
@@ -179,7 +180,7 @@ export default function Shelf() {
             <div className={'shelf-card' + (isList ? ' list-card' : '')} key={b.url}>
               <div className="cover" onClick={() => openRead(b)}>
                 <span className="cover-fallback">{b.name.slice(0, 1)}</span>
-                {b.coverUrl && <img src={b.coverUrl} alt={b.name} onError={e => { e.currentTarget.style.display = 'none' }} />}
+                <CoverImage url={b.coverUrl} name={b.name} />
                 {b.progress > 0 && <i className="cover-progress">{b.progress.toFixed(1)}%</i>}
                 {b.hasUpdate && <i className="cover-update" title="点击重新检测" onClick={e => { e.stopPropagation(); void checkUpdates(true, b.url) }}>⟳ 有更新</i>}
               </div>

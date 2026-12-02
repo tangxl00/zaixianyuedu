@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { explore, prefetchExplore, type SearchBook } from '../api'
 import { ALL_SOURCES } from '../booksource/registry'
 import { addSearchHistory, clearSearchHistory, loadSearchHistory } from '../store'
+import { CoverImage } from '../components/CoverImage'
 
 const CATEGORIES = [
   { name: '玄幻', url: '/xuanhuan/' },
@@ -124,7 +125,7 @@ export default function Discover() {
         {books.map(b => (
           <div className="book-row" key={b.bookUrl} onClick={() => nav('/book?url=' + encodeURIComponent(b.bookUrl) + '&sourceId=' + encodeURIComponent(b.sourceId || sourceId) + '&name=' + encodeURIComponent(b.name))}>
             <div className="row-cover">
-              {b.coverUrl ? <img src={b.coverUrl} alt={b.name} /> : <span>{b.name.slice(0, 1)}</span>}
+              <CoverImage url={b.coverUrl} name={b.name} />
             </div>
             <div className="row-info">
               <div className="row-title">{b.name}</div>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getBook, getToc, prefetchContent, type BookInfo, type Chapter } from '../api'
 import { addToShelf, loadShelf, removeFromShelf, loadSettings, saveSettings } from '../store'
+import { CoverImage } from '../components/CoverImage'
 
 export default function Detail() {
   const [params] = useSearchParams()
@@ -74,7 +75,7 @@ export default function Detail() {
     <section className="page detail">
       <div className="detail-head">
         <div className="detail-cover">
-          {book.coverUrl ? <img src={book.coverUrl} alt={book.name} /> : <span>{book.name.slice(0, 1)}</span>}
+          <CoverImage url={book.coverUrl} name={book.name} />
         </div>
         <div className="detail-info">
           <h1>{book.name}</h1>

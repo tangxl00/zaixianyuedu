@@ -306,6 +306,35 @@ function exactOnly(books: SearchBook[], key: string): SearchBook[] {
   })
 }
 
+// 封面 URL 清洗：书源规则拼出的畸形 URL（## 正则尾巴、data URI 占位、HTML 片段、
+// 超长字符串）会让 <img> 加载失败或撑破布局，统一在这里拦截。
+// 返回空串表示无封面，展示层会回退到书名首字占位。
+export function cleanCoverUrl(value: string): string {
+  let url = String(value || '').trim()
+  if (!url) return ''
+  // 多个候选以 \n 分隔时取首个有效项。
+  url = url.split('\n').map(x => x.trim()).find(x => !!x) || ''
+  // 正则规则残留：如 /files/xxx.jpg##.htm、xxx.jpg###。
+  url = url.replace(/##[\s\S]*$/, '')
+  // 懒加载占位图：透明 GIF / 1x1 data URI 一律视为无封面。
+  if (/^data:image\/(gif|png);base64,/i.test(url) && url.length < 300) return ''
+  // 页面 HTML 被误当封面（以 < 开头或含标签）。
+  if (url.startsWith('<') || /<(li|img|a|div|span)\b/i.test(url)) return ''
+  if (!/^https?:\/\//i.test(url)) return ''
+  if (url.length > 800) return ''
+  try {
+    const u = new URL(url)
+    if (!/^https?:$/.test(u.protocol)) return ''
+    return u.toString()
+  } catch { return '' }
+}
+
+function withCleanCover<T extends object>(obj: T): T {
+  const coverUrl = (obj as Record<string, unknown>).coverUrl
+  if (typeof coverUrl !== 'string') return obj
+  return { ...obj, coverUrl: cleanCoverUrl(coverUrl) } as T
+}
+
 // 单个书源的搜索：带超时与重试。
 // 速读谷是兜底红线，额外给两次重试与更宽松的超时，确保任何情况下都能返回结果。
 async function searchOneSource(source: BookSource, key: string): Promise<SearchBook[]> {
@@ -317,12 +346,12 @@ async function searchOneSource(source: BookSource, key: string): Promise<SearchB
       const target = resolveSearchUrl(source, key)
       const html = await requestHtml(target.url, target.charset, source)
       const list = parseSearch(html, source) as unknown as Record<string, string>[]
-      return list.map(item => applyTraditional({
+      return list.map(item => withCleanCover(applyTraditional({
         ...item,
         sourceId: source.id,
         sourceName: source.bookSourceName,
         traditional: !!source.traditional
-      }, !!source.traditional)) as unknown as SearchBook[]
+      }, !!source.traditional))) as unknown as SearchBook[]
     } catch (e) {
       lastError = e
       if (i < attempts - 1) await new Promise(r => setTimeout(r, 300 * (i + 1)))
@@ -397,12 +426,12 @@ export async function explore(groupUrl: string, sourceId?: string, fresh = false
     const full = absoluteUrl(target, source.bookSourceUrl)
     const html = await requestHtml(full, 'utf-8', source)
     const list = parseExplore(html, source) as unknown as Record<string, string>[]
-    return list.map(item => applyTraditional({
+    return list.map(item => withCleanCover(applyTraditional({
       ...item,
       sourceId: source.id,
       sourceName: source.bookSourceName,
       traditional: !!source.traditional
-    }, !!source.traditional)) as unknown as SearchBook[]
+    }, !!source.traditional))) as unknown as SearchBook[]
   }))
   const merged: SearchBook[] = []
   const seen = new Set<string>()
@@ -453,7 +482,7 @@ export async function getBook(url: string, sourceId?: string): Promise<BookInfo>
   if (disk) { bookCache.set(full, disk); return disk }
   const html = await requestHtml(full, 'utf-8', source)
   const info = parseBookInfo(html, source, full) as unknown as BookInfo
-  const final = applyTraditional(info, !!source.traditional) as BookInfo
+  const final = withCleanCover(applyTraditional(info, !!source.traditional)) as BookInfo
   bookCache.set(full, final)
   diskSet('book', full, final)
   return final

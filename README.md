@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.7.1** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.7.1/zaixianyuedu-v1.7.1.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.7.1/zaixianyuedu-v1.7.1.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.7.2** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.7.2/zaixianyuedu-v1.7.2.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.7.2/zaixianyuedu-v1.7.2.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -94,6 +94,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.7.2 | 2026-12-02 | 修复云起详情页书名/简介混入整页脚本的问题；引擎支持属性选择器、｜｜/&& 组合规则与负索引；封面统一清洗畸形 URL 并加防盗链与加载失败兜底 |
 | v1.7.1 | 2026-12-02 | 修复阅读器换源结果需等待全部书源搜索完成才能点击的问题；候选结果出现即可切换，并实时显示已检测书源进度 |
 | v1.7.0 | 2026-12-02 | 书源检测增加实时进度条与 XX/XX 计数，检测完成后弹窗汇总可用/不可用书源并支持一键删除不可用源 |
 | v1.6.9 | 2026-12-02 | 云起书院搜索结果按封面/书名/作者/来源排版；搜索页去掉多源状态块、书源改纵向排列；搜索历史整行可点击 |
