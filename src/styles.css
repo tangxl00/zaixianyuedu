@@ -606,6 +606,13 @@ button { cursor: pointer; }
 .sm-toolbar .btn { min-width: 0; padding: 9px 3px; font-size: 12px; text-align: center; }
 .sm-msg { margin: 0 4px 10px; padding: 8px 10px; border-radius: 8px; background: var(--surface); color: var(--accent); font-size: 12px; line-height: 1.5; }
 .sm-summary { margin: 0 4px 10px; color: var(--muted); font-size: 11px; }
+.sm-progress { display: flex; align-items: center; gap: 9px; margin: -4px 4px 10px; font-size: 11px; color: var(--accent); }
+.sm-progress-track { flex: 1; height: 6px; border-radius: 6px; background: var(--line); overflow: hidden; }
+.sm-progress-fill { height: 100%; border-radius: 6px; background: var(--accent); transition: width .15s linear; }
+.sm-progress span { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.sm-dialog-body { font-size: 13px; line-height: 1.65; color: var(--text); }
+.sm-dialog-body p { margin: 6px 0; }
+.sm-dialog-body .warn-text { color: #e05252; font-weight: 600; margin-top: 12px; }
 .sm-list { padding: 0 4px 20px; }
 .sm-item { position: relative; overflow: hidden; border-radius: 10px; background: var(--surface); margin-bottom: 8px; }
 .sm-item.sm-off { opacity: .6; }

@@ -11,6 +11,16 @@ const RULE_KEYS = ['ruleSearch', 'ruleExplore', 'ruleBookInfo', 'ruleToc', 'rule
 
 type Modal = 'import' | null
 
+type TestSummary = {
+  total: number
+  available: number
+  unavailable: number
+  limited: number
+  down: number
+  unknown: number
+  deletableIds: string[]
+}
+
 function latencyText(p?: SourceProbe): string {
   if (!p) return '未检测'
   if (p.state === 'down') return '不可达'
@@ -40,6 +50,8 @@ export default function SourceManage() {
   const [sourceState, setSourceState] = useState<Record<string, boolean>>(() => loadSourceEnabled())
   const [latency, setLatency] = useState<Record<string, SourceProbe>>({})
   const [testing, setTesting] = useState(false)
+  const [testProgress, setTestProgress] = useState({ done: 0, total: 0 })
+  const [testSummary, setTestSummary] = useState<TestSummary | null>(null)
   const [modal, setModal] = useState<Modal>(null)
   const [importUrl, setImportUrl] = useState(PACK_URL)
   const [importText, setImportText] = useState('')
@@ -79,10 +91,52 @@ export default function SourceManage() {
   async function testSources() {
     setTesting(true)
     setMsg('')
+    setTestSummary(null)
+    setTestProgress({ done: 0, total: sources.length })
     const results: Record<string, SourceProbe> = {}
-    await Promise.all(sources.map(async s => { results[s.id] = await probeSource(s) }))
+    let done = 0
+    await Promise.all(sources.map(async s => {
+      results[s.id] = await probeSource(s)
+      done++
+      setTestProgress({ done, total: sources.length })
+    }))
     setLatency(results)
     setTesting(false)
+
+    let available = 0
+    let limited = 0
+    let down = 0
+    let unknown = 0
+    const deletableIds: string[] = []
+    for (const s of sources) {
+      const state = results[s.id]?.state
+      if (state === 'ok') available++
+      else if (state === 'limited') { limited++; if (!s.builtin) deletableIds.push(s.id) }
+      else if (state === 'down') { down++; if (!s.builtin) deletableIds.push(s.id) }
+      else unknown++
+    }
+    setTestSummary({
+      total: sources.length,
+      available,
+      unavailable: limited + down,
+      limited,
+      down,
+      unknown,
+      deletableIds
+    })
+  }
+
+  function deleteUnavailableSources() {
+    if (!testSummary) return
+    let removed = 0
+    for (const id of testSummary.deletableIds) {
+      if (removeSource(id)) removed++
+    }
+    const ids = new Set(testSummary.deletableIds)
+    setLatency(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.has(id))))
+    setTestSummary(null)
+    refresh()
+    setMsg(`已删除 ${removed} 个不可用书源，内置锁定源保留`)
   }
 
   function applyImport(raw: unknown, label: string) {
@@ -212,6 +266,17 @@ export default function SourceManage() {
       <div className="sm-summary">
         共 {sources.length} 个书源 · 启用 {sources.filter(isOn).length} 个 · 速读谷为默认内置源
       </div>
+      {testing && (
+        <div className="sm-progress">
+          <div className="sm-progress-track">
+            <div
+              className="sm-progress-fill"
+              style={{ width: testProgress.total ? `${(testProgress.done / testProgress.total) * 100}%` : '0%' }}
+            />
+          </div>
+          <span>{testProgress.done}/{testProgress.total}</span>
+        </div>
+      )}
 
       <div className="sm-list">
         {sources.map(s => {
@@ -315,6 +380,28 @@ export default function SourceManage() {
             <div className="shelf-dialog-actions">
               <button className="btn ghost" onClick={() => setDeleteId(null)}>取消</button>
               <button className="btn danger" onClick={doDelete}>删除</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {testSummary && (
+        <div className="shelf-dialog-mask" onClick={() => setTestSummary(null)}>
+          <div className="sm-dialog">
+            <div className="shelf-dialog-title">书源检测完成</div>
+            <div className="sm-dialog-body">
+              <p>共检测 {testSummary.total} 个书源：可用 {testSummary.available} 个，不可用 {testSummary.unavailable} 个。</p>
+              <p>不可用明细：站点限制 {testSummary.limited} 个，不可达 {testSummary.down} 个。</p>
+              {testSummary.unknown > 0 && <p>另有 {testSummary.unknown} 个网络受限，暂不计入删除。</p>}
+              <p className="warn-text">是否删除 {testSummary.deletableIds.length} 个不可用书源？内置锁定源不会被删除。</p>
+            </div>
+            <div className="shelf-dialog-actions">
+              <button className="btn ghost" onClick={() => setTestSummary(null)}>保留</button>
+              <button
+                className="btn danger"
+                disabled={testSummary.deletableIds.length === 0}
+                onClick={deleteUnavailableSources}
+              >删除不可用书源</button>
             </div>
           </div>
         </div>
