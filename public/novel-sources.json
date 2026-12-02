@@ -295,11 +295,11 @@
     "bookUrlPattern": "",
     "ruleSearch": {
       "author": ".author@text",
-      "bookList": ".book-list",
+      "bookList": "@css:li.book-list",
       "bookUrl": "a.0@href",
-      "coverUrl": "a.0@style##background-image: url\\(|\\)",
+      "coverUrl": "@nuxt:cover",
       "intro": ".book-intro@text",
-      "kind": ".rect.0:1@text",
+      "kind": ".rect.0@text",
       "name": "h4@text",
       "wordCount": ".rect.2@text"
     },

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { searchWithProgress, type SearchBook, type SourceSearchState } from '../api'
+import { searchWithProgress, type SearchBook } from '../api'
 import { addSearchHistory } from '../store'
 
 const HOT = ['捞尸人', '离婚后，前妻闺蜜找上我', '玄鉴', '欢迎登陆我的屠宰场']
@@ -10,7 +10,6 @@ export default function Search() {
   const initialKey = params.get('key') || ''
   const [key, setKey] = useState(initialKey)
   const [results, setResults] = useState<SearchBook[]>([])
-  const [sourceStates, setSourceStates] = useState<SourceSearchState[]>([])
   const [filter, setFilter] = useState('all')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -31,13 +30,9 @@ export default function Search() {
     setError('')
     setSearched(true)
     setFilter('all')
-    setSourceStates([])
     setResults([])
     try {
-      const final = await searchWithProgress(q, (states, books) => {
-        setSourceStates(states)
-        setResults(books)
-      })
+      const final = await searchWithProgress(q, (_states, books) => setResults(books))
       setResults(final)
     } catch (e) {
       setError(String((e as Error).message || e))
@@ -46,7 +41,7 @@ export default function Search() {
     }
   }
 
-  // 来源筛选：全部 + 有结果的书源，标注命中数；与千阅多源搜索一致。
+  // 来源筛选：全部 + 有结果的书源。书源名纵向排列在左侧，右侧只显示该书源结果。
   const sourceFilters = useMemo(() => {
     const map = new Map<string, string>()
     results.forEach(b => { if (b.sourceId) map.set(b.sourceId, b.sourceName || b.sourceId) })
@@ -55,7 +50,6 @@ export default function Search() {
     }))
   }, [results])
   const shown = filter === 'all' ? results : results.filter(b => b.sourceId === filter)
-  const doneCount = sourceStates.filter(s => s.status !== 'pending').length
 
   return (
     <section className="page">
@@ -83,60 +77,49 @@ export default function Search() {
         </div>
       )}
 
-      {/* 多源同步搜索状态：各书源实时进度与命中数 */}
-      {searched && sourceStates.length > 0 && (
-        <div className="search-source-status">
-          <div className="sss-head">
-            <span>正在搜索 {sourceStates.length} 个书源</span>
-            <span className="muted">{loading ? `已完成 ${doneCount}/${sourceStates.length}` : '搜索完成'}</span>
-          </div>
-          <div className="sss-chips">
-            {sourceStates.map(s => (
-              <span key={s.id} className={'sss-chip ' + s.status}>
-                <i className="sss-dot" />{s.name}
-                <em>{s.status === 'pending' ? '搜索中' : s.status === 'fail' ? '超时' : `${s.count} 本`}</em>
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
       {error && <div className="error">{error}</div>}
 
-      {/* 来源筛选 Tab */}
-      {searched && !loading && sourceFilters.length > 0 && (
-        <div className="source-filter">
-          <button className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>全部 <em>{results.length}</em></button>
-          {sourceFilters.map(f => (
-            <button key={f.id} className={filter === f.id ? 'on' : ''} onClick={() => setFilter(f.id)}>
-              {f.name} <em>{f.count}</em>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {searched && !loading && shown.length === 0 && !error && (
-        <div className="empty small"><p>没有找到相关书籍</p><span>换个关键词试试</span></div>
-      )}
-      <div className="book-list">
-        {shown.map(b => (
-          <div className="book-row" key={b.sourceId + '|' + b.bookUrl} onClick={() => nav('/book?url=' + encodeURIComponent(b.bookUrl)
-            + '&sourceId=' + encodeURIComponent(b.sourceId)
-            + '&name=' + encodeURIComponent(b.name)
-            + '&author=' + encodeURIComponent(b.author || '')
-            + '&cover=' + encodeURIComponent(b.coverUrl || ''))}>
-            <div className="row-cover">
-              {b.coverUrl ? <img src={b.coverUrl} alt={b.name} /> : <span>{b.name.slice(0, 1)}</span>}
+      {searched && (
+        <div className="search-results-layout">
+          {sourceFilters.length > 0 && (
+            <div className="source-rail">
+              <button className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>
+                <span>全部</span><em>{results.length}</em>
+              </button>
+              {sourceFilters.map(f => (
+                <button key={f.id} className={filter === f.id ? 'on' : ''} onClick={() => setFilter(f.id)}>
+                  <span>{f.name}</span><em>{f.count}</em>
+                </button>
+              ))}
             </div>
-            <div className="row-info">
-              <div className="row-title">{b.name}</div>
-              <div className="row-sub">{b.author || '佚名'} · {b.kind || '小说'}{b.wordCount ? ' · ' + b.wordCount : ''}</div>
-              <div className="row-last">{b.lastChapter ? '最新：' + b.lastChapter : ''}</div>
-              <div className="row-source">来源：{b.sourceName || '未知书源'}</div>
+          )}
+          <div className="source-results">
+            {loading && shown.length === 0 && <div className="loading">正在搜索多个书源…</div>}
+            {!loading && shown.length === 0 && !error && (
+              <div className="empty small"><p>没有找到相关书籍</p><span>换个关键词试试</span></div>
+            )}
+            <div className="book-list">
+              {shown.map(b => (
+                <div className="book-row" key={b.sourceId + '|' + b.bookUrl} onClick={() => nav('/book?url=' + encodeURIComponent(b.bookUrl)
+                  + '&sourceId=' + encodeURIComponent(b.sourceId)
+                  + '&name=' + encodeURIComponent(b.name)
+                  + '&author=' + encodeURIComponent(b.author || '')
+                  + '&cover=' + encodeURIComponent(b.coverUrl || ''))}>
+                  <div className="row-cover">
+                    {b.coverUrl ? <img src={b.coverUrl} alt={b.name} /> : <span>{b.name.slice(0, 1)}</span>}
+                  </div>
+                  <div className="row-info">
+                    <div className="row-title">{b.name}</div>
+                    <div className="row-sub">{b.author || '佚名'} · {b.kind || '小说'}{b.wordCount ? ' · ' + b.wordCount : ''}</div>
+                    <div className="row-last">{b.lastChapter ? '最新：' + b.lastChapter : ''}</div>
+                    <div className="row-source">来源：{b.sourceName || '未知书源'}</div>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
-        ))}
-      </div>
+        </div>
+      )}
     </section>
   )
 }

@@ -109,6 +109,12 @@ function resolveCss(doc: Document, root: Element | Document, selectorWithAttr: s
   return values
 }
 
+function positionOf(part?: string): number | null {
+  if (part === undefined) return null
+  const n = parseInt(part, 10)
+  return Number.isNaN(n) ? null : n
+}
+
 function resolveDefault(doc: Document, root: Element | Document, rule: string): string[] {
   const parts = rule.split('@').filter(Boolean)
   let current: (Element | Document)[] = [root]
@@ -117,43 +123,57 @@ function resolveDefault(doc: Document, root: Element | Document, rule: string): 
     const part = parts[i]
     if (valueAttrs.includes(part)) return current.map(el => getValue(el as Element, part))
     const seg = part.split('.')
-    const type = seg[0]
+    let type = seg[0]
     const next: Element[] = []
     for (const cur of current) {
       let found: Element[] = []
       let pos: number | null = null
       const scope = cur as Document
-      const segPos = (i: number): number | null => seg[i] === undefined ? null : parseInt(seg[i], 10)
-      if (type === 'class') {
-        found = Array.from(scope.querySelectorAll('.' + (seg[1] || '')))
-        pos = segPos(2)
+      if (type === '' && seg[1]) {
+        // Legado 裸类名：.author / .book-intro / .rect.0（等价于 class.author）。
+        // 早期实现把空 type 当成 querySelectorAll('*')，导致作者字段塞进整页正文。
+        type = seg[1].startsWith('#') ? seg[1] : '.' + seg[1]
+        pos = positionOf(seg[2])
+      }
+      let sel = ''
+      if (type.startsWith('.')) {
+        sel = type
+        pos = pos ?? positionOf(seg[2])
+      } else if (type.startsWith('#')) {
+        sel = type
+        pos = pos ?? positionOf(seg[2])
+      } else if (type === 'class') {
+        sel = '.' + (seg[1] || '')
+        pos = positionOf(seg[2])
       } else if (type === 'id') {
-        found = Array.from(scope.querySelectorAll('#' + (seg[1] || '')))
-        pos = segPos(2)
+        sel = '#' + (seg[1] || '')
+        pos = positionOf(seg[2])
       } else if (type === 'tag') {
-        found = Array.from(scope.querySelectorAll(seg[1] || ''))
-        pos = segPos(2)
+        sel = seg[1] || ''
+        pos = positionOf(seg[2])
       } else if (type === 'children') {
         found = Array.from(cur.children || [])
-        pos = segPos(1)
+        pos = positionOf(seg[1])
       } else if (type === 'text') {
         found = Array.from(scope.querySelectorAll('*')).filter(e => (e.textContent || '').includes(seg[1] || ''))
-        pos = segPos(2)
+        pos = positionOf(seg[2])
       } else if (/^[a-zA-Z][a-zA-Z0-9-]*$/.test(type)) {
         // Legado 裸标签：h4 / a / a.0（第 0 个）/ a.orange_link2（class 限定）。
         // 早期实现在此 fallback 到 querySelectorAll('*')，把整页元素当成书名，
         // 导致搜索结果出现长段正文、bookUrl 指向错误页面。
-        let sel = type
+        sel = type
         if (seg[1] !== undefined && /^\d+$/.test(seg[1])) {
           pos = parseInt(seg[1], 10)
         } else if (seg[1]) {
           sel += '.' + seg[1]
-          pos = segPos(2)
+          pos = positionOf(seg[2])
         }
-        try { found = Array.from(scope.querySelectorAll(sel)) } catch { found = [] }
       } else {
         found = Array.from(scope.querySelectorAll('*'))
-        pos = segPos(1)
+        pos = positionOf(seg[1])
+      }
+      if (sel) {
+        try { found = Array.from(scope.querySelectorAll(sel)) } catch { found = [] }
       }
       if (pos !== null && !Number.isNaN(pos)) {
         if (found.length > pos) next.push(found[pos])
@@ -167,12 +187,51 @@ function resolveDefault(doc: Document, root: Element | Document, rule: string): 
   return current.map(el => getValue(el as Element, 'text'))
 }
 
+// 云起书院 SSR 不输出封面 img，封面地址藏在 Nuxt devalue 数据块里。
+// 按列表项详情页 id / 标题匹配，避免搜索页出现整列「暂」字占位图。
+function nuxtCover(doc: Document, root: Element): string {
+  const href = root.querySelector('a[href*="/detail/"]')?.getAttribute('href') || ''
+  const id = href.match(/\/detail\/(\d+)/)?.[1] || ''
+  const title = (root.querySelector('h4')?.textContent || root.querySelector('a[title]')?.getAttribute('title') || '')
+    .replace(/\s+/g, '').trim()
+  const unref = (arr: unknown[], value: unknown): any =>
+    typeof value === 'number' ? arr[value] : value
+  for (const script of Array.from(doc.querySelectorAll('script'))) {
+    const text = script.textContent || ''
+    if (!text.includes('"books"') && !text.includes('bookcoverimg')) continue
+    let arr: unknown[]
+    try { arr = JSON.parse(text) } catch { continue }
+    if (!Array.isArray(arr)) continue
+    for (const entry of arr) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+      const obj = entry as Record<string, unknown>
+      if (typeof obj.books !== 'number' && !Array.isArray(obj.books)) continue
+      const refs = unref(arr, obj.books)
+      if (!Array.isArray(refs)) continue
+      for (const ref of refs) {
+        const book = unref(arr, ref)
+        if (!book || typeof book !== 'object' || Array.isArray(book)) continue
+        const b = book as Record<string, unknown>
+        const bid = String(unref(arr, b.id) ?? '')
+        const bt = String(unref(arr, b.title) ?? '').replace(/\s+/g, '').trim()
+        const cover = String(unref(arr, b.cover) ?? '')
+        if (((id && bid === id) || (title && bt === title)) && /^(https?:)?\/\//.test(cover)) return cover
+      }
+    }
+  }
+  return ''
+}
+
 function applyRule(doc: Document, root: Element | Document, rule: string, url: string): string {
   if (!rule) return ''
   const { selector, regex } = splitRegex(rule)
   let values: string[] = []
   if (selector.startsWith('@css:')) {
     values = resolveCss(doc, root, selector.slice(5))
+  } else if (selector.startsWith('@nuxt:')) {
+    // 站点 SSR 数据块兜底：目前用于云起书院列表封面。
+    values = selector === '@nuxt:cover' && 'nodeType' in root && root.nodeType === 1
+      ? [nuxtCover(doc, root as Element)] : []
   } else if (selector.startsWith('@json:') || selector.startsWith('$.')) {
     values = []
   } else if (selector.startsWith('{{')) {

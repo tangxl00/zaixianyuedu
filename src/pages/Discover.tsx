@@ -84,9 +84,16 @@ export default function Discover() {
             <div className="history-list">
               {history.length === 0 && <span className="muted">暂无搜索历史</span>}
               {history.map(h => (
-                <div className="history-item" key={h}>
-                  <span onClick={() => doSearch(h)}>{h}</span>
-                  <button onClick={() => { setKey(h); doSearch(h) }}>搜索</button>
+                <div
+                  className="history-item"
+                  key={h}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => doSearch(h)}
+                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') doSearch(h) }}
+                >
+                  <span>{h}</span>
+                  <button onClick={e => { e.stopPropagation(); setKey(h); doSearch(h) }}>搜索</button>
                 </div>
               ))}
             </div>

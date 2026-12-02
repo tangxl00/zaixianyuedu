@@ -211,8 +211,8 @@ button { cursor: pointer; }
 .history-head button { border: 0; background: none; color: var(--muted); font-size: 12px; }
 .history-input { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 14px; background: var(--bg); color: var(--text); outline: none; }
 .history-list { max-height: 240px; overflow-y: auto; margin-top: 8px; }
-.history-item { display: flex; align-items: center; justify-content: space-between; padding: 9px 2px; border-bottom: 1px solid var(--line); font-size: 13px; }
-.history-item span { cursor: pointer; }
+.history-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--line); font-size: 13px; cursor: pointer; }
+.history-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history-item button { border: 0; background: none; color: var(--accent); font-size: 12px; }
 .history-close { width: 100%; margin-top: 10px; }
 
@@ -575,24 +575,26 @@ button { cursor: pointer; }
 .badge { font-size: 11px; color: var(--accent); border: 1px solid var(--accent); border-radius: 12px; padding: 3px 9px; white-space: nowrap; }
 .search-bar { display: flex; gap: 8px; margin-bottom: 10px; }
 .search-bar input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; background: var(--surface); color: var(--text); outline: none; }
-/* 多源同步搜索：各书源实时状态 + 来源筛选 Tab（参考千阅） */
-.search-source-status { margin: 2px 0 10px; padding: 9px 11px; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; }
-.sss-head { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; margin-bottom: 8px; }
-.sss-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.sss-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); }
-.sss-chip em { font-style: normal; color: var(--muted); font-size: 10px; }
-.sss-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); flex: 0 0 auto; }
-.sss-chip.pending .sss-dot { background: #e8a33d; }
-.sss-chip.ok .sss-dot { background: #3fae6b; }
-.sss-chip.fail .sss-dot { background: #d9534f; }
-.sss-chip.ok { border-color: rgba(63,174,107,.4); }
-.sss-chip.fail { opacity: .65; }
-.source-filter { display: flex; gap: 7px; overflow-x: auto; padding: 2px 0 10px; margin-bottom: 2px; border-bottom: 1px solid var(--line); scrollbar-width: none; }
-.source-filter::-webkit-scrollbar { display: none; }
-.source-filter button { flex: 0 0 auto; border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 16px; padding: 5px 11px; font-size: 12px; white-space: nowrap; }
-.source-filter button em { font-style: normal; font-size: 10px; color: var(--muted); }
-.source-filter button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-.source-filter button.on em { color: var(--accent); }
+/* 多源同步搜索：左侧书源纵向排列，右侧展示该书源的结果 */
+.search-results-layout { display: flex; align-items: flex-start; gap: 8px; margin-top: 4px; }
+.source-rail {
+  width: 82px; flex: 0 0 82px; display: flex; flex-direction: column; gap: 6px;
+  max-height: calc(100vh - 180px); overflow-y: auto; padding-bottom: 8px; scrollbar-width: none;
+}
+.source-rail::-webkit-scrollbar { display: none; }
+.source-rail button {
+  border: 1px solid var(--line); background: var(--surface); color: var(--muted);
+  border-radius: 8px; padding: 8px 3px; font-size: 11px; line-height: 1.35; text-align: center;
+  word-break: break-all; cursor: pointer;
+}
+.source-rail button span { display: block; }
+.source-rail button em { display: block; font-style: normal; font-size: 10px; opacity: .75; margin-top: 2px; }
+.source-rail button.on { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.source-rail button.on em { color: var(--accent); }
+.source-results { flex: 1; min-width: 0; }
+.source-results .book-row { gap: 8px; padding: 8px 2px; }
+.source-results .row-cover { width: 54px; height: 74px; font-size: 20px; }
+.source-results .row-title { font-size: 13px; }
 .row-source { font-size: 10px; }
 .hot-wrap { margin-bottom: 12px; }
 .hot-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
