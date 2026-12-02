@@ -124,6 +124,7 @@ export default function Reader() {
   const urlIdx = params.get('idx')
   const urlPage = params.get('page')
   const coverUrl = params.get('cover') || ''
+  const sourceId = params.get('sourceId') || ''
   const initialIdx = Number(urlIdx || 0)
   const isLocal = bookUrl.startsWith('local://')
   // 续读：URL 未显式指定页码时，从书架读取上次保存的页（章节由 initialUrl 定位）。
@@ -180,7 +181,7 @@ export default function Reader() {
       return
     }
     let alive = true
-    void getToc(bookUrl).then(t => {
+    void getToc(bookUrl, sourceId).then(t => {
       if (!alive) return
       setChapters(t.chapters)
       // 阅读时刷新章节基线：更新检测以此为对比起点，避免把已读到的章节误报为「有更新」。
@@ -192,7 +193,7 @@ export default function Reader() {
       }
     }).catch(() => {})
     return () => { alive = false }
-  }, [bookUrl, isLocal, initialUrl, urlIdx])
+  }, [bookUrl, isLocal, initialUrl, urlIdx, sourceId])
 
   const current = chapters[idx]
   const targetUrl = current?.chapterUrl || initialUrl
@@ -218,7 +219,7 @@ export default function Reader() {
       setLoading(false)
       return
     }
-    void getContentChain(targetUrl)
+    void getContentChain(targetUrl, 5, sourceId)
       .then(d => {
         if (!alive) return
         contentCache.set(targetUrl, d)
@@ -228,7 +229,7 @@ export default function Reader() {
       .catch(e => { if (alive) setError(String((e as Error).message || e)) })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [targetUrl, bookUrl, current, chapters.length, idx, isLocal])
+  }, [targetUrl, bookUrl, current, chapters.length, idx, isLocal, sourceId])
 
   // 预缓存当前章之后的 5 章，延迟发起以免与当前章抢占网络。
   useEffect(() => {
@@ -241,7 +242,7 @@ export default function Reader() {
         for (const c of targets) {
           if (!alive) break
           try {
-            const d = await getContentChain(c.chapterUrl)
+            const d = await getContentChain(c.chapterUrl, 5, sourceId)
             if (alive) contentCache.set(c.chapterUrl, d)
           } catch {
             // 预取失败不影响当前阅读，翻章时会重新请求。
@@ -339,14 +340,14 @@ export default function Reader() {
     if (cached) { setContinuousHtml(cached.content); return }
     let alive = true
     const timer = window.setTimeout(() => {
-      void getContentChain(nextUrl).then(d => {
+      void getContentChain(nextUrl, 5, sourceId).then(d => {
         if (!alive) return
         contentCache.set(nextUrl, d)
         setContinuousHtml(d.content)
       }).catch(() => {})
     }, 200)
     return () => { alive = false; window.clearTimeout(timer) }
-  }, [isContinuous, data, idx, chapters, isLocal])
+  }, [isContinuous, data, idx, chapters, isLocal, sourceId])
 
   const displayPages = useMemo(
     () => (isScrollMode ? (data ? [data.content + (isContinuous ? continuousHtml : '')] : []) : pages),
@@ -367,12 +368,18 @@ export default function Reader() {
   // 换源：按书名并发搜索全部启用书源，实时收集各源的同名书。
   // 复用搜索页的 searchWithProgress，来源标记与多源搜索一致。
   function openSource() {
-    if (isLocal || !bookName) { showToast('当前书籍不支持换源'); return }
+    if (isLocal) { showToast('本地书籍不支持换源'); return }
+    // 书名兜底：URL 未带 name 时从书架/详情页补取，避免因参数缺失误判为「不支持换源」。
+    const fallbackName = bookName
+      || loadShelf().find(b => b.url === bookUrl)?.name
+      || String(params.get('title') || '')
+    const query = fallbackName.trim()
+    if (!query) { showToast('未获取到书名，暂不支持换源'); return }
     setPanel('source')
     setSourceBooks([])
     setSourceStates([])
     setSourceLoading(true)
-    void searchWithProgress(bookName, (states, books) => {
+    void searchWithProgress(query, (states, books) => {
       setSourceStates(states)
       setSourceBooks(books)
     }).then(all => {
@@ -394,7 +401,7 @@ export default function Reader() {
     if (!b.bookUrl || b.bookUrl === bookUrl) { showToast('已在此书源'); return }
     setSourceLoading(true)
     try {
-      const t = await getToc(b.bookUrl)
+      const t = await getToc(b.bookUrl, b.sourceId)
       const curName = normChapter(current?.chapterName || data?.title || '')
       let target = -1
       if (curName) {
@@ -410,6 +417,7 @@ export default function Reader() {
       showToast(`已切换到${b.sourceName}：${t.chapters[target]?.chapterName || '正文'}`)
       nav('/read?url=' + encodeURIComponent(targetUrl)
         + '&book=' + encodeURIComponent(b.bookUrl)
+        + '&sourceId=' + encodeURIComponent(b.sourceId || '')
         + '&idx=' + target + '&page=' + pageRef.current
         + '&name=' + encodeURIComponent(b.name || bookName)
         + '&author=' + encodeURIComponent(b.author || bookAuthor)
@@ -421,13 +429,16 @@ export default function Reader() {
   }
 
   // 换源候选：与当前书名相关的结果，按来源分组展示；排除当前源。
+  const effectiveBookName = bookName
+    || loadShelf().find(b => b.url === bookUrl)?.name
+    || String(params.get('title') || '')
   const sourceCandidates = useMemo(() => {
-    const key = normChapter(bookName)
+    const key = normChapter(effectiveBookName)
     return sourceBooks.filter(b => {
       const n = normChapter(b.name)
       return !!n && !!key && (n === key || n.includes(key) || key.includes(n))
     })
-  }, [sourceBooks, bookName])
+  }, [sourceBooks, effectiveBookName])
 
   // 横向翻页：右区/左滑进入下一页，左区/右滑返回上一页，越界自动翻章。
   // 每次翻页立即落盘章/页进度，保证下次点开继续到相同位置。

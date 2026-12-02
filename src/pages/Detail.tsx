@@ -6,6 +6,7 @@ import { addToShelf, loadShelf, removeFromShelf, loadSettings, saveSettings } fr
 export default function Detail() {
   const [params] = useSearchParams()
   const url = params.get('url') || ''
+  const sourceId = params.get('sourceId') || ''
   const [book, setBook] = useState<BookInfo | null>(null)
   const [chapters, setChapters] = useState<Chapter[]>([])
   const [error, setError] = useState('')
@@ -30,7 +31,7 @@ export default function Detail() {
     if (!url) return
     let alive = true
     setError('')
-    Promise.all([getBook(url), getToc(url)])
+    Promise.all([getBook(url, sourceId), getToc(url, sourceId)])
       .then(([b, t]) => {
         if (!alive) return
         setBook(b)
@@ -39,7 +40,7 @@ export default function Detail() {
       })
       .catch(e => { if (alive) setError(String((e as Error).message || e)) })
     return () => { alive = false }
-  }, [url, tocUrl])
+  }, [url, tocUrl, sourceId])
 
   // 续读：若书架已有进度，优先跳到上次章节与页；否则从第一章开始。
   function startReading() {
@@ -50,7 +51,11 @@ export default function Detail() {
     const idx = chapters.findIndex(c => c.chapterUrl === chapterUrl)
     // 后台预取正文，阅读器打开时直接命中缓存，减少封面到正文的等待。
     prefetchContent(chapterUrl)
-    nav('/read?url=' + encodeURIComponent(chapterUrl) + '&book=' + encodeURIComponent(url) + '&name=' + encodeURIComponent(book?.name || '') + '&idx=' + idx + '&page=' + (saved?.lastPage || 0) + '&cover=' + encodeURIComponent(book?.coverUrl || ''))
+    nav('/read?url=' + encodeURIComponent(chapterUrl) + '&book=' + encodeURIComponent(url)
+      + '&name=' + encodeURIComponent(book?.name || '')
+      + '&sourceId=' + encodeURIComponent(sourceId)
+      + '&idx=' + idx + '&page=' + (saved?.lastPage || 0)
+      + '&cover=' + encodeURIComponent(book?.coverUrl || ''))
   }
 
   function toggleShelf() {
@@ -105,7 +110,10 @@ export default function Detail() {
               className="toc-item"
               onClick={() => {
                 prefetchContent(c.chapterUrl)
-                nav('/read?url=' + encodeURIComponent(c.chapterUrl) + '&book=' + encodeURIComponent(url) + '&idx=' + realIdx + '&name=' + encodeURIComponent(book.name) + '&cover=' + encodeURIComponent(book.coverUrl || ''))
+                nav('/read?url=' + encodeURIComponent(c.chapterUrl) + '&book=' + encodeURIComponent(url)
+                  + '&idx=' + realIdx + '&name=' + encodeURIComponent(book.name)
+                  + '&sourceId=' + encodeURIComponent(sourceId)
+                  + '&cover=' + encodeURIComponent(book.coverUrl || ''))
               }}
             >
               <span className="toc-idx">{realIdx + 1}</span>{c.chapterName}

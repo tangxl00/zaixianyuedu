@@ -120,7 +120,11 @@ export default function Search() {
       )}
       <div className="book-list">
         {shown.map(b => (
-          <div className="book-row" key={b.sourceId + '|' + b.bookUrl} onClick={() => nav('/book?url=' + encodeURIComponent(b.bookUrl))}>
+          <div className="book-row" key={b.sourceId + '|' + b.bookUrl} onClick={() => nav('/book?url=' + encodeURIComponent(b.bookUrl)
+            + '&sourceId=' + encodeURIComponent(b.sourceId)
+            + '&name=' + encodeURIComponent(b.name)
+            + '&author=' + encodeURIComponent(b.author || '')
+            + '&cover=' + encodeURIComponent(b.coverUrl || ''))}>
             <div className="row-cover">
               {b.coverUrl ? <img src={b.coverUrl} alt={b.name} /> : <span>{b.name.slice(0, 1)}</span>}
             </div>

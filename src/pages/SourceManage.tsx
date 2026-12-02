@@ -61,11 +61,14 @@ export default function SourceManage() {
   }
 
   const isOn = (s: BookSource) => {
+    if (s.id === 'suduguu') return true
     const saved = sourceState[s.id]
     return saved === undefined ? !!s.enabledDefault : saved
   }
 
   function toggleSource(s: BookSource) {
+    // 红线：速读谷是兜底源，UI 与持久化都不允许关闭。
+    if (s.id === 'suduguu') return
     const next = { ...sourceState, [s.id]: !isOn(s) }
     setSourceState(next)
     saveSourceEnabled(next)
@@ -239,10 +242,14 @@ export default function SourceManage() {
                     {!locked && (
                       <button className="sm-hint" onClick={e => { e.stopPropagation(); setOpenId(opened ? null : s.id) }}>⋯</button>
                     )}
-                    <button
-                      className={'source-switch' + (on ? ' on' : '')}
-                      onClick={e => { e.stopPropagation(); toggleSource(s) }}
-                    >{on ? '启用' : '停用'}</button>
+                    {s.id === 'suduguu' ? (
+                      <span className="source-switch locked on">内置锁定</span>
+                    ) : (
+                      <button
+                        className={'source-switch' + (on ? ' on' : '')}
+                        onClick={e => { e.stopPropagation(); toggleSource(s) }}
+                      >{on ? '启用' : '停用'}</button>
+                    )}
                   </div>
                 </div>
                 <div className="source-url">{s.bookSourceUrl}</div>

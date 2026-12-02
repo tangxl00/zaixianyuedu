@@ -314,12 +314,16 @@
       "wordCount": ".book-info__categories@span@text"
     },
     "ruleToc": {
-      "chapterList": ".list@a",
-      "chapterName": "text",
-      "chapterUrl": "href"
+      "chapterList": "@css:a.catalogueItem",
+      "chapterName": "@css:@title",
+      "chapterUrl": "@css:@href",
+      "nextTocUrl": ""
     },
     "ruleContent": {
-      "content": "id.article@p@textNodes"
+      "content": "@css:#article@html",
+      "title": "@css:.chapter-title@text",
+      "nextContentUrl": "",
+      "replaceRegex": ""
     }
   },
   {

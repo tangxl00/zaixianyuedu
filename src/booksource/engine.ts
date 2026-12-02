@@ -61,10 +61,24 @@ function getValue(el: Element, attr: string): string {
         .map(n => n.textContent || '')
         .join('').replace(/\s+/g, ' ').trim()
     case 'html': return el.innerHTML || ''
+    case 'textNodes': {
+      // Legado textNodes：把直属子节点文本按 <p> 分段输出，兼容正文规则。
+      const ps = Array.from(el.children || [])
+      if (ps.length) return ps.map(p => '<p>' + (p.textContent || '').trim() + '</p>').join('')
+      return '<p>' + (el.textContent || '').trim() + '</p>'
+    }
     case 'href': return el.getAttribute('href') || ''
     case 'src': return el.getAttribute('src') || ''
+    case 'title': return el.getAttribute('title') || ''
+    case 'alt': return el.getAttribute('alt') || ''
+    case 'value': return el.getAttribute('value') || ''
     case 'all': return (el.textContent || '').trim()
-    default: return (el.textContent || '').replace(/\s+/g, ' ').trim()
+    default: {
+      // 支持任意属性名（如 @data-id、@content），未命中则回退到文本。
+      const value = el.getAttribute(attr)
+      if (value !== null && value !== undefined) return value
+      return (el.textContent || '').replace(/\s+/g, ' ').trim()
+    }
   }
 }
 
@@ -72,9 +86,13 @@ function resolveCss(doc: Document, root: Element | Document, selectorWithAttr: s
   let selector = selectorWithAttr
   let attr = 'text'
   const at = selectorWithAttr.lastIndexOf('@')
-  if (at > 0) {
+  if (at >= 0) {
     selector = selectorWithAttr.slice(0, at)
     attr = selectorWithAttr.slice(at + 1)
+  }
+  // 空选择器（@css:@title）表示取当前节点自身属性，供列表项字段使用。
+  if (!selector.trim()) {
+    return 'nodeType' in root && root.nodeType === 1 ? [getValue(root as Element, attr)] : []
   }
   // 支持逗号分隔的多个选择器：按顺序合并全部命中，便于多站点结构兜底。
   const sections = selector.split(',').map(x => x.trim()).filter(Boolean)
@@ -94,22 +112,49 @@ function resolveCss(doc: Document, root: Element | Document, selectorWithAttr: s
 function resolveDefault(doc: Document, root: Element | Document, rule: string): string[] {
   const parts = rule.split('@').filter(Boolean)
   let current: (Element | Document)[] = [root]
-  const valueAttrs = ['text', 'ownText', 'html', 'href', 'src', 'all']
+  const valueAttrs = ['text', 'ownText', 'html', 'href', 'src', 'all', 'textNodes', 'title', 'alt', 'value', 'content']
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i]
     if (valueAttrs.includes(part)) return current.map(el => getValue(el as Element, part))
-    const [type, name, posRaw] = part.split('.')
-    const pos = posRaw === undefined ? null : parseInt(posRaw, 10)
+    const seg = part.split('.')
+    const type = seg[0]
     const next: Element[] = []
     for (const cur of current) {
       let found: Element[] = []
+      let pos: number | null = null
       const scope = cur as Document
-      if (type === 'class') found = Array.from(scope.querySelectorAll('.' + name))
-      else if (type === 'id') found = Array.from(scope.querySelectorAll('#' + name))
-      else if (type === 'tag') found = Array.from(scope.querySelectorAll(name))
-      else if (type === 'children') found = Array.from(cur.children || [])
-      else if (type === 'text') found = Array.from(scope.querySelectorAll('*')).filter(e => (e.textContent || '').includes(name))
-      else found = Array.from(scope.querySelectorAll('*'))
+      const segPos = (i: number): number | null => seg[i] === undefined ? null : parseInt(seg[i], 10)
+      if (type === 'class') {
+        found = Array.from(scope.querySelectorAll('.' + (seg[1] || '')))
+        pos = segPos(2)
+      } else if (type === 'id') {
+        found = Array.from(scope.querySelectorAll('#' + (seg[1] || '')))
+        pos = segPos(2)
+      } else if (type === 'tag') {
+        found = Array.from(scope.querySelectorAll(seg[1] || ''))
+        pos = segPos(2)
+      } else if (type === 'children') {
+        found = Array.from(cur.children || [])
+        pos = segPos(1)
+      } else if (type === 'text') {
+        found = Array.from(scope.querySelectorAll('*')).filter(e => (e.textContent || '').includes(seg[1] || ''))
+        pos = segPos(2)
+      } else if (/^[a-zA-Z][a-zA-Z0-9-]*$/.test(type)) {
+        // Legado 裸标签：h4 / a / a.0（第 0 个）/ a.orange_link2（class 限定）。
+        // 早期实现在此 fallback 到 querySelectorAll('*')，把整页元素当成书名，
+        // 导致搜索结果出现长段正文、bookUrl 指向错误页面。
+        let sel = type
+        if (seg[1] !== undefined && /^\d+$/.test(seg[1])) {
+          pos = parseInt(seg[1], 10)
+        } else if (seg[1]) {
+          sel += '.' + seg[1]
+          pos = segPos(2)
+        }
+        try { found = Array.from(scope.querySelectorAll(sel)) } catch { found = [] }
+      } else {
+        found = Array.from(scope.querySelectorAll('*'))
+        pos = segPos(1)
+      }
       if (pos !== null && !Number.isNaN(pos)) {
         if (found.length > pos) next.push(found[pos])
       } else {
@@ -192,12 +237,34 @@ function docFrom(html: string): Document {
   return new DOMParser().parseFromString(html, 'text/html')
 }
 
+// 搜索结果合理性：排除把整段正文/简介误当书名的脏数据。
+// 规则错位的自定义源会产生几十字甚至上百字的「书名」与详情页链接，
+// 这些结果既无法精准匹配，点进去也拉不到目录。
+function plausibleBookName(name: string): boolean {
+  const n = String(name || '').replace(/\s+/g, ' ').trim()
+  if (!n || n.length > 40) return false
+  // 正文常见特征：句号/分号密集、明显的章节/字数说明。
+  if (/[。；;]/.test(n) && n.length > 24) return false
+  if (/^\d/.test(n) && /字|章/.test(n)) return false
+  return true
+}
+
+function plausibleBookUrl(url: string, source: RuleSet): boolean {
+  if (!url) return false
+  try {
+    const u = new URL(url, source.bookSourceUrl)
+    return /^https?:$/.test(u.protocol)
+  } catch { return false }
+}
+
 export function parseSearch(html: string, source: RuleSet): Record<string, string>[] {
   const sr = source.ruleSearch || {}
   return parseList(docFrom(html), sr.bookList || 'div.item', {
     name: sr.name, author: sr.author, kind: sr.kind, wordCount: sr.wordCount,
     lastChapter: sr.lastChapter, intro: sr.intro, coverUrl: sr.coverUrl, bookUrl: sr.bookUrl
-  }, source.bookSourceUrl).filter(x => x.name && x.bookUrl)
+  }, source.bookSourceUrl).filter(x =>
+    !!x.name && plausibleBookName(x.name) && plausibleBookUrl(x.bookUrl, source)
+  )
 }
 
 export function parseExplore(html: string, source: RuleSet): Record<string, string>[] {

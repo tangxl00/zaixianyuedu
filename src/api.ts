@@ -90,6 +90,8 @@ export function getEnabledSources(): BookSource[] {
   if (enabledSourcesCache) return enabledSourcesCache
   const state = loadSourceEnabled()
   enabledSourcesCache = ALL_SOURCES.filter(s => {
+    // 红线：内置兜底源（速读谷）永远参与搜索，持久化状态不能关闭它。
+    if (s.builtin && s.id === 'suduguu') return true
     const saved = state[s.id]
     return saved === undefined ? s.enabledDefault : saved
   })
@@ -146,7 +148,12 @@ async function requestDirect(url: string, charset: string, referer: string): Pro
   }
   const resp = await fetch('/api/raw?url=' + encodeURIComponent(url) + '&charset=' + encodeURIComponent(charset))
   if (!resp.ok) throw new Error('HTTP ' + resp.status)
-  return resp.text()
+  const text = await resp.text()
+  // 预览/静态托管下 /api/raw 可能回退成 SPA 的 index.html，必须当作失败交给 relay 兜底。
+  if (!text || /<div id="root"[\s>]/.test(text) || /<title>读书<\/title>/.test(text)) {
+    throw new Error('代理返回无效内容')
+  }
+  return text
 }
 
 async function requestHtml(url: string, charset: string, source: RuleSet): Promise<string> {
@@ -246,6 +253,55 @@ export interface SourceSearchState {
   ms: number
 }
 
+// 精准度：书名完全等于关键词 > 书名以关键词开头 > 书名包含 > 作者包含 > 其他。
+// 排序后 results 前排即最精准匹配，避免长尾模糊结果淹没真正想找的书。
+export function searchRelevance(b: SearchBook, key: string): number {
+  const k = key.trim().toLowerCase()
+  const name = String(b.name || '').replace(/\s+/g, '').toLowerCase()
+  const author = String(b.author || '').replace(/\s+/g, '').toLowerCase()
+  if (!k) return 9
+  if (name === k) return 0
+  if (name.startsWith(k)) return 1
+  if (name.includes(k)) return 2
+  if (author && author.includes(k)) return 3
+  return 9
+}
+
+function exactOnly(books: SearchBook[], key: string): SearchBook[] {
+  const k = key.trim().toLowerCase().replace(/\s+/g, '')
+  if (!k) return books
+  return books.filter(b => {
+    const name = String(b.name || '').replace(/\s+/g, '').toLowerCase()
+    const author = String(b.author || '').replace(/\s+/g, '').toLowerCase()
+    return name.includes(k) || (!!author && author.includes(k))
+  })
+}
+
+// 单个书源的搜索：带超时与重试。
+// 速读谷是兜底红线，额外给两次重试与更宽松的超时，确保任何情况下都能返回结果。
+async function searchOneSource(source: BookSource, key: string): Promise<SearchBook[]> {
+  const isFallback = source.id === 'suduguu'
+  const attempts = isFallback ? 3 : 1
+  let lastError: unknown
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const target = resolveSearchUrl(source, key)
+      const html = await requestHtml(target.url, target.charset, source)
+      const list = parseSearch(html, source) as unknown as Record<string, string>[]
+      return list.map(item => applyTraditional({
+        ...item,
+        sourceId: source.id,
+        sourceName: source.bookSourceName,
+        traditional: !!source.traditional
+      }, !!source.traditional)) as unknown as SearchBook[]
+    } catch (e) {
+      lastError = e
+      if (i < attempts - 1) await new Promise(r => setTimeout(r, 300 * (i + 1)))
+    }
+  }
+  throw lastError
+}
+
 // 多源同步搜索：每个书源独立并发，任一源返回即推送一次结果，
 // 让搜索页实时显示各源状态与「来源」角标（参考千阅多源搜索）。
 export function searchWithProgress(
@@ -256,20 +312,19 @@ export function searchWithProgress(
   const states: SourceSearchState[] = sources.map(s => ({ id: s.id, name: s.bookSourceName, status: 'pending', count: 0, ms: 0 }))
   const merged: SearchBook[] = []
   const seen = new Set<string>()
-  const push = (books: SearchBook[]) => onUpdate(states.map(s => ({ ...s })), books.slice())
+  const push = (books: SearchBook[]) => {
+    const sorted = books
+      .slice()
+      .sort((a, b) => searchRelevance(a, key) - searchRelevance(b, key))
+    onUpdate(states.map(s => ({ ...s })), sorted)
+  }
   push([])
   return Promise.all(sources.map(async (source, si) => {
     const start = Date.now()
     try {
-      const target = resolveSearchUrl(source, key)
-      const html = await requestHtml(target.url, target.charset, source)
-      const list = parseSearch(html, source) as unknown as Record<string, string>[]
-      const books = list.map(item => applyTraditional({
-        ...item,
-        sourceId: source.id,
-        sourceName: source.bookSourceName,
-        traditional: !!source.traditional
-      }, !!source.traditional)) as unknown as SearchBook[]
+      let books = await searchOneSource(source, key)
+      // 精准过滤：仅保留书名或作者命中关键词的结果。
+      books = exactOnly(books, key)
       let added = 0
       for (const b of books) {
         // 保留不同书源的同名书，由用户在结果里自行选择来源；仅同书源内去重。
@@ -284,7 +339,10 @@ export function searchWithProgress(
       states[si] = { ...states[si], status: 'fail', ms: Date.now() - start }
     }
     push(merged)
-  })).then(() => merged)
+  })).then(() => {
+    const exact = exactOnly(merged, key)
+    return exact.length ? exact : merged
+  })
 }
 
 export async function search(key: string): Promise<SearchBook[]> {
@@ -348,8 +406,17 @@ function SOURCE_CATEGORY_NAME(path: string): string {
   return m ? (map[m[1]] || '') : ''
 }
 
-export async function getBook(url: string): Promise<BookInfo> {
-  const source = sourceForUrl(url)
+// 按 URL 反查书源：显式 sourceId 优先，避免自定义域名匹配失败后误用速读谷规则解析别的站点。
+function sourceOf(url: string, sourceId?: string): BookSource {
+  if (sourceId) {
+    const s = ALL_SOURCES.find(x => x.id === sourceId)
+    if (s) return s
+  }
+  return sourceForUrl(url)
+}
+
+export async function getBook(url: string, sourceId?: string): Promise<BookInfo> {
+  const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
   const cached = bookCache.get(full)
   if (cached) return cached
@@ -363,8 +430,8 @@ export async function getBook(url: string): Promise<BookInfo> {
   return final
 }
 
-export async function getToc(url: string): Promise<{ chapters: Chapter[]; nextUrl: string }> {
-  const source = sourceForUrl(url)
+export async function getToc(url: string, sourceId?: string): Promise<{ chapters: Chapter[]; nextUrl: string }> {
+  const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
   const cached = tocCache.get(full)
   if (cached) return cached
@@ -390,8 +457,8 @@ export async function refreshToc(url: string): Promise<{ chapters: Chapter[]; ne
   return await getToc(full)
 }
 
-export async function getContent(url: string): Promise<ContentResult> {
-  const source = sourceForUrl(url)
+export async function getContent(url: string, sourceId?: string): Promise<ContentResult> {
+  const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
   const html = await requestHtml(full, 'utf-8', source)
   const r = parseContent(html, source, full)
@@ -413,7 +480,7 @@ function chapterNumber(text: string): string {
   return m ? m[1] : ''
 }
 
-export async function getContentChain(firstUrl: string, maxPages = 5): Promise<ContentResult> {
+export async function getContentChain(firstUrl: string, maxPages = 5, sourceId?: string): Promise<ContentResult> {
   const cached = contentCache.get(firstUrl)
   if (cached) return cached
   let url = firstUrl
@@ -424,7 +491,7 @@ export async function getContentChain(firstUrl: string, maxPages = 5): Promise<C
   for (let i = 0; i < maxPages && url; i++) {
     if (seen.has(url)) break
     seen.add(url)
-    const r = await getContent(url)
+    const r = await getContent(url, sourceId)
     title = title || r.title
     const inlineTitle = chapterTitleFromHtml(r.content)
     const pageNo = chapterNumber(inlineTitle || r.title)
