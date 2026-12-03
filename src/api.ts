@@ -337,6 +337,8 @@ export function cleanCoverUrl(value: string): string {
   if (/^data:image\/(gif|png);base64,/i.test(url) && url.length < 300) return ''
   // 页面 HTML 被误当封面（以 < 开头或含标签）。
   if (url.startsWith('<') || /<(li|img|a|div|span)\b/i.test(url)) return ''
+  // 协议相对 URL（//bookcover.yuewen.com/...）来自阅文系站点，补全 https 而非丢弃。
+  if (url.startsWith('//')) url = 'https:' + url
   if (!/^https?:\/\//i.test(url)) return ''
   if (url.length > 800) return ''
   try {
@@ -444,14 +446,21 @@ export async function explore(groupUrl: string, sourceId?: string, fresh = false
       const path = group?.url || groupUrl
       return (await guardExplore(path)).map(guardBook)
     }
-    // groupUrl 可能是速读谷分类路径，按文件名匹配其他源的同名分类。
-    let target = groupUrl
-    const exploreName = SOURCE_CATEGORY_NAME(groupUrl)
-    const matched = source.exploreGroups?.find(g => g.name === exploreName)
-    if (matched) target = matched.url
-    const full = absoluteUrl(target, source.bookSourceUrl)
-    const html = await requestHtml(full, 'utf-8', source)
-    const list = parseExplore(html, source) as unknown as Record<string, string>[]
+    // 按书源自身分类配置解析路径；没有分类页的书源（云起/得奇等）改用分类名走搜索通道，
+    // 这样发现页同样能出书，而不是拿速读谷的 /xuanhuan/ 去拼域名导致 404「暂无书籍」。
+    const ownPath = sourceGroupUrl(source, groupUrl)
+    let list: Record<string, string>[]
+    if (ownPath) {
+      const full = absoluteUrl(ownPath, source.bookSourceUrl)
+      const html = await requestHtml(full, 'utf-8', source)
+      list = parseExplore(html, source) as unknown as Record<string, string>[]
+    } else {
+      const keyword = SOURCE_CATEGORY_NAME(groupUrl)
+      if (!keyword) return []
+      const target = resolveSearchUrl(source, keyword)
+      const html = await requestHtml(target.url, target.charset, source)
+      list = parseSearch(html, source) as unknown as Record<string, string>[]
+    }
     return list.map(item => withCleanCover(applyTraditional({
       ...item,
       sourceId: source.id,
@@ -488,6 +497,32 @@ function SOURCE_CATEGORY_NAME(path: string): string {
   }
   const m = path.match(/([a-z]+)/i)
   return m ? (map[m[1]] || '') : ''
+}
+
+// 书源自身分类路径：优先 exploreGroups 按分类名匹配；否则解析 exploreUrl（JSON/换行格式）。
+// 关键：绝不把速读谷的 /xuanhuan/ 之类路径拼到别的书源域名——那些站点多为 404 或空页，
+// 这正是云起书院 / 七猫 / 得奇在发现页显示「暂无书籍」的根因。
+function sourceGroupUrl(source: BookSource, groupUrl: string): string | null {
+  const name = SOURCE_CATEGORY_NAME(groupUrl)
+  const matched = source.exploreGroups?.find(g => g.name === name)
+  if (matched) return matched.url
+  // exploreUrl 为 JSON 数组：[{title,url}] 或 [{name,url}]，{{page}} 用 1 兜底。
+  const raw = String((source as BookSource & { exploreUrl?: string }).exploreUrl || '').trim()
+  if (!raw) return null
+  try {
+    const arr = JSON.parse(raw) as { title?: string; name?: string; url?: string }[]
+    if (!Array.isArray(arr) || !arr.length) return null
+    const hit = arr.find(g => (g.title || g.name) === name)
+    if (!hit?.url) return null
+    return hit.url.replace(/\{\{page\}\}/g, '1')
+  } catch { /* 非 JSON 的换行格式：名称::url */ }
+  for (const line of raw.split('\n')) {
+    const i = line.indexOf('::')
+    if (i > 0 && line.slice(0, i).trim() === name) {
+      return line.slice(i + 2).trim().replace(/\{\{page\}\}/g, '1')
+    }
+  }
+  return null
 }
 
 // 按 URL 反查书源：显式 sourceId 优先，避免自定义域名匹配失败后误用速读谷规则解析别的站点。

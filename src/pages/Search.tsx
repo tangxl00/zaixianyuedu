@@ -64,6 +64,10 @@ export default function Search() {
           onChange={e => setKey(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') void doSearch(key) }}
           placeholder="输入书名或作者，回车搜索"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
         />
         <button className="btn primary" onClick={() => void doSearch(key)} disabled={loading}>
           {loading ? '搜索中…' : '搜索'}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { contentCache, getContentChain, getToc, searchWithProgress, type Chapter, type ContentResult, type SearchBook, type SourceSearchState } from '../api'
-import { addToShelf, defaultSettings, loadSettings, loadShelf, markChapterBaseline, saveSettings, updateProgress, type FontName, type PageMode, type Settings, type ThemeName } from '../store'
+import { addToShelf, defaultSettings, loadSettings, loadShelf, markChapterBaseline, saveSettings, switchShelfSource, updateProgress, type FontName, type PageMode, type Settings, type ThemeName } from '../store'
 
 interface LocalChapter extends Chapter {
   content?: string
@@ -414,6 +414,20 @@ export default function Reader() {
       }
       if (target < 0) target = Math.min(idx, t.chapters.length - 1)
       const targetUrl = t.chapters[target]?.chapterUrl || b.bookUrl
+      // 覆盖书架原书：换源后退出再进入保持新书源，进度按新源章节数重算。
+      if (loadShelf().some(x => x.url === bookUrl)) {
+        switchShelfSource(bookUrl, {
+          url: b.bookUrl,
+          sourceId: b.sourceId,
+          name: b.name || bookName,
+          author: b.author || bookAuthor,
+          coverUrl: b.coverUrl || coverUrl,
+          lastReadUrl: targetUrl,
+          lastReadName: t.chapters[target]?.chapterName || '',
+          progress: t.chapters.length ? ((target + 1) / t.chapters.length) * 100 : 0,
+          lastPage: pageRef.current
+        })
+      }
       showToast(`已切换到${b.sourceName}：${t.chapters[target]?.chapterName || '正文'}`)
       nav('/read?url=' + encodeURIComponent(targetUrl)
         + '&book=' + encodeURIComponent(b.bookUrl)

@@ -31,6 +31,7 @@ const LEGACY_SETTINGS_KEY = 'zyyue.settings.v3'
 const SOURCES_KEY = 'zyyue.sources.v1'
 const SEARCH_HISTORY_KEY = 'zyyue.searchHistory.v1'
 const READ_HISTORY_KEY = 'zyyue.readHistory.v1'
+const DISCOVER_SOURCE_KEY = 'zyyue.discoverSource.v1'
 
 // 爱阅记同款九种翻页模式：仿真 / 上下滑动(分章) / 上下滑动(连续) /
 // 左右覆盖 / 左右平移 / 上下覆盖 / 上下平移 / 渐进淡出 / 无动画。
@@ -162,6 +163,44 @@ export function removeFromShelf(url: string): ShelfBook[] {
   return books
 }
 
+// 阅读器换源：把书架上原书条目覆盖为切换后的新书源，保留加入时间与进度。
+// 这样退出阅读再从书架打开时，读到的是新书源而非原书源。
+export function switchShelfSource(oldUrl: string, next: {
+  url: string
+  sourceId: string
+  name: string
+  author: string
+  coverUrl: string
+  lastReadUrl: string
+  lastReadName: string
+  progress: number
+  lastPage: number
+}): void {
+  const books = loadShelf()
+  const idx = books.findIndex(b => b.url === oldUrl)
+  if (idx < 0) return
+  const origin = books[idx]
+  const merged: ShelfBook = {
+    ...origin,
+    url: next.url,
+    sourceId: next.sourceId,
+    name: next.name || origin.name,
+    author: next.author || origin.author,
+    coverUrl: next.coverUrl || origin.coverUrl,
+    lastReadUrl: next.lastReadUrl || origin.lastReadUrl,
+    lastReadName: next.lastReadName || origin.lastReadName,
+    progress: next.progress,
+    lastPage: next.lastPage
+  }
+  // 新书源若已在书架中，先移除重复条目，避免同书两本。
+  const dup = books.findIndex((b, i) => i !== idx && b.url === next.url)
+  if (dup >= 0) books.splice(dup, 1)
+  const target = books.findIndex(b => b.url === oldUrl)
+  if (target < 0) return
+  books[target] = merged
+  saveShelf(books)
+}
+
 export function updateProgress(url: string, chapter: Chapter, progress: number, page = 0): void {
   const books = loadShelf()
   const idx = books.findIndex(b => b.url === url)
@@ -245,6 +284,15 @@ export function loadSettings(): Settings {
 
 export function saveSettings(s: Settings): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(s))
+}
+
+// 发现页选中的书源：跨界面持久化。点书籍进详情再返回时保持用户选择，不回退默认源。
+// 返回空串表示从未选择，由调用方用 ALL_SOURCES[0] 兜底。
+export function loadDiscoverSource(): string {
+  try { return localStorage.getItem(DISCOVER_SOURCE_KEY) || '' } catch { return '' }
+}
+export function saveDiscoverSource(id: string): void {
+  try { localStorage.setItem(DISCOVER_SOURCE_KEY, id) } catch { /* ignore */ }
 }
 
 export function loadSearchHistory(): string[] {

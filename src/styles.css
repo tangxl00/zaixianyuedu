@@ -576,6 +576,8 @@ button { cursor: pointer; }
 .search-bar { display: flex; gap: 8px; margin-bottom: 10px; }
 .search-bar input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; background: var(--surface); color: var(--text); outline: none; }
 /* 多源同步搜索：左侧书源纵向排列，右侧展示该书源的结果 */
+.inline-search-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--muted); margin: 6px 0 10px; }
+.inline-search-head button { font-size: 13px; }
 .search-results-layout { display: flex; align-items: flex-start; gap: 8px; margin-top: 4px; }
 .source-rail {
   width: 82px; flex: 0 0 82px; display: flex; flex-direction: column; gap: 6px;

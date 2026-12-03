@@ -13,14 +13,14 @@
     "exploreGroups": [],
     "bookUrlPattern": "",
     "ruleSearch": {
-      "author": "span:nth-child(2) > a@text",
-      "bookList": "li",
-      "bookUrl": ".novelname@href",
+      "author": "@css:span a@text",
+      "bookList": "@css:li:has(a[href^=\"/book/\"])",
+      "bookUrl": "@css:a[href^=\"/book/\"]@href",
       "coverUrl": "img@src",
       "intro": ".intro@text",
       "kind": "",
       "lastChapter": ".last > a@text",
-      "name": ".novelname@text"
+      "name": "@css:a[href^=\"/book/\"]@text"
     },
     "ruleExplore": {
       "author": "span:nth-child(2) > a@text",
@@ -63,13 +63,13 @@
     "exploreGroups": [],
     "bookUrlPattern": "",
     "ruleSearch": {
-      "author": "span:nth-child(2) > a@text",
-      "bookList": "li",
-      "bookUrl": ".novelname@href",
+      "author": "@css:span a@text",
+      "bookList": "@css:li:has(a[href^=\"/book/\"])",
+      "bookUrl": "@css:a[href^=\"/book/\"]@href",
       "coverUrl": "img@src",
       "intro": ".intro@text",
       "lastChapter": ".last > a@text",
-      "name": ".novelname@text"
+      "name": "@css:a[href^=\"/book/\"]@text"
     },
     "ruleExplore": {
       "author": "span:nth-child(2) > a@text",
@@ -596,7 +596,7 @@
       "bookList": ".search-novel-card",
       "bookUrl": ".search-novel-title@a@href",
       "checkKeyWord": "星渊纪元",
-      "coverUrl": ".search-novel-cover@img@src",
+      "coverUrl": "@css:.search-novel-cover img@data-src||@css:.search-novel-cover img@src",
       "intro": ".search-novel-desc@text",
       "kind": "",
       "lastChapter": "",
@@ -607,7 +607,7 @@
       "author": ".novel-author@text##作者：|原创|转载|外部",
       "bookList": ".novel-item",
       "bookUrl": ".novel-title@a@href",
-      "coverUrl": ".novel-cover@img@data-src",
+      "coverUrl": "@css:.novel-cover img@data-src||@css:.novel-cover img@src",
       "intro": ".novel-desc@text",
       "name": ".novel-title@a@text",
       "wordCount": ".novel-meta span.1@text"
@@ -928,27 +928,27 @@
     "exploreGroups": [],
     "bookUrlPattern": "",
     "ruleSearch": {
-      "author": "a[class=\"name default\"]@text||a[class=\"default\"]@text",
+      "author": "@css:p.author a.name@text||@css:p.author a.default@text",
       "bookList": ".book-img-text>ul@li||div[class=\"right-book-list\"]>ul>li",
-      "bookUrl": "##<a.*?href=\"([^\"]+)\"##$1###",
+      "bookUrl": "@css:.book-img-box a@href||@css:h4 a@href",
       "checkKeyWord": "",
-      "coverUrl": "##<img.*?src=\"([^\"]+)\"##$1###",
-      "intro": "[class~=intro]@text",
-      "kind": "p[class=\"author\"]>a.-1@text&&p[class=\"author\"]>span.-1@text&&p[class=\"update\"]>span.-1@text",
-      "lastChapter": "p[class=\"update\"]>a.0@text",
-      "name": "h4@text||div[class=\"book-img\"]>a.0@text",
-      "wordCount": "span[class=\"blue\"]@text"
+      "coverUrl": "@css:.book-img-box img@src||##<img.*?src=\"([^\"]+)\"##$1###",
+      "intro": "@css:p.intro@text",
+      "kind": "@css:p.author a[href*=\"/category/\"]@text",
+      "lastChapter": "@css:p.update a@text",
+      "name": "@css:h4 a@text||@css:.book-mid-info h4@text",
+      "wordCount": ""
     },
     "ruleExplore": {
-      "author": "",
-      "bookList": "",
-      "bookUrl": "",
-      "coverUrl": "",
-      "intro": "",
-      "kind": "",
-      "lastChapter": "",
-      "name": "",
-      "wordCount": ""
+      "bookList": "@css:.right-book-list>ul>li",
+      "name": "@css:.book-info h3 a@text",
+      "bookUrl": "@css:.book-img a@href",
+      "coverUrl": "@css:.book-img img@src",
+      "author": "@css:.book-info h4 a@text",
+      "kind": "@css:.book-info p.tag span.0@text",
+      "wordCount": "@css:.book-info p.tag span.2@text",
+      "intro": "@css:.book-info p.intro@text",
+      "lastChapter": ""
     },
     "ruleBookInfo": {
       "author": "[property=\"og:novel:author\"]@content",
