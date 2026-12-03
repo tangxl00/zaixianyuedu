@@ -147,7 +147,9 @@ async function requestViaRelay(url: string, charset: string): Promise<string> {
       responseType: 'arraybuffer'
     } as Parameters<typeof CapacitorHttp.get>[0])
     if (resp.status < 200 || resp.status >= 300) throw new Error('relay HTTP ' + resp.status)
-    text = decodeNativeData(resp.data, charset)
+    // 中转 /api/raw 已经按书源 charset 在服务端解码并以 UTF-8 返回，这里必须固定用 UTF-8。
+    // 若再传原书源 charset（gb2312/gbk），会把 UTF-8 中文字节二次解码成乱码。
+    text = decodeNativeData(resp.data, 'utf-8')
   } else {
     const resp = await fetch(target, { headers: { Accept: 'text/html,*/*' } })
     if (!resp.ok) throw new Error('relay HTTP ' + resp.status)
