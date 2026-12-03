@@ -15,7 +15,7 @@
     "ruleSearch": {
       "author": "@css:span a@text",
       "bookList": "@css:li:has(a[href^=\"/book/\"])",
-      "bookUrl": "@css:a[href^=\"/book/\"]@href",
+      "bookUrl": ".novelname@href",
       "coverUrl": "img@src",
       "intro": ".intro@text",
       "kind": "",
@@ -33,7 +33,7 @@
     },
     "ruleBookInfo": {
       "author": ".novelinfo-l li:nth-child(1) > a@text",
-      "coverUrl": ".novelinfo-r > img@src",
+      "coverUrl": ".novelinfo-r > img@src##^https://www\\.wuquge\\.comhttps://##https://",
       "intro": "p@text",
       "kind": ".novelinfo-l li:nth-child(2) > a@text",
       "lastChapter": ".novelinfo-l li:nth-child(6) > a@text",
@@ -46,7 +46,7 @@
       "chapterUrl": "a@href"
     },
     "ruleContent": {
-      "content": "p@text"
+      "content": "#chaptercontent@html##<div id=\"center_tip\">[\\s\\S]*?</div>##"
     }
   },
   {
@@ -65,7 +65,7 @@
     "ruleSearch": {
       "author": "@css:span a@text",
       "bookList": "@css:li:has(a[href^=\"/book/\"])",
-      "bookUrl": "@css:a[href^=\"/book/\"]@href",
+      "bookUrl": ".novelname@href",
       "coverUrl": "img@src",
       "intro": ".intro@text",
       "lastChapter": ".last > a@text",
@@ -82,7 +82,7 @@
     },
     "ruleBookInfo": {
       "author": ".novelinfo-l li:nth-child(1) > a@text",
-      "coverUrl": ".novelinfo-r > img@src",
+      "coverUrl": ".novelinfo-r > img@src##^https://www\\.wuquge\\.comhttps://##https://",
       "intro": "p@text",
       "kind": ".novelinfo-l li:nth-child(2) > a@text",
       "lastChapter": ".novelinfo-l li:nth-child(6) > a@text",
@@ -95,7 +95,7 @@
       "chapterUrl": "a@href"
     },
     "ruleContent": {
-      "content": "p@text"
+      "content": "#chaptercontent@html##<div id=\"center_tip\">[\\s\\S]*?</div>##"
     }
   },
   {
@@ -1190,7 +1190,7 @@
       "bookList": ".novelList li",
       "bookUrl": "a.1@href",
       "checkKeyWord": "",
-      "coverUrl": "img.0@src",
+      "coverUrl": "img.0@src##^http:##https:",
       "intro": "a.2@text",
       "kind": ".nl_r1_author a.1@text&&em@text&&.date@text&&.tag@text",
       "name": "a.1@text",
@@ -1198,7 +1198,7 @@
     },
     "ruleBookInfo": {
       "author": ".info a.0@text",
-      "coverUrl": ".cover_box img@src||img.cover@src",
+      "coverUrl": ".cover_box img@src##^http:##https:",
       "intro": "#novel_intro@html##展开收起|飞卢小说(.|\\n)*",
       "kind": ".info a.1@text",
       "name": ".info h1@text",
@@ -1235,7 +1235,7 @@
       "bookList": ".TwoBox02_02",
       "bookUrl": ".TwoBox02_03 a@href",
       "checkKeyWord": "",
-      "coverUrl": "@css:.TwoBox02_03 img.TYImg@data-original||@css:.TwoBox02_03 img.TYImg@src",
+      "coverUrl": "@css:.TwoBox02_03 img.TYImg@data-original##^http:##https:",
       "intro": ".TwoBox02_06 a@text",
       "kind": ".TwoBox02_05 a[href*=\"/l_\"]@text",
       "lastChapter": ".TwoBox02_05 a.fontSize14andChen@text",
@@ -1244,17 +1244,18 @@
     },
     "ruleBookInfo": {
       "author": ".T-L-O-Z-Box1 a.0@text",
-      "coverUrl": ".T-L-T-Img img@src",
+      "coverUrl": ".T-L-T-Img img@src##^http:##https:",
       "intro": "&nbsp;📌 {{@@.T-R-T-B2-Box1[3]@text}}{{'\\n'+'​'}}\n{{@@.T-L-T-C-Box1@html}}",
       "kind": "{{@@.T-R-T-Box2 a.0:1@text}}\n{{@@.T-L-O-Z-Box1 span.1@text}}\n{{@@.C-Thr-B3-Box3[0]@span@text##分.*##分}}",
       "lastChapter": ".DivTd a.-1@text##正文卷.|正文.|VIP卷.|默认卷.|卷_|VIP章节.|免费章节.|章节目录.|最新章节.|[\\(（【].*?[求更票谢乐发订合补加架字修Kk].*?[】）\\)]",
       "name": ".T-L-O-Z-Box1 h1@text",
-      "wordCount": ".T-R-Md-Bobx1[1]@text##已写|个字"
+      "wordCount": ".T-R-Md-Bobx1[1]@text##已写|个字",
+      "tocUrl": "@css:a[title*=\"目录\"]@href"
     },
     "ruleToc": {
-      "chapterList": ".DivTr a",
-      "chapterName": "text##正文卷.|正文.|VIP卷.|默认卷.|卷_|VIP章节.|免费章节.|章节目录.|最新章节.|[\\(（【].*?[求更票谢乐发订合补加架字修Kk].*?[】）\\)]",
-      "chapterUrl": "href"
+      "chapterList": "@css:a.c_con_li_detail, div.c_con_li_detail_p, div.c_con_rl_d_f_detail",
+      "chapterName": "a@text||@css:@text",
+      "chapterUrl": "a@href||@css:@href"
     },
     "ruleContent": {
       "content": ".noveContent p@html",

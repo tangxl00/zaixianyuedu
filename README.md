@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.7.7** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.7.7/zaixianyuedu-v1.7.7.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.7.7/zaixianyuedu-v1.7.7.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.7.8** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.7.8/zaixianyuedu-v1.7.8.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.7.8/zaixianyuedu-v1.7.8.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -94,6 +94,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.7.8 | 2026-12-03 | 修复飞卢男生/飞卢小说章节列表与正文乱码（详情/目录/正文沿用书源 GBK 编码）；飞卢封面强制 HTTPS；补齐飞卢男生完整目录；笔趣阁/笔趣阁M 修正书籍链接、封面与正文排版 |
 | v1.7.7 | 2026-12-03 | 修复飞卢同人小说乱码（中转已解码 HTML 固定按 UTF-8 处理）；同步云端书源规则：飞卢男生搜索字段错位、飞卢小说/9559/搜读中文封面与正文、书荒网/免费小说发现页暂无书籍 |
 | v1.7.6 | 2026-12-03 | 新增书源云端自动同步：启动与回到前台自动拉取云端规则，修改书源无需重装 App；书源管理页增加同步与强制恢复入口 |
 | v1.7.5 | 2026-12-03 | 新增七猫专用 API 适配器：按域名短路，MD5 签名 + AES 正文解密 + fflate EPUB 解压；发现页分类走搜索兜底；中转站新增 /api/qimao 代发签名请求 |

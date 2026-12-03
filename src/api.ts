@@ -216,6 +216,18 @@ async function requestDirect(url: string, charset: string, referer: string): Pro
   return text
 }
 
+// 详情页/目录页/正文页必须沿用书源声明的编码（多数飞卢源 searchUrl 后缀带 gbk/gb2312）。
+// 历史版本在这三处硬编码 utf-8，导致 GBK 站点的章节列表与正文整片乱码。
+function sourceCharset(source: RuleSet): string {
+  const declared = (source as RuleSet & { charset?: string }).charset
+  if (declared) return declared
+  try {
+    const fromSearch = resolveSearchUrl(source, '').charset
+    if (fromSearch && fromSearch !== 'utf-8') return fromSearch
+  } catch { /* 搜索规则异常时回退 utf-8 */ }
+  return 'utf-8'
+}
+
 async function requestHtml(url: string, charset: string, source: RuleSet): Promise<string> {
   const referer = source.bookSourceUrl + '/'
   try {
@@ -474,7 +486,7 @@ export async function explore(groupUrl: string, sourceId?: string, fresh = false
     let list: Record<string, string>[]
     if (ownPath) {
       const full = absoluteUrl(ownPath, source.bookSourceUrl)
-      const html = await requestHtml(full, 'utf-8', source)
+      const html = await requestHtml(full, sourceCharset(source), source)
       list = parseExplore(html, source) as unknown as Record<string, string>[]
     } else {
       const keyword = SOURCE_CATEGORY_NAME(groupUrl)
@@ -587,7 +599,7 @@ export async function getBook(url: string, sourceId?: string): Promise<BookInfo>
   if (cached) return cached
   const disk = diskGet<BookInfo>('book', full)
   if (disk) { bookCache.set(full, disk); return disk }
-  const html = await requestHtml(full, 'utf-8', source)
+  const html = await requestHtml(full, sourceCharset(source), source)
   const info = parseBookInfo(html, source, full) as unknown as BookInfo
   const final = withCleanCover(applyTraditional(info, !!source.traditional)) as BookInfo
   bookCache.set(full, final)
@@ -621,7 +633,7 @@ export async function getToc(url: string, sourceId?: string): Promise<{ chapters
   if (cached) return cached
   const disk = diskGet<{ chapters: Chapter[]; nextUrl: string }>('toc', full)
   if (disk) { tocCache.set(full, disk); return disk }
-  const html = await requestHtml(full, 'utf-8', source)
+  const html = await requestHtml(full, sourceCharset(source), source)
   const r = parseToc(html, source, full)
   const result = {
     chapters: r.chapters.map(c => applyTraditional(c as unknown as Chapter, !!source.traditional)) as Chapter[],
@@ -650,7 +662,7 @@ export async function getContent(url: string, sourceId?: string): Promise<Conten
   if (isSuduguu(source) || isSuduguuUrl(full)) {
     return await guardContent(full) as unknown as ContentResult
   }
-  const html = await requestHtml(full, 'utf-8', source)
+  const html = await requestHtml(full, sourceCharset(source), source)
   const r = parseContent(html, source, full)
   return applyTraditional(r, !!source.traditional) as ContentResult
 }
