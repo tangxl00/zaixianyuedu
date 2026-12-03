@@ -8,6 +8,10 @@ import {
   guardSearch, guardExplore, guardBookAndToc, guardToc, guardContent,
   type GuardBook, type GuardChapter, type GuardContent
 } from './booksource/suduguu-guard'
+import {
+  isQimao, isQimaoUrl, qimaoSearch, qimaoBookInfo, qimaoToc, qimaoContent,
+  parseQimaoBookUrl
+} from './booksource/qimao-adapter'
 import { toSimplified } from './booksource/zh'
 import { loadSourceEnabled } from './store'
 import { relayProbeUrl, relayRawUrl } from './config'
@@ -63,6 +67,14 @@ function isSuduguu(source: RuleSet): boolean {
 }
 function guardBook(b: GuardBook): SearchBook {
   return { ...b, sourceId: 'suduguu', sourceName: '速读谷', traditional: false }
+}
+
+// 七猫按域名短路到专用 API 适配器：它的规则依赖 @js:，通用引擎无法执行。
+function qimaoBook(b: { name: string; author: string; kind: string; wordCount: string; intro: string; coverUrl: string; bookUrl: string }, source: BookSource): SearchBook {
+  return {
+    ...b, sourceId: source.id, sourceName: source.bookSourceName, traditional: false,
+    lastChapter: ''
+  }
 }
 
 // 轻量内存缓存：详情页与阅读器共享，避免重复网络往返。
@@ -359,6 +371,8 @@ function withCleanCover<T extends object>(obj: T): T {
 async function searchOneSource(source: BookSource, key: string): Promise<SearchBook[]> {
   // 速读谷独立通道：不经过共享引擎与请求链路，空结果会自动换通道重试。
   if (isSuduguu(source)) return (await guardSearch(key)).map(guardBook)
+  // 七猫专用通道：按域名识别，绕过通用规则引擎与 HTML 抓取。
+  if (isQimao(source)) return (await qimaoSearch(key)).map(b => qimaoBook(b, source))
   const isFallback = false
   const attempts = 1
   let lastError: unknown
@@ -445,6 +459,12 @@ export async function explore(groupUrl: string, sourceId?: string, fresh = false
       const group = source.exploreGroups?.find(g => g.name === name)
       const path = group?.url || groupUrl
       return (await guardExplore(path)).map(guardBook)
+    }
+    // 七猫发现页：官方 API 没有对应分类页，用分类名走搜索通道。
+    if (isQimao(source)) {
+      const keyword = SOURCE_CATEGORY_NAME(groupUrl)
+      if (!keyword) return []
+      return (await qimaoSearch(keyword)).map(b => qimaoBook(b, source))
     }
     // 按书源自身分类配置解析路径；没有分类页的书源（云起/得奇等）改用分类名走搜索通道，
     // 这样发现页同样能出书，而不是拿速读谷的 /xuanhuan/ 去拼域名导致 404「暂无书籍」。
@@ -537,6 +557,21 @@ function sourceOf(url: string, sourceId?: string): BookSource {
 export async function getBook(url: string, sourceId?: string): Promise<BookInfo> {
   const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
+  // 七猫书籍 URL 使用 qimao:// scheme，absoluteUrl 不会改动它。
+  if (isQimao(source) || isQimaoUrl(full)) {
+    const cached = bookCache.get(full)
+    if (cached) return cached
+    const id = parseQimaoBookUrl(full)
+    if (!id) throw new Error('七猫书籍地址无效')
+    const info = await qimaoBookInfo(id)
+    const final: BookInfo = {
+      name: info.name, author: info.author, kind: info.kind, wordCount: info.wordCount,
+      lastChapter: info.lastChapter, intro: info.intro, coverUrl: cleanCoverUrl(info.coverUrl),
+      tocUrl: full, bookUrl: full
+    }
+    bookCache.set(full, final)
+    return final
+  }
   if (isSuduguu(source) || isSuduguuUrl(full)) {
     const cached = bookCache.get(full)
     if (cached) return cached
@@ -561,6 +596,16 @@ export async function getBook(url: string, sourceId?: string): Promise<BookInfo>
 export async function getToc(url: string, sourceId?: string): Promise<{ chapters: Chapter[]; nextUrl: string }> {
   const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
+  if (isQimao(source) || isQimaoUrl(full)) {
+    const cached = tocCache.get(full)
+    if (cached) return cached
+    const id = parseQimaoBookUrl(full)
+    if (!id) throw new Error('七猫书籍地址无效')
+    const chapters = await qimaoToc(id)
+    const result = { chapters, nextUrl: '' }
+    tocCache.set(full, result)
+    return result
+  }
   if (isSuduguu(source) || isSuduguuUrl(full)) {
     const cached = tocCache.get(full)
     if (cached) return cached
@@ -597,6 +642,9 @@ export async function refreshToc(url: string, sourceId?: string): Promise<{ chap
 export async function getContent(url: string, sourceId?: string): Promise<ContentResult> {
   const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
+  if (isQimao(source) || isQimaoUrl(full)) {
+    return await qimaoContent(full) as unknown as ContentResult
+  }
   if (isSuduguu(source) || isSuduguuUrl(full)) {
     return await guardContent(full) as unknown as ContentResult
   }

@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.7.4** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.7.4/zaixianyuedu-v1.7.4.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.7.4/zaixianyuedu-v1.7.4.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.7.5** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.7.5/zaixianyuedu-v1.7.5.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.7.5/zaixianyuedu-v1.7.5.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -94,6 +94,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.7.5 | 2026-12-03 | 新增七猫专用 API 适配器：按域名短路，MD5 签名 + AES 正文解密 + fflate EPUB 解压；发现页分类走搜索兜底；中转站新增 /api/qimao 代发签名请求 |
 | v1.7.4 | 2026-12-03 | 搜索框禁用系统填充提示、发现页原地展示搜索结果；发现页书源选择与书架换源持久化覆盖；修复协议相对/懒加载封面；按书源自身分类配置解析发现页，无分类源走搜索兜底；中转白名单扩容至全部书源域名 |
 | v1.7.3 | 2026-12-02 | 为速读谷建立独立保障通道：硬编码规则与解析器、独立请求与五通道重试，彻底隔离于通用书源引擎和自定义源改动 |
 | v1.7.2 | 2026-12-02 | 修复云起详情页书名/简介混入整页脚本的问题；引擎支持属性选择器、｜｜/&& 组合规则与负索引；封面统一清洗畸形 URL 并加防盗链与加载失败兜底 |

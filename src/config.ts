@@ -25,3 +25,15 @@ export function relayProbeUrl(url: string): string {
     encodeURIComponent(url)
   )
 }
+
+// 七猫 API 需要服务端签发专属请求头，浏览器端无法直连（CORS + 签名头），
+// 由中转站 /api/qimao 代发并保持签名有效。
+export function relayQimaoUrl(url: string): string {
+  return (
+    RELAY_BASE +
+    '/api/qimao?sharecode=' +
+    encodeURIComponent(RELAY_CODE) +
+    '&url=' +
+    encodeURIComponent(url)
+  )
+}
