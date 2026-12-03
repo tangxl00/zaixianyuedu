@@ -5,8 +5,12 @@ import {
 } from '../booksource/registry'
 import { clearSourceCache, probeSource, type SourceProbe } from '../api'
 import { loadSourceEnabled, saveSourceEnabled } from '../store'
+import {
+  SOURCE_PACK_URL, getCloudSyncState, syncCloudSources, markSourceEdited, markSourceRemoved,
+  type CloudSyncState
+} from '../booksource/cloud-sync'
 
-const PACK_URL = 'https://suduguu-relay.app.workbuddy.host/novel-sources.json?sharecode=4IPYOT3MKX'
+const PACK_URL = SOURCE_PACK_URL
 const RULE_KEYS = ['ruleSearch', 'ruleExplore', 'ruleBookInfo', 'ruleToc', 'ruleContent'] as const
 
 type Modal = 'import' | null
@@ -57,6 +61,8 @@ export default function SourceManage() {
   const [importText, setImportText] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  const [syncing, setSyncing] = useState(false)
+  const [cloudState, setCloudState] = useState<CloudSyncState>(() => getCloudSyncState())
   const [openId, setOpenId] = useState<string | null>(null)
   const [editId, setEditId] = useState<string | null>(null)
   const [editForm, setEditForm] = useState({ name: '', url: '', searchUrl: '', group: '', rules: '' })
@@ -69,7 +75,17 @@ export default function SourceManage() {
   function refresh() {
     clearSourceCache()
     setSources([...ALL_SOURCES])
+    setCloudState(getCloudSyncState())
     window.dispatchEvent(new Event('zyyue-sources'))
+  }
+
+  async function syncFromCloud(force = false) {
+    setSyncing(true)
+    setMsg('')
+    const result = await syncCloudSources(force)
+    refresh()
+    setMsg(result.message)
+    setSyncing(false)
   }
 
   const isOn = (s: BookSource) => {
@@ -231,6 +247,7 @@ export default function SourceManage() {
     }
     const ok = updateSource(editId, patch as Partial<BookSource>)
     if (!ok) { setMsg('更新失败：内置源不可编辑或域名冲突'); return }
+    markSourceEdited(editId)
     refresh()
     setEditId(null)
     setMsg('书源已更新')
@@ -242,6 +259,7 @@ export default function SourceManage() {
     setDeleteId(null)
     setOpenId(null)
     if (!ok) { setMsg('删除失败：内置源不可删除'); return }
+    markSourceRemoved(deleteId)
     refresh()
     setMsg('书源已删除')
   }
@@ -258,13 +276,22 @@ export default function SourceManage() {
       </div>
 
       <div className="sm-toolbar">
-        <button className="btn primary" onClick={() => setModal('import')}>导入书源</button>
+        <button className="btn primary" disabled={syncing} onClick={() => void syncFromCloud()}>{syncing ? '同步中…' : '同步云端书源'}</button>
+        <button className="btn" onClick={() => setModal('import')}>导入书源</button>
         <button className="btn" onClick={testSources} disabled={testing}>{testing ? '检测中…' : '检测书源延迟'}</button>
       </div>
       {msg && <div className="sm-msg">{msg}</div>}
 
       <div className="sm-summary">
         共 {sources.length} 个书源 · 启用 {sources.filter(isOn).length} 个 · 速读谷为默认内置源
+      </div>
+      <div className="sm-cloud">
+        <span>云端规则：{cloudState.syncedAt ? new Date(cloudState.syncedAt).toLocaleString('zh-CN', { hour12: false }) : '尚未同步'}{cloudState.hash ? ` · ${cloudState.hash}` : ''}</span>
+        {cloudState.removed.length + cloudState.edited.length > 0 && (
+          <button className="btn ghost sm-cloud-reset" disabled={syncing} onClick={() => void syncFromCloud(true)}>
+            强制恢复官方规则（{cloudState.removed.length + cloudState.edited.length} 项本地改动）
+          </button>
+        )}
       </div>
       {testing && (
         <div className="sm-progress">

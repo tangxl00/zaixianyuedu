@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { loadSettings } from './store'
+import { syncCloudSources } from './booksource/cloud-sync'
 import Shelf from './pages/Shelf'
 import Discover from './pages/Discover'
 import Mine from './pages/Mine'
@@ -57,6 +58,17 @@ export default function App() {
       window.removeEventListener('zyyue-settings', onStorage)
       window.clearInterval(timer)
     }
+  }, [])
+
+  // 书源规则走云端：启动与每次回到前台静默检查，指纹变化才覆盖本地规则。
+  // 网络异常时静默保留本地书源，速读谷内置源不受影响。
+  useEffect(() => {
+    void syncCloudSources()
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void syncCloudSources()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
   }, [])
 
   const fullscreen = location.pathname.startsWith('/read') || location.pathname.startsWith('/book') || location.pathname.startsWith('/sources')
