@@ -51,7 +51,9 @@ button { cursor: pointer; }
 .app-shell { min-height: 100vh; background: var(--bg); transition: background .2s, color .2s; padding-top: var(--safe-top); }
 .app-shell.app-night { --bg: #16181d; --surface: #22252b; --text: #e3e6ea; --muted: #9aa1ad; --line: #343841; background: var(--bg); color: var(--text); }
 .main { padding: 0 0 calc(var(--tabbar-h) + var(--safe-bottom)); min-height: calc(100vh - var(--safe-top)); }
-.main-full { padding: 0; min-height: calc(100vh - var(--safe-top)); }
+/* fullscreen 页（/book 详情、/sources 书源管理）无 TabBar，必须自行避让底部安全区；
+   /read 阅读器为 position:fixed inset:0，不受此 padding 影响，仍由自身 --reader-pad-* 管理。 */
+.main-full { padding: 0 0 var(--safe-bottom); min-height: calc(100vh - var(--safe-top)); }
 
 /* 底部三段导航 */
 .tabbar {
@@ -581,7 +583,9 @@ button { cursor: pointer; }
 .search-results-layout { display: flex; align-items: flex-start; gap: 8px; margin-top: 4px; }
 .source-rail {
   width: 82px; flex: 0 0 82px; display: flex; flex-direction: column; gap: 6px;
-  max-height: calc(100vh - 180px); overflow-y: auto; padding-bottom: 8px; scrollbar-width: none;
+  /* 搜索栏+分类栏+结果头实测约 190px；再减去顶部安全区、TabBar 与底部安全区，
+     保证书源再多也不会伸到 TabBar 后面被遮挡。 */
+  max-height: calc(100vh - 190px - var(--safe-top) - var(--tabbar-h) - var(--safe-bottom)); overflow-y: auto; padding-bottom: 8px; scrollbar-width: none;
 }
 .source-rail::-webkit-scrollbar { display: none; }
 .source-rail button {
