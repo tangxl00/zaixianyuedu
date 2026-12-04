@@ -404,8 +404,10 @@ button { cursor: pointer; }
   word-break: break-word;
   max-height: 100%;
   overflow: hidden;
-  /* 长按正文只走 App 自己的划线笔记面板：WKWebView 的文字菜单由 contextmenu 触发，
-     Reader.tsx 中同时 preventDefault；此处保留 user-select 与 getSelection。 */
+  /* iOS WKWebView 长按正文弹出的「拷贝/查询/翻译」是原生菜单，JS 无法拦截。
+     彻底禁用原生选字，改由 App 长按 500ms 定位段落并弹出自己的笔记浮条。 */
+  -webkit-user-select: none;
+  user-select: none;
   -webkit-touch-callout: none;
   touch-callout: none;
   /* 爱阅记「常规」版式：标题居中加粗、正文两端对齐、段首缩进两字、段距 0.62em */

@@ -464,7 +464,8 @@ export default function Reader() {
     setNoteDraft('')
     setNoteEditing(false)
     selectionActiveRef.current = false
-    try { window.getSelection()?.removeAllRanges() } catch { /* ignore */ }
+    longPressFired.current = false
+    if (longPressTimer.current) { window.clearTimeout(longPressTimer.current); longPressTimer.current = null }
     ttsTokenRef.current += 1
     ttsQueueRef.current = []
     ttsPosRef.current = 0
@@ -574,60 +575,57 @@ export default function Reader() {
     return doc.body.innerHTML
   }
 
-  // ===== 划线笔记 =====
-  // iOS WKWebView 的长按菜单由 contextmenu 事件触发，仅靠 -webkit-touch-callout:none
-  // 挡不住文字选择菜单；需在正文与翻页热区上 preventDefault，同时用 selectionchange
-  // 捕获选区并弹出 App 自己的笔记面板。选区锚点必须在 .article 内，避免误捕获笔记输入框。
-  function getArticleSelectionText(): string {
-    const sel = window.getSelection()
-    if (!sel || sel.isCollapsed) return ''
-    const text = sel.toString().trim()
-    if (!text || text.length < 2 || text.length > 300) return ''
-    const nodeToEl = (n: Node | null): Element | null =>
-      n ? (n.nodeType === 1 ? (n as Element) : n.parentElement) : null
-    const a = nodeToEl(sel.anchorNode)
-    const b = nodeToEl(sel.focusNode)
+  // ===== 划线笔记（长按段落）=====
+  // iOS WKWebView 长按正文弹出的是原生 UIMenuController，JS 无法拦截（contextmenu
+  // 对纯文本长按不触发，-webkit-touch-callout 只管链接图片）。因此正文已彻底禁用
+  // user-select，改由 App 自己识别长按：500ms 后取手指所在 <p> 整段文本，弹笔记浮条。
+  // 短滑仍是翻页，长按不翻页。
+  const longPressTimer = useRef<number | null>(null)
+  const longPressFired = useRef(false)
+
+  function clearLongPressTimer() {
+    if (longPressTimer.current) { window.clearTimeout(longPressTimer.current); longPressTimer.current = null }
+  }
+
+  function paragraphTextAt(x: number, y: number): string {
     const article = articleRef.current
-    if (!article || !a || !b || !article.contains(a) || !article.contains(b)) return ''
-    return text
+    if (!article) return ''
+    // page-tap 热区在正文之上；elementsFromPoint 返回层叠元素，从中找正文内的 <p>。
+    const stack = typeof document.elementsFromPoint === 'function' ? document.elementsFromPoint(x, y) : []
+    for (const el of stack) {
+      if (article.contains(el) && el.tagName === 'P') return (el.textContent || '').trim()
+    }
+    // 回退：热区元素本身没有 <p> 时，从 article 内按坐标取最深的段落。
+    let best = ''
+    let bestArea = Infinity
+    article.querySelectorAll('p').forEach(p => {
+      const r = p.getBoundingClientRect()
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+        const area = r.width * r.height
+        if (area < bestArea) { bestArea = area; best = (p.textContent || '').trim() }
+      }
+    })
+    return best
+  }
+
+  function fireLongPress(x: number, y: number) {
+    const text = paragraphTextAt(x, y)
+    if (!text || text.length < 2) return
+    longPressFired.current = true
+    selectionActiveRef.current = true
+    setPendingText(text.slice(0, 500))
+    setNoteDraft('')
+    setNoteEditing(false)
+    try { navigator.vibrate?.(12) } catch { /* ignore */ }
   }
 
   function clearPendingSelection() {
     selectionActiveRef.current = false
+    longPressFired.current = false
     setPendingText('')
     setNoteDraft('')
     setNoteEditing(false)
-    try { window.getSelection()?.removeAllRanges() } catch { /* ignore */ }
   }
-
-  function captureSelection() {
-    const text = getArticleSelectionText()
-    if (!text) return
-    selectionActiveRef.current = true
-    setPendingText(text)
-    setNoteDraft('')
-  }
-
-  useEffect(() => {
-    let timer: number | undefined
-    const onChange = () => {
-      if (timer) window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        if (getArticleSelectionText()) captureSelection()
-      }, 120)
-    }
-    const onContextMenu = (e: MouseEvent) => {
-      const el = e.target as Element | null
-      if (articleRef.current?.contains(el) || el?.closest?.('.page-tap')) e.preventDefault()
-    }
-    document.addEventListener('selectionchange', onChange)
-    document.addEventListener('contextmenu', onContextMenu)
-    return () => {
-      document.removeEventListener('selectionchange', onChange)
-      document.removeEventListener('contextmenu', onContextMenu)
-      if (timer) window.clearTimeout(timer)
-    }
-  }, [])
 
   function preventNativeMenu(e: React.MouseEvent) {
     e.preventDefault()
@@ -892,12 +890,28 @@ export default function Reader() {
     nav(-1)
   }
 
-  // 横向滑动翻页：仅在主内容区生效，避免与顶部/底部控制栏冲突。
+  // 横向滑动翻页 + 长按选段：短滑翻页，按住 500ms 不移动则弹笔记浮条。
   function onTouchStart(e: React.TouchEvent) {
     const t = e.touches[0]
-    if (t) touchStart.current = { x: t.clientX, y: t.clientY }
+    if (!t) return
+    touchStart.current = { x: t.clientX, y: t.clientY }
+    longPressFired.current = false
+    clearLongPressTimer()
+    const x = t.clientX, y = t.clientY
+    longPressTimer.current = window.setTimeout(() => {
+      longPressTimer.current = null
+      fireLongPress(x, y)
+    }, 500)
+  }
+  function onTouchMove(e: React.TouchEvent) {
+    const s = touchStart.current
+    const t = e.touches[0]
+    if (!s || !t) return
+    // 手指移动超过 12px 视为翻页滑动，取消长按。
+    if (Math.abs(t.clientX - s.x) > 12 || Math.abs(t.clientY - s.y) > 12) clearLongPressTimer()
   }
   function onTouchEnd(e: React.TouchEvent) {
+    clearLongPressTimer()
     const s = touchStart.current
     touchStart.current = null
     if (!s || selectionActiveRef.current) return
@@ -910,7 +924,6 @@ export default function Reader() {
   }
 
   function onTapZoneTouchEnd(e: React.TouchEvent) {
-    captureSelection()
     onTouchEnd(e)
   }
 
@@ -980,7 +993,9 @@ export default function Reader() {
 
   // 菜单（顶部返回 + 底部菜单）唤起时，点击屏幕任意位置先收起菜单，不触发翻页。
   function handleTap(zone: 'left' | 'center' | 'right') {
-    // 选区浮条打开时，点击正文任意位置只关闭浮条，不触发翻页或控制栏。
+    // 长按触发时 touchend 后紧接着会派发 click；此时浮条刚弹出，不能被立刻关闭。
+    if (longPressFired.current) { longPressFired.current = false; return }
+    // 笔记浮条打开时，点击正文任意位置只关闭浮条，不触发翻页或控制栏。
     if (selectionActiveRef.current || pendingText) {
       clearPendingSelection()
       return
@@ -1026,8 +1041,6 @@ export default function Reader() {
                 <article
                   ref={i === page ? articleRef : undefined}
                   className="article"
-                  onMouseUp={captureSelection}
-                  onTouchEnd={captureSelection}
                   onContextMenu={preventNativeMenu}
                   dangerouslySetInnerHTML={{ __html: decorateTtsHtml(html, i) }}
                 />
@@ -1040,9 +1053,9 @@ export default function Reader() {
       {/* 隐藏测量容器：与正文同宽同 padding，用于按屏切分段落 */}
       <div className="page-measure" ref={measureRef} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, fontFamily: fontCss }} />
 
-      <div className="page-tap page-tap-left" onClick={() => handleTap('left')} onMouseUp={captureSelection} onTouchStart={onTouchStart} onTouchEnd={onTapZoneTouchEnd} onContextMenu={preventNativeMenu} aria-label="上一页" />
-      <div className="page-tap page-tap-center" onClick={() => handleTap('center')} onMouseUp={captureSelection} onTouchStart={onTouchStart} onTouchEnd={onTapZoneTouchEnd} onContextMenu={preventNativeMenu} aria-label="显示或隐藏控制栏" />
-      <div className="page-tap page-tap-right" onClick={() => handleTap('right')} onMouseUp={captureSelection} onTouchStart={onTouchStart} onTouchEnd={onTapZoneTouchEnd} onContextMenu={preventNativeMenu} aria-label="下一页" />
+      <div className="page-tap page-tap-left" onClick={() => handleTap('left')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTapZoneTouchEnd} onContextMenu={preventNativeMenu} aria-label="上一页" />
+      <div className="page-tap page-tap-center" onClick={() => handleTap('center')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTapZoneTouchEnd} onContextMenu={preventNativeMenu} aria-label="显示或隐藏控制栏" />
+      <div className="page-tap page-tap-right" onClick={() => handleTap('right')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTapZoneTouchEnd} onContextMenu={preventNativeMenu} aria-label="下一页" />
 
       {/* 页码栏：仅居中页码，两侧为上一章/下一章；读到末页再翻会提示 */}
       {chapters.length > 0 && (
@@ -1182,7 +1195,7 @@ export default function Reader() {
             <div className="reader-panel notes-panel">
               <div className="panel-head">本章笔记 <span className="muted">共 {notes.length} 条</span></div>
               {notes.length === 0 ? (
-                <div className="empty small"><p>尚无笔记</p><span>长按正文选中文字即可划线或写想法</span></div>
+                <div className="empty small"><p>尚无笔记</p><span>长按正文段落即可划线或写想法</span></div>
               ) : notes.map(n => (
                 <div className="note-row" key={n.id}>
                   <div className={'note-quote note-' + n.color}>{n.text}</div>
