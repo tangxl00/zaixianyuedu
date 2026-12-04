@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ALL_SOURCES } from '../booksource/registry'
 import { getEnabledSources } from '../api'
 import {
-  APP_VERSION, checkUpdate, openPlatformDownload, pickPlatformAsset,
+  APP_VERSION, checkUpdate, openGitHubDownload, openPlatformDownload, pickPlatformAsset,
   type ReleaseInfo
 } from '../update'
 import {
@@ -40,6 +40,12 @@ export default function Mine() {
     if (!updateInfo) return
     const ok = openPlatformDownload(updateInfo.release)
     setUpdateMsg(ok ? '已打开当前系统安装包下载链接' : '当前系统暂无可用安装包')
+  }
+
+  function doGitHubDownload() {
+    if (!updateInfo) return
+    const ok = openGitHubDownload(updateInfo.release)
+    setUpdateMsg(ok ? '已打开 GitHub 备用直链' : '当前版本未提供 GitHub 备用直链')
   }
 
   function toggleNight() {
@@ -112,7 +118,7 @@ export default function Mine() {
           <span className="row-ico update-ico">⤓</span>
           <span className="update-labels">
             <span className="update-primary">{checking ? '正在检查…' : '检查更新'}</span>
-            <span className="update-secondary">当前 v{APP_VERSION} · 对比 GitHub Release</span>
+            <span className="update-secondary">当前 v{APP_VERSION} · 中转加速，GitHub 归档</span>
           </span>
           <span className="row-arrow">›</span>
         </button>
@@ -131,6 +137,7 @@ export default function Mine() {
                   <button className="update-btn" onClick={doUpdate}>
                     立即更新 · {pickPlatformAsset(updateInfo.release)?.name || '当前系统安装包'}
                   </button>
+                  <button className="update-btn ghost" onClick={doGitHubDownload}>GitHub 备用直链</button>
                   <button className="update-btn ghost" onClick={() => setUpdateInfo(null)}>暂不更新</button>
                 </div>
               </>

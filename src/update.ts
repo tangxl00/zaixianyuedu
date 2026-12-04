@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { RELAY_BASE, RELAY_CODE } from './config'
 
-export const APP_VERSION = '1.8.1'
+export const APP_VERSION = '1.8.2'
 export const RELEASES_URL = 'https://github.com/tangxl00/zaixianyuedu/releases'
 
 export interface UpdateAsset {
@@ -66,9 +66,17 @@ export async function downloadAndInstall(asset: UpdateAsset): Promise<'installed
     await Updater.install({ path: result.path })
     return 'installed'
   }
-  // 非安卓端直接打开当前平台安装包的下载直链，不再跳发布页。
-  window.open(asset.downloadUrl || relayUrl(asset.path), '_blank')
+  // 非安卓端优先走中转镜像，GitHub 直链仅作备用（跨境访问慢且易超时）。
+  window.open(relayUrl(asset.path), '_blank')
   return 'external'
+}
+
+// GitHub 备用直链：中转不可用时由用户主动选择，不作为默认下载路径。
+export function openGitHubDownload(release: ReleaseInfo): boolean {
+  const asset = pickPlatformAsset(release)
+  if (!asset?.downloadUrl) return false
+  window.open(asset.downloadUrl, '_blank')
+  return true
 }
 
 // 自动识别当前平台，返回对应的安装包资产（Android=apk，iOS=ipa）。
@@ -78,11 +86,11 @@ export function pickPlatformAsset(release: ReleaseInfo): UpdateAsset | undefined
   return release.assets.find(a => a.name.toLowerCase().endsWith(ext))
 }
 
-// 直接打开当前平台安装包的下载直链，无需用户手动选择系统或资产。
+// 直接打开当前平台安装包，优先中转镜像，无需用户手动选择系统或资产。
 export function openPlatformDownload(release: ReleaseInfo): boolean {
   const asset = pickPlatformAsset(release)
   if (!asset) return false
-  window.open(asset.downloadUrl || relayUrl(asset.path), '_blank')
+  window.open(relayUrl(asset.path), '_blank')
   return true
 }
 

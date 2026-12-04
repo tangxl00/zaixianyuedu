@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.8.1** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.8.1/zaixianyuedu-v1.8.1.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.8.1/zaixianyuedu-v1.8.1.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.8.2** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.8.2/zaixianyuedu-v1.8.2.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.8.2/zaixianyuedu-v1.8.2.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -94,6 +94,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.8.2 | 2026-12-04 | 修复长按正文笔记面板；更新检查与下载改为中转本地优先，GitHub 备用 |
 | v1.8.1 | 2026-12-04 | 听书逐段高亮与音色/起点选择；iOS 中文本地化与长按系统菜单屏蔽 |
 | v1.8.0 | 2026-12-04 | 新增云端书架同步(同步码)、追更提醒、书架分组、情绪标签找书、自动翻页与音量键翻页 |
 | v1.7.12 | 2026-12-04 | 新增云端书架同步(同步码)、追更提醒、书架分组、情绪标签找书、自动翻页与音量键翻页 |

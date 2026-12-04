@@ -404,8 +404,8 @@ button { cursor: pointer; }
   word-break: break-word;
   max-height: 100%;
   overflow: hidden;
-  /* 长按正文只走 App 自己的划线笔记面板，不弹 iOS 系统 Copy/Look Up/Translate 气泡。
-     仅关 callout，保留 user-select 与 getSelection，划线笔记不受影响。 */
+  /* 长按正文只走 App 自己的划线笔记面板：WKWebView 的文字菜单由 contextmenu 触发，
+     Reader.tsx 中同时 preventDefault；此处保留 user-select 与 getSelection。 */
   -webkit-touch-callout: none;
   touch-callout: none;
   /* 爱阅记「常规」版式：标题居中加粗、正文两端对齐、段首缩进两字、段距 0.62em */
@@ -465,7 +465,7 @@ button { cursor: pointer; }
 .reader-scrollChapter .pg, .reader-scrollContinuous .pg { transition: none; }
 /* 页面层：绝对定位铺满内容区；z-index 由模式计算 */
 .pg { position: absolute; inset: 0; will-change: transform; }
-.page-tap { position: fixed; top: 0; bottom: 0; z-index: 5; }
+.page-tap { position: fixed; top: 0; bottom: 0; z-index: 5; -webkit-touch-callout: none; touch-callout: none; }
 .page-tap-left { left: 0; width: 32%; }
 .page-tap-center { left: 32%; width: 36%; }
 .page-tap-right { right: 0; width: 32%; }

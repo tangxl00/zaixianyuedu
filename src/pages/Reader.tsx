@@ -176,6 +176,9 @@ export default function Reader() {
   const [noteDraft, setNoteDraft] = useState('')
   const [noteEditing, setNoteEditing] = useState(false)
   const [noteColor, setNoteColor] = useState<NoteColor>('yellow')
+  // 长按选区只在正文内生效；selectionchange 监听依赖此 ref 锚点，避免误捕获笔记输入框里的选区。
+  const articleRef = useRef<HTMLElement | null>(null)
+  const selectionActiveRef = useRef(false)
   // 阅读计时：每 15 秒累计一次，离开页面/切后台时补写，避免频繁写 localStorage。
   const elapsedRef = useRef(0)
   const lastTickRef = useRef(Date.now())
@@ -460,6 +463,8 @@ export default function Reader() {
     setPendingText('')
     setNoteDraft('')
     setNoteEditing(false)
+    selectionActiveRef.current = false
+    try { window.getSelection()?.removeAllRanges() } catch { /* ignore */ }
     ttsTokenRef.current += 1
     ttsQueueRef.current = []
     ttsPosRef.current = 0
@@ -570,12 +575,83 @@ export default function Reader() {
   }
 
   // ===== 划线笔记 =====
-  function captureSelection() {
+  // iOS WKWebView 的长按菜单由 contextmenu 事件触发，仅靠 -webkit-touch-callout:none
+  // 挡不住文字选择菜单；需在正文与翻页热区上 preventDefault，同时用 selectionchange
+  // 捕获选区并弹出 App 自己的笔记面板。选区锚点必须在 .article 内，避免误捕获笔记输入框。
+  function getArticleSelectionText(): string {
     const sel = window.getSelection()
-    const text = sel?.toString().trim() || ''
-    if (!text || text.length < 2 || text.length > 300) { setPendingText(''); return }
+    if (!sel || sel.isCollapsed) return ''
+    const text = sel.toString().trim()
+    if (!text || text.length < 2 || text.length > 300) return ''
+    const nodeToEl = (n: Node | null): Element | null =>
+      n ? (n.nodeType === 1 ? (n as Element) : n.parentElement) : null
+    const a = nodeToEl(sel.anchorNode)
+    const b = nodeToEl(sel.focusNode)
+    const article = articleRef.current
+    if (!article || !a || !b || !article.contains(a) || !article.contains(b)) return ''
+    return text
+  }
+
+  function clearPendingSelection() {
+    selectionActiveRef.current = false
+    setPendingText('')
+    setNoteDraft('')
+    setNoteEditing(false)
+    try { window.getSelection()?.removeAllRanges() } catch { /* ignore */ }
+  }
+
+  function captureSelection() {
+    const text = getArticleSelectionText()
+    if (!text) return
+    selectionActiveRef.current = true
     setPendingText(text)
     setNoteDraft('')
+  }
+
+  useEffect(() => {
+    let timer: number | undefined
+    const onChange = () => {
+      if (timer) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        if (getArticleSelectionText()) captureSelection()
+      }, 120)
+    }
+    const onContextMenu = (e: MouseEvent) => {
+      const el = e.target as Element | null
+      if (articleRef.current?.contains(el) || el?.closest?.('.page-tap')) e.preventDefault()
+    }
+    document.addEventListener('selectionchange', onChange)
+    document.addEventListener('contextmenu', onContextMenu)
+    return () => {
+      document.removeEventListener('selectionchange', onChange)
+      document.removeEventListener('contextmenu', onContextMenu)
+      if (timer) window.clearTimeout(timer)
+    }
+  }, [])
+
+  function preventNativeMenu(e: React.MouseEvent) {
+    e.preventDefault()
+  }
+
+  async function copyPendingText() {
+    if (!pendingText) return
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(pendingText)
+      } else {
+        const ta = document.createElement('textarea')
+        ta.value = pendingText
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        document.body.removeChild(ta)
+      }
+      showToast('已复制')
+    } catch {
+      showToast('复制失败，请手动选择文字')
+    }
   }
 
   function saveNote(color: NoteColor, withComment = false) {
@@ -589,10 +665,7 @@ export default function Reader() {
       comment: withComment ? noteDraft.trim() : '',
       color
     }))
-    setPendingText('')
-    setNoteDraft('')
-    setNoteEditing(false)
-    window.getSelection()?.removeAllRanges()
+    clearPendingSelection()
     showToast(withComment ? '笔记已保存' : '划线已保存')
   }
 
@@ -827,13 +900,18 @@ export default function Reader() {
   function onTouchEnd(e: React.TouchEvent) {
     const s = touchStart.current
     touchStart.current = null
-    if (!s) return
+    if (!s || selectionActiveRef.current) return
     const t = e.changedTouches[0]
     if (!t) return
     const dx = t.clientX - s.x
     const dy = t.clientY - s.y
     if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return
     turn(dx < 0 ? 1 : -1)
+  }
+
+  function onTapZoneTouchEnd(e: React.TouchEvent) {
+    captureSelection()
+    onTouchEnd(e)
   }
 
   const theme = useMemo(() => THEMES.find(t => t.key === settings.theme) || THEMES[0], [settings.theme])
@@ -902,6 +980,11 @@ export default function Reader() {
 
   // 菜单（顶部返回 + 底部菜单）唤起时，点击屏幕任意位置先收起菜单，不触发翻页。
   function handleTap(zone: 'left' | 'center' | 'right') {
+    // 选区浮条打开时，点击正文任意位置只关闭浮条，不触发翻页或控制栏。
+    if (selectionActiveRef.current || pendingText) {
+      clearPendingSelection()
+      return
+    }
     if (chrome || panel !== 'none') {
       setChrome(false)
       setPanel('none')
@@ -940,7 +1023,14 @@ export default function Reader() {
               }}
             >
               <div className="page-sheet">
-                <article className="article" onMouseUp={captureSelection} onTouchEnd={captureSelection} dangerouslySetInnerHTML={{ __html: decorateTtsHtml(html, i) }} />
+                <article
+                  ref={i === page ? articleRef : undefined}
+                  className="article"
+                  onMouseUp={captureSelection}
+                  onTouchEnd={captureSelection}
+                  onContextMenu={preventNativeMenu}
+                  dangerouslySetInnerHTML={{ __html: decorateTtsHtml(html, i) }}
+                />
               </div>
             </div>
           )
@@ -950,9 +1040,9 @@ export default function Reader() {
       {/* 隐藏测量容器：与正文同宽同 padding，用于按屏切分段落 */}
       <div className="page-measure" ref={measureRef} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, fontFamily: fontCss }} />
 
-      <div className="page-tap page-tap-left" onClick={() => handleTap('left')} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="上一页" />
-      <div className="page-tap page-tap-center" onClick={() => handleTap('center')} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="显示或隐藏控制栏" />
-      <div className="page-tap page-tap-right" onClick={() => handleTap('right')} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} aria-label="下一页" />
+      <div className="page-tap page-tap-left" onClick={() => handleTap('left')} onMouseUp={captureSelection} onTouchStart={onTouchStart} onTouchEnd={onTapZoneTouchEnd} onContextMenu={preventNativeMenu} aria-label="上一页" />
+      <div className="page-tap page-tap-center" onClick={() => handleTap('center')} onMouseUp={captureSelection} onTouchStart={onTouchStart} onTouchEnd={onTapZoneTouchEnd} onContextMenu={preventNativeMenu} aria-label="显示或隐藏控制栏" />
+      <div className="page-tap page-tap-right" onClick={() => handleTap('right')} onMouseUp={captureSelection} onTouchStart={onTouchStart} onTouchEnd={onTapZoneTouchEnd} onContextMenu={preventNativeMenu} aria-label="下一页" />
 
       {/* 页码栏：仅居中页码，两侧为上一章/下一章；读到末页再翻会提示 */}
       {chapters.length > 0 && (
@@ -982,6 +1072,7 @@ export default function Reader() {
             {(['yellow', 'green', 'blue', 'pink'] as NoteColor[]).map(c => (
               <button key={c} className={'note-dot note-' + c} aria-label={'划线 ' + c} onClick={() => saveNote(c)} />
             ))}
+            <button className="note-pop-comment" onClick={copyPendingText}>复制</button>
             <button className="note-pop-comment" onClick={() => setNoteEditing(true)}>写想法</button>
           </div>
           {noteEditing && (
@@ -990,7 +1081,7 @@ export default function Reader() {
               <button onClick={() => saveNote(noteColor, true)}>保存</button>
             </div>
           )}
-          <button className="note-pop-close" onClick={() => { setPendingText(''); setNoteEditing(false); window.getSelection()?.removeAllRanges() }}>取消</button>
+          <button className="note-pop-close" onClick={clearPendingSelection}>取消</button>
         </div>
       )}
 
@@ -1000,10 +1091,10 @@ export default function Reader() {
             <button className={panel === 'toc' ? 'on' : ''} onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>
               <i className="ci">☰</i><span>目录</span>
             </button>
-            <button className={panel === 'tts' || tts.speaking ? 'on' : ''} onClick={() => { setPanel(panel === 'tts' ? 'none' : 'tts'); setPendingText('') }}>
+            <button className={panel === 'tts' || tts.speaking ? 'on' : ''} onClick={() => { setPanel(panel === 'tts' ? 'none' : 'tts'); clearPendingSelection() }}>
               <i className="ci">♪</i><span>听书</span>
             </button>
-            <button className={panel === 'notes' ? 'on' : ''} onClick={() => { setPanel(panel === 'notes' ? 'none' : 'notes'); setPendingText('') }}>
+            <button className={panel === 'notes' ? 'on' : ''} onClick={() => { setPanel(panel === 'notes' ? 'none' : 'notes'); clearPendingSelection() }}>
               <i className="ci">✎</i><span>笔记</span>
             </button>
             <button onClick={toggleDayNight}>
