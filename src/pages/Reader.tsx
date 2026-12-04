@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { contentCache, getContentChain, getToc, searchWithProgress, type Chapter, type ContentResult, type SearchBook, type SourceSearchState } from '../api'
-import { addToShelf, defaultSettings, loadSettings, loadShelf, markChapterBaseline, saveSettings, switchShelfSource, updateProgress, type FontName, type PageMode, type Settings, type ThemeName } from '../store'
+import {
+  addNote, addReadingTime, addToShelf, defaultSettings, getChapterNotes, loadNotes,
+  loadSettings, loadShelf, markChapterBaseline, removeNote, saveSettings,
+  switchShelfSource, updateNote, updateProgress,
+  type FontName, type Note, type NoteColor, type PageMode, type Settings, type ThemeName
+} from '../store'
 
 interface LocalChapter extends Chapter {
   content?: string
@@ -149,7 +154,20 @@ export default function Reader() {
   const toastTimer = useRef<number | null>(null)
   const [settings, setSettings] = useState<Settings>(() => loadSettings())
   const [chrome, setChrome] = useState(false)
-  const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout' | 'flip' | 'brightness' | 'source'>('none')
+  const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout' | 'flip' | 'brightness' | 'source' | 'tts' | 'notes'>('none')
+  // 听书：Web Speech API 朗读当前章正文；倍速与定时关闭在本地状态维护。
+  const [tts, setTts] = useState<{ speaking: boolean; rate: number; minutes: number }>({ speaking: false, rate: 1, minutes: 0 })
+  const speechRef = useRef<SpeechSynthesisUtterance | null>(null)
+  const sleepTimerRef = useRef<number | null>(null)
+  // 划线笔记：本章笔记随章节切换刷新；选区浮条在用户长按/选中文字后出现。
+  const [notes, setNotes] = useState<Note[]>([])
+  const [pendingText, setPendingText] = useState('')
+  const [noteDraft, setNoteDraft] = useState('')
+  const [noteEditing, setNoteEditing] = useState(false)
+  const [noteColor, setNoteColor] = useState<NoteColor>('yellow')
+  // 阅读计时：每 15 秒累计一次，离开页面/切后台时补写，避免频繁写 localStorage。
+  const elapsedRef = useRef(0)
+  const lastTickRef = useRef(Date.now())
   // 换源：按书名搜索全部启用书源，列出各源的同名书，切换后按章节名智能定位。
   const [sourceBooks, setSourceBooks] = useState<SearchBook[]>([])
   const [sourceStates, setSourceStates] = useState<SourceSearchState[]>([])
@@ -291,6 +309,13 @@ export default function Reader() {
   }, [])
 
   // 两种上下滑动模式都使用整章垂直滚动；连续模式额外拼接下一章正文。
+  // 笔记高亮在此处注入统一正文：分页测量与最终渲染都基于 highlightedContent，
+  // <mark> 仅改变背景色不改变行高，正文不越界红线不受影响。
+  const highlightedContent = useMemo(
+    () => (data ? decorateContent(data.content, notes) : ''),
+    [data, notes]
+  )
+
   const isScrollMode = settings.pageMode === 'scrollChapter' || settings.pageMode === 'scrollContinuous'
   const isContinuous = settings.pageMode === 'scrollContinuous'
 
@@ -298,15 +323,15 @@ export default function Reader() {
   // 测量容器与 page-sheet 完全同构：同样的 --reader-pad-*、同样的 article 包裹、同样的字体；
   // 因此 scrollHeight 超过可用高度即判定越界，正文不可能越过底部页码栏（红线）。
   useLayoutEffect(() => {
-    if (!data?.content) { setPages([]); return }
-    if (isScrollMode) { setPages([data.content]); return }
+    if (!highlightedContent) { setPages([]); return }
+    if (isScrollMode) { setPages([highlightedContent]); return }
     const measure = measureRef.current
     if (!measure || !viewport.h) return
     // 在测量容器里放一个与正文完全一致的 article，保证 p 的缩进/段距/首行样式一致。
     let box = measure.querySelector('article')
     if (!box) { measure.innerHTML = '<article class="article"></article>'; box = measure.firstElementChild as HTMLElement }
     const article = box as HTMLElement
-    const doc = new DOMParser().parseFromString(data.content, 'text/html')
+    const doc = new DOMParser().parseFromString(highlightedContent, 'text/html')
     const rawBlocks: string[] = []
     Array.from(doc.body.children).forEach((el, i) => {
       const isTitle = /^第[0-9零一二三四五六七八九十百千万两]+[章节回卷部]/.test((el.textContent || '').trim())
@@ -333,7 +358,7 @@ export default function Reader() {
       currentParts.push(block)
     }
     if (currentParts.length) result.push(currentParts.join(''))
-    if (!result.length) result.push(data.content)
+    if (!result.length) result.push(highlightedContent)
     article.innerHTML = ''
     setPages(result)
     if (pendingPageRef.current !== null) {
@@ -347,7 +372,7 @@ export default function Reader() {
     } else {
       setPage(p => Math.min(p, result.length - 1))
     }
-  }, [data, viewport.h, viewport.w, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, bookUrl, idx])
+  }, [highlightedContent, viewport.h, viewport.w, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, bookUrl, idx])
 
   // 上下滑动(连续)：把下一章正文拼到当前章后面，滚动到底即可连续阅读。
   const [continuousHtml, setContinuousHtml] = useState('')
@@ -368,13 +393,17 @@ export default function Reader() {
   }, [isContinuous, data, idx, chapters, isLocal, sourceId])
 
   const displayPages = useMemo(
-    () => (isScrollMode ? (data ? [data.content + (isContinuous ? continuousHtml : '')] : []) : pages),
-    [isScrollMode, isContinuous, continuousHtml, data, pages]
+    () => (isScrollMode ? (highlightedContent ? [highlightedContent + (isContinuous ? continuousHtml : '')] : []) : pages),
+    [isScrollMode, isContinuous, continuousHtml, highlightedContent, pages]
   )
   const pageCount = displayPages.length
 
   const go = useCallback((next: number, atEnd = false) => {
     if (next < 0 || next >= chapters.length) return
+    // 翻章时停止当前章朗读，避免语音内容与章节脱节。
+    try { window.speechSynthesis?.cancel() } catch { /* ignore */ }
+    speechRef.current = null
+    setTts(t => ({ ...t, speaking: false }))
     pendingPageRef.current = atEnd ? 'end' : 0
     setIdx(next)
     setData(null)
@@ -382,6 +411,132 @@ export default function Reader() {
     pageRef.current = 0
     setPage(0)
   }, [chapters.length])
+
+  // ===== 阅读计时 =====
+  const flushReadingTime = useCallback(() => {
+    const secs = Math.floor(elapsedRef.current)
+    if (secs > 0) {
+      addReadingTime(bookUrl, bookName || '未命名', secs)
+      elapsedRef.current -= secs
+    }
+    lastTickRef.current = Date.now()
+  }, [bookUrl, bookName])
+
+  useEffect(() => {
+    if (!bookUrl) return
+    lastTickRef.current = Date.now()
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') { lastTickRef.current = Date.now(); return }
+      const now = Date.now()
+      elapsedRef.current += Math.min(60, (now - lastTickRef.current) / 1000)
+      lastTickRef.current = now
+      if (elapsedRef.current >= 15) flushReadingTime()
+    }, 1000)
+    const onHide = () => { if (document.visibilityState === 'hidden') flushReadingTime() }
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onHide)
+      flushReadingTime()
+      try { window.speechSynthesis?.cancel() } catch { /* ignore */ }
+      if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current)
+    }
+  }, [bookUrl, flushReadingTime])
+
+  // 章节切换时刷新本章笔记
+  useEffect(() => {
+    setNotes(bookUrl ? getChapterNotes(bookUrl, targetUrl) : [])
+    setPendingText('')
+    setNoteDraft('')
+    setNoteEditing(false)
+  }, [bookUrl, targetUrl])
+
+  // ===== TTS 听书 =====
+  function stopTts() {
+    try { window.speechSynthesis?.cancel() } catch { /* ignore */ }
+    speechRef.current = null
+    if (sleepTimerRef.current) { window.clearTimeout(sleepTimerRef.current); sleepTimerRef.current = null }
+    setTts(t => ({ ...t, speaking: false }))
+  }
+
+  function startTts() {
+    const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined
+    if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
+      showToast('当前设备不支持语音朗读')
+      return
+    }
+    const raw = data?.content || ''
+    const text = new DOMParser().parseFromString(raw, 'text/html').body.textContent?.replace(/\s+/g, ' ').trim() || ''
+    if (!text) { showToast('本页暂无可朗读内容'); return }
+    try { synth.cancel() } catch { /* ignore */ }
+    const utter = new SpeechSynthesisUtterance(text.slice(0, 20000))
+    utter.lang = 'zh-CN'
+    utter.rate = tts.rate
+    utter.onend = () => { speechRef.current = null; setTts(t => ({ ...t, speaking: false })) }
+    utter.onerror = () => { speechRef.current = null; setTts(t => ({ ...t, speaking: false })) }
+    speechRef.current = utter
+    synth.speak(utter)
+    setTts(t => ({ ...t, speaking: true }))
+    if (tts.minutes > 0) {
+      if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current)
+      sleepTimerRef.current = window.setTimeout(() => { stopTts(); showToast(`已朗读 ${tts.minutes} 分钟，定时关闭`) }, tts.minutes * 60 * 1000)
+    }
+  }
+
+  // ===== 划线笔记 =====
+  function captureSelection() {
+    const sel = window.getSelection()
+    const text = sel?.toString().trim() || ''
+    if (!text || text.length < 2 || text.length > 300) { setPendingText(''); return }
+    setPendingText(text)
+    setNoteDraft('')
+  }
+
+  function saveNote(color: NoteColor, withComment = false) {
+    if (!pendingText) return
+    setNotes(addNote({
+      bookUrl,
+      bookName: bookName || '未命名',
+      chapterUrl: targetUrl,
+      chapterName: current?.chapterName || data?.title || '正文',
+      text: pendingText,
+      comment: withComment ? noteDraft.trim() : '',
+      color
+    }))
+    setPendingText('')
+    setNoteDraft('')
+    setNoteEditing(false)
+    window.getSelection()?.removeAllRanges()
+    showToast(withComment ? '笔记已保存' : '划线已保存')
+  }
+
+  function decorateContent(html: string, chapterNotes: Note[]): string {
+    if (!chapterNotes.length) return html
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    // 按文本出现顺序包裹，长句优先，避免短句先替换导致长句无法匹配。
+    const sorted = [...chapterNotes].filter(n => n.text).sort((a, b) => b.text.length - a.text.length)
+    for (const note of sorted) {
+      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+      let node: Node | null = walker.nextNode()
+      let done = false
+      while (node && !done) {
+        const value = node.nodeValue || ''
+        const at = value.indexOf(note.text)
+        if (at < 0) { node = walker.nextNode(); continue }
+        const frag = doc.createDocumentFragment()
+        if (at > 0) frag.appendChild(doc.createTextNode(value.slice(0, at)))
+        const mark = doc.createElement('mark')
+        mark.className = 'note-mark note-' + note.color
+        mark.setAttribute('data-note-id', note.id)
+        mark.textContent = note.text
+        frag.appendChild(mark)
+        if (at + note.text.length < value.length) frag.appendChild(doc.createTextNode(value.slice(at + note.text.length)))
+        node.parentNode?.replaceChild(frag, node)
+        done = true
+      }
+    }
+    return doc.body.innerHTML
+  }
 
   // 换源：按书名并发搜索全部启用书源，实时收集各源的同名书。
   // 复用搜索页的 searchWithProgress，来源标记与多源搜索一致。
@@ -674,7 +829,7 @@ export default function Reader() {
               }}
             >
               <div className="page-sheet">
-                <article className="article" dangerouslySetInnerHTML={{ __html: html }} />
+                <article className="article" onMouseUp={captureSelection} onTouchEnd={captureSelection} dangerouslySetInnerHTML={{ __html: html }} />
               </div>
             </div>
           )
@@ -709,11 +864,36 @@ export default function Reader() {
 
       {toast && <div className="reader-toast" role="status">{toast}</div>}
 
+      {pendingText && (
+        <div className="note-pop" onClick={e => e.stopPropagation()}>
+          <div className="note-pop-quote">{pendingText.slice(0, 60)}{pendingText.length > 60 ? '…' : ''}</div>
+          <div className="note-pop-colors">
+            {(['yellow', 'green', 'blue', 'pink'] as NoteColor[]).map(c => (
+              <button key={c} className={'note-dot note-' + c} aria-label={'划线 ' + c} onClick={() => saveNote(c)} />
+            ))}
+            <button className="note-pop-comment" onClick={() => setNoteEditing(true)}>写想法</button>
+          </div>
+          {noteEditing && (
+            <div className="note-pop-editor">
+              <input value={noteDraft} onChange={e => setNoteDraft(e.target.value)} placeholder="写下你的想法…" autoFocus />
+              <button onClick={() => saveNote(noteColor, true)}>保存</button>
+            </div>
+          )}
+          <button className="note-pop-close" onClick={() => { setPendingText(''); setNoteEditing(false); window.getSelection()?.removeAllRanges() }}>取消</button>
+        </div>
+      )}
+
       {chrome && (
         <div className="reader-chrome" onClick={e => e.stopPropagation()}>
-          <div className="chrome-grid chrome-grid-7">
+          <div className="chrome-grid chrome-grid-9">
             <button className={panel === 'toc' ? 'on' : ''} onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>
               <i className="ci">☰</i><span>目录</span>
+            </button>
+            <button className={panel === 'tts' || tts.speaking ? 'on' : ''} onClick={() => { setPanel(panel === 'tts' ? 'none' : 'tts'); setPendingText('') }}>
+              <i className="ci">♪</i><span>听书</span>
+            </button>
+            <button className={panel === 'notes' ? 'on' : ''} onClick={() => { setPanel(panel === 'notes' ? 'none' : 'notes'); setPendingText('') }}>
+              <i className="ci">✎</i><span>笔记</span>
             </button>
             <button onClick={toggleDayNight}>
               <i className="ci">{settings.theme === 'night' ? '☀' : '☾'}</i><span>{settings.theme === 'night' ? '白天' : '夜间'}</span>
@@ -734,6 +914,61 @@ export default function Reader() {
               <i className="ci">☼</i><span>亮度</span>
             </button>
           </div>
+
+          {panel === 'tts' && (
+            <div className="reader-panel settings-panel tts-panel">
+              <div className="panel-head">听书 <span className="muted">朗读当前章节</span></div>
+              <div className="set-line">
+                <span>播放</span>
+                <button className="btn primary" onClick={() => tts.speaking ? stopTts() : startTts()}>{tts.speaking ? '暂停' : '开始朗读'}</button>
+              </div>
+              <div className="set-line">
+                <span>语速</span>
+                <div className="preset-row">
+                  {[0.75, 1, 1.25, 1.5, 2].map(r => (
+                    <button key={r} className={tts.rate === r ? 'on' : ''} onClick={() => {
+                      if (tts.speaking) { stopTts(); setTts(t => ({ ...t, rate: r })); window.setTimeout(() => startTts(), 60) }
+                      else setTts(t => ({ ...t, rate: r }))
+                    }}>{r}×</button>
+                  ))}
+                </div>
+              </div>
+              <div className="set-line">
+                <span>定时</span>
+                <div className="preset-row">
+                  {[0, 15, 30, 60].map(m => (
+                    <button key={m} className={tts.minutes === m ? 'on' : ''} onClick={() => {
+                      setTts(t => ({ ...t, minutes: m }))
+                      if (sleepTimerRef.current) { window.clearTimeout(sleepTimerRef.current); sleepTimerRef.current = null }
+                      if (m > 0 && tts.speaking) sleepTimerRef.current = window.setTimeout(() => { stopTts(); showToast(`已朗读 ${m} 分钟，定时关闭`) }, m * 60 * 1000)
+                    }}>{m === 0 ? '关闭' : m + '分'}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="font-source-note">使用系统内置语音，无需联网；翻章时自动停止，需重新点开始朗读。</div>
+            </div>
+          )}
+
+          {panel === 'notes' && (
+            <div className="reader-panel notes-panel">
+              <div className="panel-head">本章笔记 <span className="muted">共 {notes.length} 条</span></div>
+              {notes.length === 0 ? (
+                <div className="empty small"><p>尚无笔记</p><span>长按正文选中文字即可划线或写想法</span></div>
+              ) : notes.map(n => (
+                <div className="note-row" key={n.id}>
+                  <div className={'note-quote note-' + n.color}>{n.text}</div>
+                  {n.comment && <div className="note-comment">{n.comment}</div>}
+                  <div className="note-actions">
+                    <button onClick={() => {
+                      const next = window.prompt('编辑想法', n.comment)
+                      if (next !== null) setNotes(updateNote(n.id, { comment: next.trim() }))
+                    }}>写想法</button>
+                    <button onClick={() => setNotes(removeNote(n.id))}>删除</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {panel === 'toc' && (
             <div className="reader-panel" ref={tocRef}>

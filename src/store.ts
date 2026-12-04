@@ -32,6 +32,8 @@ const SOURCES_KEY = 'zyyue.sources.v1'
 const SEARCH_HISTORY_KEY = 'zyyue.searchHistory.v1'
 const READ_HISTORY_KEY = 'zyyue.readHistory.v1'
 const DISCOVER_SOURCE_KEY = 'zyyue.discoverSource.v1'
+const READ_STATS_KEY = 'zyyue.readStats.v1'
+const NOTES_KEY = 'zyyue.notes.v1'
 
 // 爱阅记同款九种翻页模式：仿真 / 上下滑动(分章) / 上下滑动(连续) /
 // 左右覆盖 / 左右平移 / 上下覆盖 / 上下平移 / 渐进淡出 / 无动画。
@@ -360,4 +362,93 @@ export function clearCache(): number {
     localStorage.removeItem(full)
   })
   return count
+}
+
+// ===== 阅读统计 =====
+// 按天与按书聚合，只存汇总值不存明细，避免长期使用撑爆 localStorage。
+export interface ReadStats {
+  // YYYY-MM-DD -> 当日阅读秒数
+  days: Record<string, number>
+  // bookUrl -> 累计阅读秒数
+  books: Record<string, number>
+  // bookUrl -> 书名（统计页展示用）
+  bookNames: Record<string, string>
+  totalSeconds: number
+  // 最近一次写入时间，阅读器据此决定是否需要落盘
+  updatedAt: number
+}
+
+export function loadReadStats(): ReadStats {
+  return readJSON<ReadStats>(READ_STATS_KEY, { days: {}, books: {}, bookNames: {}, totalSeconds: 0, updatedAt: 0 })
+}
+
+export function addReadingTime(bookUrl: string, bookName: string, seconds: number): void {
+  if (!bookUrl || !Number.isFinite(seconds) || seconds <= 0) return
+  const s = loadReadStats()
+  const d = new Date()
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  s.days[day] = (s.days[day] || 0) + seconds
+  s.books[bookUrl] = (s.books[bookUrl] || 0) + seconds
+  if (bookName) s.bookNames[bookUrl] = bookName
+  s.totalSeconds += seconds
+  s.updatedAt = Date.now()
+  // 只保留最近 400 天，防止长期累积过大
+  const keys = Object.keys(s.days).sort()
+  if (keys.length > 400) keys.slice(0, keys.length - 400).forEach(k => { delete s.days[k] })
+  try { localStorage.setItem(READ_STATS_KEY, JSON.stringify(s)) } catch { /* ignore */ }
+}
+
+export function clearReadStats(): void {
+  try { localStorage.removeItem(READ_STATS_KEY) } catch { /* ignore */ }
+}
+
+// ===== 划线笔记 =====
+export type NoteColor = 'yellow' | 'green' | 'blue' | 'pink'
+
+export interface Note {
+  id: string
+  bookUrl: string
+  bookName: string
+  chapterUrl: string
+  chapterName: string
+  // 选中的正文（用于高亮匹配与笔记详情展示）
+  text: string
+  // 用户想法，可为空（纯划线）
+  comment: string
+  color: NoteColor
+  createdAt: number
+}
+
+export function loadNotes(): Note[] {
+  return readArray<Note>(NOTES_KEY)
+}
+
+export function saveNotes(notes: Note[]): void {
+  try { localStorage.setItem(NOTES_KEY, JSON.stringify(notes.slice(0, 500))) } catch { /* ignore */ }
+}
+
+export function addNote(note: Omit<Note, 'id' | 'createdAt'>): Note[] {
+  const notes: Note[] = [{
+    ...note,
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    createdAt: Date.now()
+  }, ...loadNotes()]
+  saveNotes(notes)
+  return notes
+}
+
+export function updateNote(id: string, patch: Partial<Note>): Note[] {
+  const notes = loadNotes().map(n => n.id === id ? { ...n, ...patch } : n)
+  saveNotes(notes)
+  return notes
+}
+
+export function removeNote(id: string): Note[] {
+  const notes = loadNotes().filter(n => n.id !== id)
+  saveNotes(notes)
+  return notes
+}
+
+export function getChapterNotes(bookUrl: string, chapterUrl: string): Note[] {
+  return loadNotes().filter(n => n.bookUrl === bookUrl && n.chapterUrl === chapterUrl)
 }

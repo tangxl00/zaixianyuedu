@@ -649,6 +649,73 @@ button { cursor: pointer; }
 .sm-dialog-actions .btn { flex: 1; min-width: 0; padding: 9px 3px; }
 .sm-tip { margin-top: 10px; font-size: 11px; color: var(--muted); line-height: 1.5; }
 
+/* 阅读器：听书 / 笔记 / 划线高亮 */
+.chrome-grid-9 { grid-template-columns: repeat(9, 1fr); }
+.tts-panel .set-line, .notes-panel .set-line { gap: 8px; }
+.tts-panel .btn.primary { padding: 6px 14px; font-size: 12px; }
+.note-mark { background: rgba(255,214,0,.42); color: inherit; border-radius: 2px; padding: 0 1px; }
+.note-mark.note-yellow { background: rgba(255,214,0,.42); }
+.note-mark.note-green { background: rgba(94,194,132,.36); }
+.note-mark.note-blue { background: rgba(94,168,255,.36); }
+.note-mark.note-pink { background: rgba(255,128,168,.36); }
+.note-pop {
+  position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); z-index: 90;
+  width: min(92vw, 420px); background: rgba(34,34,36,.97); color: #e8e8ea;
+  border-radius: 12px; padding: 10px 12px; box-shadow: 0 6px 24px rgba(0,0,0,.32);
+}
+.note-pop-quote { font-size: 12px; line-height: 1.5; opacity: .85; max-height: 60px; overflow: hidden; margin-bottom: 8px; }
+.note-pop-colors { display: flex; align-items: center; gap: 10px; }
+.note-dot { width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgba(255,255,255,.4); background: #ffd600; }
+.note-dot.note-green { background: #5ec284; }
+.note-dot.note-blue { background: #5ea8ff; }
+.note-dot.note-pink { background: #ff80a8; }
+.note-pop-comment { margin-left: auto; border: 1px solid rgba(255,255,255,.35); background: transparent; color: inherit; border-radius: 6px; padding: 5px 10px; font-size: 12px; }
+.note-pop-editor { display: flex; gap: 6px; margin-top: 8px; }
+.note-pop-editor input { flex: 1; min-width: 0; border: 1px solid rgba(255,255,255,.3); border-radius: 6px; background: rgba(255,255,255,.08); color: #fff; padding: 6px 8px; font-size: 12px; outline: none; }
+.note-pop-editor button { border: 0; border-radius: 6px; background: #5ec2ff; color: #10212e; padding: 6px 12px; font-size: 12px; }
+.note-pop-close { display: block; margin: 8px 0 0 auto; border: 0; background: transparent; color: rgba(255,255,255,.6); font-size: 11px; }
+.note-row { padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,.1); }
+.note-quote, .note-card-quote { font-size: 13px; line-height: 1.6; border-left: 3px solid #ffd600; padding-left: 8px; }
+.note-quote.note-green, .note-card-quote.note-green { border-left-color: #5ec284; }
+.note-quote.note-blue, .note-card-quote.note-blue { border-left-color: #5ea8ff; }
+.note-quote.note-pink, .note-card-quote.note-pink { border-left-color: #ff80a8; }
+.note-comment, .note-card-comment { font-size: 12px; margin-top: 6px; opacity: .8; }
+.note-actions { display: flex; gap: 12px; margin-top: 6px; }
+.note-actions button { border: 0; background: transparent; color: #5ec2ff; font-size: 12px; padding: 2px 0; }
+
+/* 阅读统计与笔记管理 */
+.stats-hero { background: var(--surface); border-radius: 12px; margin-bottom: 10px; padding: 18px 16px; text-align: center; }
+.stats-hero-label { font-size: 12px; color: var(--muted); }
+.stats-hero-value { font-size: 28px; font-weight: 600; color: var(--text); margin: 6px 0; }
+.stats-hero-sub { font-size: 11px; color: var(--muted); }
+.stats-group { background: var(--surface); border-radius: 12px; margin-bottom: 10px; padding: 4px 14px 14px; }
+.stats-bars { display: flex; align-items: flex-end; gap: 4px; height: 110px; }
+.stats-bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; }
+.stats-bar-track { flex: 1; width: 100%; display: flex; align-items: flex-end; }
+.stats-bar-fill { width: 100%; background: var(--line); border-radius: 3px 3px 0 0; }
+.stats-bar-fill.active { background: var(--accent); }
+.stats-bar-label { font-size: 10px; color: var(--muted); margin-top: 4px; }
+.stats-year-summary { display: flex; gap: 8px; margin: 6px 0 12px; }
+.stats-year-summary > div { flex: 1; background: var(--bg); border-radius: 8px; padding: 10px 4px; text-align: center; }
+.stats-year-summary b { display: block; font-size: 15px; color: var(--text); }
+.stats-year-summary span { font-size: 10px; color: var(--muted); }
+.stats-months { display: flex; align-items: flex-end; gap: 3px; height: 72px; }
+.stats-month { flex: 1; height: 100%; display: flex; flex-direction: column; align-items: center; }
+.stats-month-track { flex: 1; width: 100%; display: flex; align-items: flex-end; }
+.stats-month-fill { width: 100%; background: var(--accent); border-radius: 2px 2px 0 0; }
+.stats-month span { font-size: 9px; color: var(--muted); margin-top: 3px; }
+.stats-book-row { width: 100%; display: flex; align-items: center; gap: 10px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--text); padding: 10px 2px; font-size: 13px; text-align: left; }
+.stats-rank { width: 20px; color: var(--muted); font-size: 12px; }
+.stats-book-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stats-book-time { font-size: 11px; color: var(--muted); }
+.notes-groups { padding-bottom: 10px; }
+.notes-group { margin-bottom: 12px; }
+.notes-group-head { display: flex; justify-content: space-between; padding: 10px 14px 6px; font-size: 13px; color: var(--text); }
+.note-card { background: var(--surface); border-radius: 10px; margin: 0 10px 8px; padding: 10px 12px; }
+.note-card-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; font-size: 10px; color: var(--muted); }
+.note-card-actions { display: flex; gap: 8px; flex: 0 0 auto; }
+.note-card-actions button { border: 0; background: transparent; color: var(--accent); font-size: 11px; padding: 2px; }
+
 @media (min-width: 700px) {
   .main { max-width: 720px; margin: 0 auto; }
   .tabbar { max-width: 720px; left: 50%; transform: translateX(-50%); border-radius: 14px 14px 0 0; }

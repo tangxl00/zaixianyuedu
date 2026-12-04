@@ -7,8 +7,8 @@ import {
   type ReleaseInfo
 } from '../update'
 import {
-  clearCache, clearReadHistory, loadReadHistory, loadSettings,
-  saveSettings, type ReadRecord
+  clearCache, clearReadHistory, loadNotes, loadReadHistory, loadReadStats,
+  loadSettings, saveSettings, type ReadRecord
 } from '../store'
 
 export default function Mine() {
@@ -77,6 +77,12 @@ export default function Mine() {
         <div className="group-title">阅读</div>
         <button className="mine-row" onClick={() => nav('/history')}>
           <span className="row-ico">◷</span><span>阅读记录</span><span className="row-count">{records.length}</span><span className="row-arrow">›</span>
+        </button>
+        <button className="mine-row" onClick={() => nav('/stats')}>
+          <span className="row-ico">▥</span><span>阅读统计</span><span className="row-count">{loadReadStats().totalSeconds > 0 ? Math.floor(loadReadStats().totalSeconds / 3600) + '小时' : '暂无数据'}</span><span className="row-arrow">›</span>
+        </button>
+        <button className="mine-row" onClick={() => nav('/notes')}>
+          <span className="row-ico">✎</span><span>我的笔记</span><span className="row-count">{loadNotes().length} 条</span><span className="row-arrow">›</span>
         </button>
       </div>
 

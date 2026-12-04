@@ -10,6 +10,8 @@ import Detail from './pages/Detail'
 import Reader from './pages/Reader'
 import ReadingHistory from './pages/ReadingHistory'
 import SourceManage from './pages/SourceManage'
+import Stats from './pages/Stats'
+import Notes from './pages/Notes'
 
 function TabBar() {
   return (
@@ -36,7 +38,7 @@ function BackArrow() {
   const location = useLocation()
   const p = location.pathname
   // 阅读页返回箭头内置于顶部菜单，随菜单显隐，这里不再渲染。
-  const show = p.startsWith('/book') || p.startsWith('/search') || p.startsWith('/history') || p.startsWith('/sources')
+  const show = p.startsWith('/book') || p.startsWith('/search') || p.startsWith('/history') || p.startsWith('/sources') || p.startsWith('/stats') || p.startsWith('/notes')
   if (!show) return null
   const onBack = () => nav(-1)
   return (
@@ -86,6 +88,8 @@ export default function App() {
           <Route path="/book" element={<Detail />} />
           <Route path="/read" element={<Reader />} />
           <Route path="/history" element={<ReadingHistory />} />
+          <Route path="/stats" element={<Stats />} />
+          <Route path="/notes" element={<Notes />} />
           <Route path="/sources" element={<SourceManage />} />
         </Routes>
       </main>
