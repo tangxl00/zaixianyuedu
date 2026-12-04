@@ -155,10 +155,21 @@ export default function Reader() {
   const [settings, setSettings] = useState<Settings>(() => loadSettings())
   const [chrome, setChrome] = useState(false)
   const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout' | 'flip' | 'brightness' | 'source' | 'tts' | 'notes'>('none')
-  // 听书：Web Speech API 朗读当前章正文；倍速与定时关闭在本地状态维护。
-  const [tts, setTts] = useState<{ speaking: boolean; rate: number; minutes: number }>({ speaking: false, rate: 1, minutes: 0 })
+  // 听书：Web Speech API 逐段朗读；倍速、定时、音色、起点在本地状态维护。
+  const [tts, setTts] = useState<{ speaking: boolean; rate: number; minutes: number; scope: 'chapter' | 'page'; voice: string }>(() => {
+    let voice = ''
+    try { voice = localStorage.getItem('zyyue.ttsVoice.v1') || '' } catch { /* ignore */ }
+    return { speaking: false, rate: 1, minutes: 0, scope: 'chapter', voice }
+  })
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
+  const [ttsActiveIdx, setTtsActiveIdx] = useState(-1)
   const speechRef = useRef<SpeechSynthesisUtterance | null>(null)
   const sleepTimerRef = useRef<number | null>(null)
+  const ttsQueueRef = useRef<{ text: string; page: number; idx: number }[]>([])
+  const ttsPosRef = useRef(0)
+  const ttsTokenRef = useRef(0)
+  const ttsRateRef = useRef(tts.rate)
+  const ttsVoiceRef = useRef(tts.voice)
   // 划线笔记：本章笔记随章节切换刷新；选区浮条在用户长按/选中文字后出现。
   const [notes, setNotes] = useState<Note[]>([])
   const [pendingText, setPendingText] = useState('')
@@ -443,44 +454,119 @@ export default function Reader() {
     }
   }, [bookUrl, flushReadingTime])
 
-  // 章节切换时刷新本章笔记
+  // 章节切换时刷新本章笔记，并停止上一章朗读
   useEffect(() => {
     setNotes(bookUrl ? getChapterNotes(bookUrl, targetUrl) : [])
     setPendingText('')
     setNoteDraft('')
     setNoteEditing(false)
+    ttsTokenRef.current += 1
+    ttsQueueRef.current = []
+    ttsPosRef.current = 0
+    setTtsActiveIdx(-1)
+    setTts(t => ({ ...t, speaking: false }))
   }, [bookUrl, targetUrl])
 
+  // 音色：取系统已安装的朗读语音，中文优先；移动端 WebView 离线可用。
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
+    const load = () => {
+      const all = window.speechSynthesis.getVoices() || []
+      const zh = all.filter(v => /^zh/i.test(v.lang) || /Chinese|中文|普通话|Mandarin/i.test(v.name))
+      setVoices(zh.length ? zh : all)
+    }
+    load()
+    window.speechSynthesis.addEventListener?.('voiceschanged', load)
+    return () => window.speechSynthesis.removeEventListener?.('voiceschanged', load)
+  }, [])
+
   // ===== TTS 听书 =====
-  function stopTts() {
+  // 朗读单元 = 分页后的每个 <p>。逐段朗读才能把高亮精确落到"听到的段落"。
+  function buildTtsQueue(scope: 'chapter' | 'page') {
+    const q: { text: string; page: number; idx: number }[] = []
+    const from = scope === 'page' ? pageRef.current : 0
+    for (let pi = from; pi < pages.length; pi++) {
+      const doc = new DOMParser().parseFromString(pages[pi] || '', 'text/html')
+      const ps = Array.from(doc.body.querySelectorAll('p'))
+      ps.forEach((p, idx) => {
+        const text = (p.textContent || '').replace(/\s+/g, ' ').trim()
+        if (text) q.push({ text, page: pi, idx })
+      })
+    }
+    return q
+  }
+
+  function stopTts(keepQueue = false) {
+    ttsTokenRef.current += 1
     try { window.speechSynthesis?.cancel() } catch { /* ignore */ }
     speechRef.current = null
     if (sleepTimerRef.current) { window.clearTimeout(sleepTimerRef.current); sleepTimerRef.current = null }
+    if (!keepQueue) { ttsQueueRef.current = []; ttsPosRef.current = 0; setTtsActiveIdx(-1) }
     setTts(t => ({ ...t, speaking: false }))
   }
 
-  function startTts() {
+  function speakAt(pos: number, token: number) {
+    if (token !== ttsTokenRef.current) return
+    const q = ttsQueueRef.current
+    if (pos >= q.length) { stopTts(); showToast('本章朗读完毕'); return }
+    const item = q[pos]
+    ttsPosRef.current = pos
+    if (item.page !== pageRef.current) {
+      pageRef.current = item.page
+      setPage(item.page)
+      if (bookUrl && chapters[idx]) updateProgress(bookUrl, chapters[idx], chapterPercent(idx), item.page)
+    }
+    setTtsActiveIdx(pos)
+    const synth = window.speechSynthesis
+    const utter = new SpeechSynthesisUtterance(item.text.slice(0, 20000))
+    utter.lang = 'zh-CN'
+    utter.rate = ttsRateRef.current
+    const chosen = voices.find(v => v.voiceURI === ttsVoiceRef.current)
+    if (chosen) utter.voice = chosen
+    utter.onend = () => { if (token === ttsTokenRef.current) speakAt(pos + 1, token) }
+    utter.onerror = (ev) => {
+      if (token !== ttsTokenRef.current) return
+      const err = (ev as SpeechSynthesisErrorEvent).error
+      if (err === 'interrupted' || err === 'canceled') return
+      speakAt(pos + 1, token)
+    }
+    speechRef.current = utter
+    synth.speak(utter)
+  }
+
+  function startTts(scopeArg?: 'chapter' | 'page') {
     const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined
     if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
       showToast('当前设备不支持语音朗读')
       return
     }
-    const raw = data?.content || ''
-    const text = new DOMParser().parseFromString(raw, 'text/html').body.textContent?.replace(/\s+/g, ' ').trim() || ''
-    if (!text) { showToast('本页暂无可朗读内容'); return }
-    try { synth.cancel() } catch { /* ignore */ }
-    const utter = new SpeechSynthesisUtterance(text.slice(0, 20000))
-    utter.lang = 'zh-CN'
-    utter.rate = tts.rate
-    utter.onend = () => { speechRef.current = null; setTts(t => ({ ...t, speaking: false })) }
-    utter.onerror = () => { speechRef.current = null; setTts(t => ({ ...t, speaking: false })) }
-    speechRef.current = utter
-    synth.speak(utter)
-    setTts(t => ({ ...t, speaking: true }))
+    const scope = scopeArg || tts.scope
+    if (scopeArg || !ttsQueueRef.current.length) {
+      const q = buildTtsQueue(scope)
+      if (!q.length) { showToast('本页暂无可朗读内容'); return }
+      try { synth.cancel() } catch { /* ignore */ }
+      ttsQueueRef.current = q
+      ttsPosRef.current = 0
+    }
+    setTts(t => ({ ...t, speaking: true, scope }))
+    const token = ++ttsTokenRef.current
+    speakAt(ttsPosRef.current, token)
     if (tts.minutes > 0) {
       if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current)
       sleepTimerRef.current = window.setTimeout(() => { stopTts(); showToast(`已朗读 ${tts.minutes} 分钟，定时关闭`) }, tts.minutes * 60 * 1000)
     }
+  }
+
+  // 当前朗读段落加高亮 class，其余段落保持原样。
+  function decorateTtsHtml(html: string, pageIdx: number): string {
+    if (ttsActiveIdx < 0) return html
+    const item = ttsQueueRef.current[ttsActiveIdx]
+    if (!item || item.page !== pageIdx) return html
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    const p = doc.body.querySelectorAll('p')[item.idx]
+    if (!p) return html
+    p.classList.add('tts-active')
+    return doc.body.innerHTML
   }
 
   // ===== 划线笔记 =====
@@ -854,7 +940,7 @@ export default function Reader() {
               }}
             >
               <div className="page-sheet">
-                <article className="article" onMouseUp={captureSelection} onTouchEnd={captureSelection} dangerouslySetInnerHTML={{ __html: html }} />
+                <article className="article" onMouseUp={captureSelection} onTouchEnd={captureSelection} dangerouslySetInnerHTML={{ __html: decorateTtsHtml(html, i) }} />
               </div>
             </div>
           )
@@ -942,17 +1028,44 @@ export default function Reader() {
 
           {panel === 'tts' && (
             <div className="reader-panel settings-panel tts-panel">
-              <div className="panel-head">听书 <span className="muted">朗读当前章节</span></div>
+              <div className="panel-head">听书 <span className="muted">逐段朗读，当前段落高亮</span></div>
               <div className="set-line">
                 <span>播放</span>
                 <button className="btn primary" onClick={() => tts.speaking ? stopTts() : startTts()}>{tts.speaking ? '暂停' : '开始朗读'}</button>
+              </div>
+              <div className="set-line">
+                <span>起点</span>
+                <div className="preset-row">
+                  {([['chapter', '本章开头'], ['page', '本页开头']] as const).map(([scope, label]) => (
+                    <button key={scope} className={tts.scope === scope ? 'on' : ''} onClick={() => {
+                      stopTts()
+                      setTts(t => ({ ...t, scope }))
+                      window.setTimeout(() => startTts(scope), 60)
+                    }}>{label}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="set-line">
+                <span>音色</span>
+                <div className="preset-row voice-row">
+                  {voices.length === 0 && <span className="muted small">系统未提供可选语音，将用默认音色</span>}
+                  {voices.map((v, vi) => (
+                    <button key={v.voiceURI + '-' + vi} className={(tts.voice || voices[0]?.voiceURI) === v.voiceURI ? 'on' : ''} title={v.name} onClick={() => {
+                      ttsVoiceRef.current = v.voiceURI
+                      setTts(t => ({ ...t, voice: v.voiceURI }))
+                      try { localStorage.setItem('zyyue.ttsVoice.v1', v.voiceURI) } catch { /* ignore */ }
+                      if (tts.speaking) { stopTts(true); window.setTimeout(() => startTts(), 60) }
+                    }}>{v.name.replace(/^Microsoft\s+/i, '').slice(0, 12)}</button>
+                  ))}
+                </div>
               </div>
               <div className="set-line">
                 <span>语速</span>
                 <div className="preset-row">
                   {[0.75, 1, 1.25, 1.5, 2].map(r => (
                     <button key={r} className={tts.rate === r ? 'on' : ''} onClick={() => {
-                      if (tts.speaking) { stopTts(); setTts(t => ({ ...t, rate: r })); window.setTimeout(() => startTts(), 60) }
+                      ttsRateRef.current = r
+                      if (tts.speaking) { stopTts(true); setTts(t => ({ ...t, rate: r })); window.setTimeout(() => startTts(), 60) }
                       else setTts(t => ({ ...t, rate: r }))
                     }}>{r}×</button>
                   ))}
@@ -970,7 +1083,7 @@ export default function Reader() {
                   ))}
                 </div>
               </div>
-              <div className="font-source-note">使用系统内置语音，无需联网；翻章时自动停止，需重新点开始朗读。</div>
+              <div className="font-source-note">音色取系统已安装语音，离线可用；朗读时当前段落底部加深，跨页自动跟随。切章自动停止。</div>
             </div>
           )}
 

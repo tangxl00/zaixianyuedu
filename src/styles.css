@@ -404,9 +404,19 @@ button { cursor: pointer; }
   word-break: break-word;
   max-height: 100%;
   overflow: hidden;
+  /* 长按正文只走 App 自己的划线笔记面板，不弹 iOS 系统 Copy/Look Up/Translate 气泡。
+     仅关 callout，保留 user-select 与 getSelection，划线笔记不受影响。 */
+  -webkit-touch-callout: none;
+  touch-callout: none;
   /* 爱阅记「常规」版式：标题居中加粗、正文两端对齐、段首缩进两字、段距 0.62em */
   text-align: justify;
   text-justify: inter-ideograph;
+}
+/* 听书高亮：当前朗读段落底部加深色块，随朗读进度逐段移动 */
+.article p.tts-active {
+  background: linear-gradient(transparent 58%, rgba(255, 188, 32, .48) 58%);
+  border-radius: 2px;
+  box-shadow: inset 0 -2px 0 rgba(214, 132, 0, .55);
 }
 .article p {
   margin: 0 0 var(--reader-para-gap, .62em); text-indent: 2em;
@@ -653,6 +663,8 @@ button { cursor: pointer; }
 .chrome-grid-9 { grid-template-columns: repeat(9, 1fr); }
 .tts-panel .set-line, .notes-panel .set-line { gap: 8px; }
 .tts-panel .btn.primary { padding: 6px 14px; font-size: 12px; }
+.tts-panel .voice-row { flex-wrap: wrap; max-height: 62px; overflow-y: auto; }
+.tts-panel .voice-row button { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-mark { background: rgba(255,214,0,.42); color: inherit; border-radius: 2px; padding: 0 1px; }
 .note-mark.note-yellow { background: rgba(255,214,0,.42); }
 .note-mark.note-green { background: rgba(94,194,132,.36); }
