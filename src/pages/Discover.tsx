@@ -15,6 +15,16 @@ const CATEGORIES = [
   { name: '言情', url: '/yanqing/' }
 ]
 
+// 情绪标签找书：点击后以关键词触发全源搜索（走已有 doSearch 快照链路）。
+const MOOD_TAGS = [
+  { name: '解压爽看', q: '爽文' },
+  { name: '治愈系', q: '治愈' },
+  { name: '烧脑推理', q: '推理' },
+  { name: '甜宠', q: '甜宠' },
+  { name: '重生逆袭', q: '重生' },
+  { name: '无限流', q: '无限流' }
+]
+
 export default function Discover() {
   const [params] = useSearchParams()
   const urlQuery = params.get('q') || ''
@@ -194,6 +204,15 @@ export default function Discover() {
         <div className="category-scroll">
           {CATEGORIES.map((c, i) => (
             <button key={c.name} className={i === category ? 'on' : ''} onClick={() => setCategory(i)}>{c.name}</button>
+          ))}
+        </div>
+      </div>
+
+      <div className="mood-tags">
+        <span className="mood-label">按心情找</span>
+        <div className="mood-scroll">
+          {MOOD_TAGS.map(m => (
+            <button key={m.name} onClick={() => void doSearch(m.q)}>{m.name}</button>
           ))}
         </div>
       </div>

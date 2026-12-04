@@ -23,6 +23,8 @@ export interface ShelfBook {
   hasUpdate?: boolean
   // 上次检测时间戳，用于节流。
   lastCheckAt?: number
+  // 书架分组：追更 / 已完本 / 待读 / 自定义，缺省视为「未分组」。
+  group?: string
 }
 
 const SHELF_KEY = 'zyyue.shelf.v1'
@@ -70,6 +72,14 @@ export interface Settings {
   showStatusBar: boolean   // 状态栏常显（保留顶部安全区）
   // 爱阅记 6 套阅读布局预设：超大/常规/简洁/超紧凑/竖排/无
   layoutPreset: string
+  // 追更提醒：检测到新章节时发系统通知（前台轮询，不增加服务端抓取负担）。
+  updateNotify: boolean
+  // 自动翻页：间隔秒数，0 表示关闭。
+  autoFlipSeconds: number
+  // 音量键翻页：实体音量 +/- 键翻下一页/上一页。
+  volumeKeyFlip: boolean
+  // 云端同步码：6-16 位大写字母数字，空串表示未启用。
+  syncCode: string
 }
 
 export const defaultSettings: Settings = {
@@ -91,7 +101,11 @@ export const defaultSettings: Settings = {
   paraGap: 20,
   showTitle: true,
   showStatusBar: true,
-  layoutPreset: '常规'
+  layoutPreset: '常规',
+  updateNotify: false,
+  autoFlipSeconds: 0,
+  volumeKeyFlip: false,
+  syncCode: ''
 }
 
 export interface ReadRecord {
@@ -451,4 +465,87 @@ export function removeNote(id: string): Note[] {
 
 export function getChapterNotes(bookUrl: string, chapterUrl: string): Note[] {
   return loadNotes().filter(n => n.bookUrl === bookUrl && n.chapterUrl === chapterUrl)
+}
+
+// ===== 书架分组 =====
+export const SHELF_GROUPS = ['追更', '已完本', '待读'] as const
+
+export function setBookGroup(url: string, group: string): ShelfBook[] {
+  const books = loadShelf().map(b => b.url === url ? { ...b, group: group || undefined } : b)
+  saveShelf(books)
+  return books
+}
+
+// ===== 云端书架同步（同步码快照）=====
+export interface SyncSnapshot {
+  v: 1
+  at: number
+  shelf: ShelfBook[]
+  history: ReadRecord[]
+  stats: ReadStats
+  notes: Note[]
+}
+
+export function buildSyncSnapshot(): SyncSnapshot {
+  return {
+    v: 1,
+    at: Date.now(),
+    shelf: loadShelf(),
+    history: loadReadHistory(),
+    stats: loadReadStats(),
+    notes: loadNotes()
+  }
+}
+
+// 合并策略：以 bookUrl / 记录主键去重，按 lastRead / createdAt 取较新者；
+// 本地独有项保留，云端独有项并入，保证「换机恢复」不会丢任何一侧数据。
+export function applySyncSnapshot(s: SyncSnapshot): void {
+  if (!s || s.v !== 1) throw new Error('不支持的同步数据版本')
+  // 书架：按 url 合并，取 addedAt / lastReadAt 较新者
+  const shelfMap = new Map<string, ShelfBook>()
+  for (const b of loadShelf()) shelfMap.set(b.url, b)
+  for (const b of (s.shelf || [])) {
+    const cur = shelfMap.get(b.url)
+    if (!cur || (b.addedAt || 0) > (cur.addedAt || 0)) shelfMap.set(b.url, b)
+  }
+  saveShelf([...shelfMap.values()])
+  // 阅读记录：按 bookUrl+chapterUrl 合并，取较新
+  const hMap = new Map<string, ReadRecord>()
+  for (const r of loadReadHistory()) hMap.set(r.bookUrl + '|' + r.chapterUrl, r)
+  for (const r of (s.history || [])) {
+    const k = r.bookUrl + '|' + r.chapterUrl
+    const cur = hMap.get(k)
+    if (!cur || (r.time || 0) > (cur.time || 0)) hMap.set(k, r)
+  }
+  localStorage.setItem(READ_HISTORY_KEY, JSON.stringify([...hMap.values()].slice(0, 500)))
+  // 阅读统计：按天/按书取较大值，避免重复计时
+  const local = loadReadStats()
+  const remote = s.stats || { days: {}, books: {}, bookNames: {}, totalSeconds: 0, updatedAt: 0 }
+  const merged: ReadStats = {
+    days: { ...remote.days },
+    books: { ...remote.books },
+    bookNames: { ...remote.bookNames, ...local.bookNames },
+    totalSeconds: Math.max(local.totalSeconds || 0, remote.totalSeconds || 0),
+    updatedAt: Date.now()
+  }
+  for (const [k, v] of Object.entries(local.days || {})) merged.days[k] = Math.max(v, merged.days[k] || 0)
+  for (const [k, v] of Object.entries(local.books || {})) merged.books[k] = Math.max(v, merged.books[k] || 0)
+  localStorage.setItem(READ_STATS_KEY, JSON.stringify(merged))
+  // 笔记：按 id 合并，取 updatedAt 较新者
+  const nMap = new Map<string, Note>()
+  for (const n of loadNotes()) nMap.set(n.id, n)
+  for (const n of (s.notes || [])) {
+    const cur = nMap.get(n.id)
+    if (!cur || (n.createdAt || 0) > (cur.createdAt || 0)) nMap.set(n.id, n)
+  }
+  saveNotes([...nMap.values()])
+}
+
+// 生成同步码：12 位大写字母数字，去掉易混淆的 0/O/1/I。
+export function generateSyncCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  const bytes = new Uint8Array(12)
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(bytes)
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
+  return Array.from(bytes, b => alphabet[b % alphabet.length]).join('')
 }

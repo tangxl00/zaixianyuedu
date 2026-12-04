@@ -656,6 +656,31 @@ export default function Reader() {
     }
   }, [page, pageCount, idx, go, bookUrl, chapters, chapterPercent, settings.pageMode, isScrollMode])
 
+  // ===== 自动翻页 =====
+  useEffect(() => {
+    const secs = settings.autoFlipSeconds || 0
+    if (secs <= 0 || !pageCount) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      if (panel !== 'none') return // 面板打开时暂停，避免误触
+      turn(1)
+    }, secs * 1000)
+    return () => window.clearInterval(timer)
+  }, [settings.autoFlipSeconds, pageCount, panel, turn])
+
+  // ===== 音量键翻页 =====
+  // Capacitor WebView 中物理音量键通常被系统吞掉不会派发 keydown；
+  // 能收到时（部分 Android/WebView 或蓝牙键盘）映射 + 下一页 / - 上一页。
+  useEffect(() => {
+    if (!settings.volumeKeyFlip) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'AudioVolumeUp' || e.key === 'VolumeUp') { e.preventDefault(); turn(1) }
+      else if (e.key === 'AudioVolumeDown' || e.key === 'VolumeDown') { e.preventDefault(); turn(-1) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [settings.volumeKeyFlip, turn])
+
   // 打开目录时自动定位到当前章节。
   useEffect(() => {
     if (panel !== 'toc') return
@@ -1041,6 +1066,16 @@ export default function Reader() {
                   <button key={m.key} className={settings.pageMode === m.key ? 'on' : ''} onClick={() => patch({ pageMode: m.key })}>{m.label}</button>
                 ))}
               </div>
+              <div className="panel-head panel-sub">自动翻页</div>
+              <div className="seg auto-flip-seg">
+                {[0, 10, 20, 30, 60].map(s => (
+                  <button key={s} className={settings.autoFlipSeconds === s ? 'on' : ''} onClick={() => patch({ autoFlipSeconds: s })}>{s === 0 ? '关闭' : s + '秒'}</button>
+                ))}
+              </div>
+              <button className={'option-row' + (settings.volumeKeyFlip ? ' on' : '')} onClick={() => patch({ volumeKeyFlip: !settings.volumeKeyFlip })}>
+                <span>音量键翻页</span><span className="option-check">{settings.volumeKeyFlip ? '✓' : ''}</span>
+              </button>
+              <div className="panel-hint">音量键翻页依赖系统把按键事件传给应用，部分机型可能不支持。</div>
             </div>
           )}
 

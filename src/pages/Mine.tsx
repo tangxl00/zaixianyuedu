@@ -87,6 +87,13 @@ export default function Mine() {
       </div>
 
       <div className="mine-group">
+        <div className="group-title">数据</div>
+        <button className="mine-row" onClick={() => nav('/sync')}>
+          <span className="row-ico">☁</span><span>云端同步</span><span className="row-count">{loadSettings().syncCode ? '已设置同步码' : '未启用'}</span><span className="row-arrow">›</span>
+        </button>
+      </div>
+
+      <div className="mine-group">
         <div className="group-title">设置</div>
         <button className="mine-row" onClick={toggleNight}>
           <span className="row-ico">◐</span><span>昼夜模式</span><span className="row-count">{night ? '夜间' : '日间'}</span><span className="row-switch">{night ? '●' : '○'}</span>

@@ -716,6 +716,44 @@ button { cursor: pointer; }
 .note-card-actions { display: flex; gap: 8px; flex: 0 0 auto; }
 .note-card-actions button { border: 0; background: transparent; color: var(--accent); font-size: 11px; padding: 2px; }
 
+/* ===== 云端同步页 ===== */
+.sync-page { padding-bottom: 24px; }
+.sync-hero { display: flex; align-items: center; gap: 12px; background: var(--surface); border-radius: 12px; margin: 0 10px 12px; padding: 16px; }
+.sync-hero-ico { width: 44px; height: 44px; border-radius: 12px; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 24px; flex: 0 0 auto; }
+.sync-hero-text { min-width: 0; }
+.sync-hero-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.sync-hero-sub { font-size: 11px; color: var(--muted); margin-top: 4px; line-height: 1.5; }
+.sync-code-box { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 12px 12px; }
+.sync-code-value { font-size: 19px; font-weight: 700; letter-spacing: 2px; color: var(--accent); font-family: ui-monospace, monospace; }
+.sync-hint { font-size: 11px; color: var(--muted); line-height: 1.6; padding: 0 12px 12px; }
+.sync-action { display: block; width: calc(100% - 24px); margin: 0 12px 8px; }
+.sync-last { font-size: 11px; color: var(--muted); padding: 0 12px 12px; text-align: center; }
+.sync-input { display: block; width: calc(100% - 24px); margin: 0 12px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font-size: 15px; letter-spacing: 1px; text-transform: uppercase; }
+.sync-btn-row { display: flex; gap: 8px; margin: 0 12px 10px; }
+.sync-btn-row .btn { flex: 1; }
+.sync-msg { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: rgba(0,0,0,.82); color: #fff; padding: 10px 16px; border-radius: 20px; font-size: 12px; z-index: 999; max-width: 88%; text-align: center; }
+
+/* ===== 书架分组筛选 / 追更提醒 ===== */
+.group-filter { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0 8px; scrollbar-width: none; }
+.group-filter::-webkit-scrollbar { display: none; }
+.group-filter button { flex: 0 0 auto; border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 14px; padding: 5px 12px; font-size: 12px; }
+.group-filter button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.shelf-actions .btn.ghost:not(.danger) { color: var(--accent); }
+
+/* ===== 情绪标签找书 ===== */
+.mood-tags { display: flex; align-items: center; gap: 8px; padding: 6px 0 10px; overflow: hidden; }
+.mood-label { flex: 0 0 auto; font-size: 11px; color: var(--muted); }
+.mood-scroll { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.mood-scroll::-webkit-scrollbar { display: none; }
+.mood-scroll button { flex: 0 0 auto; border: 0; border-radius: 14px; padding: 5px 11px; font-size: 11px; background: var(--surface); color: var(--accent); border: 1px solid var(--accent); }
+
+/* ===== 自动翻页 / 音量键设置 ===== */
+.panel-sub { margin-top: 18px; font-size: 13px; }
+.auto-flip-seg button { flex: 1; padding: 6px 4px; }
+.option-row { width: 100%; display: flex; justify-content: space-between; align-items: center; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--text); padding: 12px 2px; font-size: 13px; }
+.option-check { color: var(--accent); font-weight: 700; }
+.panel-hint { font-size: 10px; color: var(--muted); line-height: 1.6; margin-top: 8px; }
+
 @media (min-width: 700px) {
   .main { max-width: 720px; margin: 0 auto; }
   .tabbar { max-width: 720px; left: 50%; transform: translateX(-50%); border-radius: 14px 14px 0 0; }

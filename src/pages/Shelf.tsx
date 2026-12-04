@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { addToShelf, clearBookUpdate, loadShelf, loadSettings, markBookUpdate, markChapterBaseline, removeFromShelf, saveShelf, saveSettings, type ShelfBook, type Settings } from '../store'
+import { addToShelf, clearBookUpdate, loadShelf, loadSettings, markBookUpdate, markChapterBaseline, removeFromShelf, saveShelf, saveSettings, setBookGroup, SHELF_GROUPS, type ShelfBook, type Settings } from '../store'
 import { getBook, getToc, refreshToc } from '../api'
 import { CoverImage } from '../components/CoverImage'
 
@@ -22,8 +22,39 @@ export default function Shelf() {
   const [sortOpen, setSortOpen] = useState(false)
   const [layoutOpen, setLayoutOpen] = useState(false)
   const [checking, setChecking] = useState(false)
+  const [groupFilter, setGroupFilter] = useState('全部')
+  const [groupTarget, setGroupTarget] = useState<ShelfBook | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const nav = useNavigate()
+
+  // 追更提醒：前台检测到新章节时发系统通知。WebView 内 Notification 可能不可用，
+  // 因此静默降级为应用内提示，不阻断检测流程。
+  function notifyUpdate(name: string, chapter: string) {
+    if (!loadSettings().updateNotify) return
+    try {
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+      new Notification('追更提醒 · ' + name, { body: '更新至：' + chapter, tag: 'zyyue-' + name })
+    } catch { /* WebView 不支持时静默降级 */ }
+  }
+
+  async function requestNotify() {
+    if (loadSettings().updateNotify) {
+      patch({ updateNotify: false })
+      window.alert('已关闭追更提醒')
+      return
+    }
+    if (typeof Notification === 'undefined') {
+      window.alert('当前环境不支持系统通知，追更更新仍会在书架显示「有更新」角标。')
+      return
+    }
+    try {
+      const p = await Notification.requestPermission()
+      patch({ updateNotify: p === 'granted' })
+      window.alert(p === 'granted' ? '已开启追更提醒' : '未获得通知权限，更新仍会显示角标')
+    } catch {
+      patch({ updateNotify: true })
+    }
+  }
 
   // 更新检测：force=true 时跳过会话节流与目录缓存，供「一键刷新」使用。
   // only 限定单本书，供封面角标点击刷新使用。
@@ -52,6 +83,7 @@ export default function Shelf() {
         if (i < 0) return
         const book = latest[i]
         const lastChapter = chapters[chapters.length - 1].chapterName
+        const hadUpdate = !!book.hasUpdate
         if (book.totalChapters === undefined) {
           // 首次检测：仅建立基线，不误报为有更新。
           markChapterBaseline(b.url, chapters.length, lastChapter)
@@ -59,6 +91,9 @@ export default function Shelf() {
           markBookUpdate(b.url, chapters.length, lastChapter, chapters.length > (book.totalChapters || 0))
         }
         setBooks(loadShelf())
+        // 追更提醒：仅对「本次新产生」的更新发通知，避免每次进书架重复打扰。
+        const after = loadShelf().find(x => x.url === b.url)
+        if (!hadUpdate && after?.hasUpdate) notifyUpdate(after.name, lastChapter)
       } catch {
         // 单本失败不影响其他书籍的刷新结果。
       }
@@ -132,6 +167,7 @@ export default function Shelf() {
   const isList = settings.shelfMode === 'list'
   // 宫格模式固定一行三本，不再提供列数设置
   const cols = isList ? 1 : 3
+  const visibleBooks = groupFilter === '全部' ? books : books.filter(b => (b.group || '未分组') === groupFilter)
   const openRead = (b: ShelfBook) => {
     if (b.hasUpdate) {
       clearBookUpdate(b.url)
@@ -160,6 +196,7 @@ export default function Shelf() {
                 <button onClick={() => { setLayoutOpen(true); setMenuOpen(false) }}><span>⚙</span>书架设置</button>
                 <button onClick={() => fileRef.current?.click()}><span>↥</span>本地导入</button>
                 <button onClick={() => { setSortOpen(true); setMenuOpen(false) }}><span>☰</span>书架排序</button>
+                <button onClick={() => { void requestNotify(); setMenuOpen(false) }}><span>◔</span>{settings.updateNotify ? '关闭追更提醒' : '开启追更提醒'}</button>
               </div>
             </>
           )}
@@ -167,7 +204,15 @@ export default function Shelf() {
       </div>
       <input ref={fileRef} type="file" accept=".txt,text/plain" hidden onChange={importLocal} />
 
-      {books.length === 0 ? (
+      {books.length > 0 && (
+        <div className="group-filter">
+          {['全部', ...SHELF_GROUPS, '未分组'].map(g => (
+            <button key={g} className={groupFilter === g ? 'on' : ''} onClick={() => setGroupFilter(g)}>{g}</button>
+          ))}
+        </div>
+      )}
+
+      {visibleBooks.length === 0 ? (
         <div className="empty">
           <div className="empty-icon">书</div>
           <p>书架还是空的</p>
@@ -176,7 +221,7 @@ export default function Shelf() {
         </div>
       ) : (
         <div className={'shelf-grid' + (isList ? ' shelf-list' : '')} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
-          {books.map(b => (
+          {visibleBooks.map(b => (
             <div className={'shelf-card' + (isList ? ' list-card' : '')} key={b.url}>
               <div className="cover" onClick={() => openRead(b)}>
                 <span className="cover-fallback">{b.name.slice(0, 1)}</span>
@@ -194,6 +239,7 @@ export default function Shelf() {
                 <button className="btn" onClick={() => openRead(b)}>
                   {b.lastReadUrl ? '继续阅读' : '开始阅读'}
                 </button>
+                <button className="btn ghost" onClick={() => setGroupTarget(b)}>{b.group || '分组'}</button>
                 <button className="btn ghost danger" onClick={() => setBooks(removeFromShelf(b.url))}>移除</button>
               </div>
             </div>
@@ -228,6 +274,23 @@ export default function Shelf() {
               </div>
             </div>
             <button className="btn primary sheet-done" onClick={() => setLayoutOpen(false)}>完成</button>
+          </div>
+        </div>
+      )}
+
+      {groupTarget && (
+        <div className="sheet-mask" onClick={() => setGroupTarget(null)}>
+          <div className="bottom-sheet" onClick={e => e.stopPropagation()}>
+            <div className="sheet-title">「{groupTarget.name}」分组</div>
+            {['', ...SHELF_GROUPS].map(g => (
+              <button key={g || 'none'} className={'sort-option' + ((groupTarget.group || '') === g ? ' on' : '')} onClick={() => {
+                setBooks(setBookGroup(groupTarget.url, g))
+                setGroupTarget(null)
+              }}>
+                <span>◧</span><span>{g || '未分组'}</span>{((groupTarget.group || '') === g) && <i>✓</i>}
+              </button>
+            ))}
+            <button className="btn primary sheet-done" onClick={() => setGroupTarget(null)}>取消</button>
           </div>
         </div>
       )}
