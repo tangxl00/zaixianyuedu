@@ -376,7 +376,7 @@ button { cursor: pointer; }
 :root {
   --reader-pad-x: 20px;
   --reader-pad-top: calc(46px + var(--safe-top));
-  --reader-pad-bottom: calc(52px + var(--safe-bottom));
+  --reader-pad-bottom: calc(66px + var(--safe-bottom));
 }
 /* 正文字体：切换黑体/宋体/楷体/仿宋时真正改变 article 字形。
    字体族名经 --reader-font 变量（JS 字符串，引号保留）注入，

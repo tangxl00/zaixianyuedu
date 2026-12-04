@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { explore, prefetchExplore, searchWithProgress, type SearchBook, type SourceSearchState } from '../api'
 import { ALL_SOURCES } from '../booksource/registry'
-import { addSearchHistory, clearSearchHistory, loadDiscoverSource, loadSearchHistory, saveDiscoverSource } from '../store'
+import { addSearchHistory, clearDiscoverSearch, clearSearchHistory, loadDiscoverSearch, loadDiscoverSource, loadSearchHistory, saveDiscoverSearch, saveDiscoverSource } from '../store'
 import { CoverImage } from '../components/CoverImage'
 
 const CATEGORIES = [
@@ -16,23 +16,37 @@ const CATEGORIES = [
 ]
 
 export default function Discover() {
-  const [key, setKey] = useState('')
+  const [params] = useSearchParams()
+  const urlQuery = params.get('q') || ''
+  // 返回还原：URL 带 ?q= 时优先读取搜索快照，直接停在搜索结果界面。
+  const snapshot = useMemo(() => {
+    if (!urlQuery) return null
+    const s = loadDiscoverSearch()
+    return s && s.query === urlQuery ? s : null
+  }, [urlQuery])
+  const [key, setKey] = useState(() => snapshot?.query || urlQuery || '')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [history, setHistory] = useState<string[]>([])
   const [category, setCategory] = useState(0)
   // 书源选择跨界面保持：点书籍进详情再返回时不再回退到默认速读谷。
-  const [sourceId, setSourceId] = useState(() => loadDiscoverSource() || ALL_SOURCES[0]?.id || '')
+  const [sourceId, setSourceId] = useState(() => snapshot?.sourceId || loadDiscoverSource() || ALL_SOURCES[0]?.id || '')
   const [books, setBooks] = useState<SearchBook[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   // 原地搜索：结果直接在本页展示，不再跳转到 /search 二级界面。
-  const [searchQuery, setSearchQuery] = useState('')
-  const [searchResults, setSearchResults] = useState<SearchBook[]>([])
+  const [searchQuery, setSearchQuery] = useState(() => snapshot?.query || '')
+  const [searchResults, setSearchResults] = useState<SearchBook[]>(() => snapshot?.results || [])
   const [searchStates, setSearchStates] = useState<SourceSearchState[]>([])
-  const [searchFilter, setSearchFilter] = useState('all')
+  const [searchFilter, setSearchFilter] = useState(() => snapshot?.filter || 'all')
   const [searchLoading, setSearchLoading] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const nav = useNavigate()
+
+  // 带 ?q= 进入但快照已过期时，重新发起搜索，仍停留在搜索结果界面。
+  useEffect(() => {
+    if (urlQuery && !snapshot) void doSearch(urlQuery)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // 切换书源时立即持久化，保证返回后仍是用户选择的新书源。
   function pickSource(id: string) {
@@ -79,6 +93,9 @@ export default function Discover() {
     setSearchFilter('all')
     setSearchLoading(true)
     setError('')
+    // URL 同步搜索词：点进详情后左上角返回（nav(-1)）会回到带 ?q= 的发现页，
+    // 配合搜索快照即可直接还原搜索结果界面，不再回退到分类列表。
+    if (urlQuery !== value) nav('/discover?q=' + encodeURIComponent(value), { replace: true })
     try {
       const final = await searchWithProgress(value, (states, results) => {
         setSearchStates(states)
@@ -91,6 +108,12 @@ export default function Discover() {
       setSearchLoading(false)
     }
   }
+
+  // 搜索状态每次变化都写入快照，供详情页返回时原样还原。
+  useEffect(() => {
+    if (!searchQuery) return
+    saveDiscoverSearch({ query: searchQuery, results: searchResults, filter: searchFilter, sourceId, at: Date.now() })
+  }, [searchQuery, searchResults, searchFilter, sourceId])
 
   // 搜索结果按来源分组，书源名纵向排列在左侧，右侧只显示该书源结果。
   const searchSourceFilters = useMemo(() => {
@@ -105,6 +128,8 @@ export default function Discover() {
     : searchResults.filter(b => b.sourceId === searchFilter)
 
   function closeSearch() {
+    clearDiscoverSearch()
+    if (urlQuery) nav('/discover', { replace: true })
     setSearchQuery('')
     setSearchResults([])
     setSearchStates([])

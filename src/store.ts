@@ -295,6 +295,32 @@ export function saveDiscoverSource(id: string): void {
   try { localStorage.setItem(DISCOVER_SOURCE_KEY, id) } catch { /* ignore */ }
 }
 
+// 发现页搜索快照：从搜索结果点进详情再返回时，直接还原搜索结果界面，避免丢失搜索状态。
+const DISCOVER_SEARCH_KEY = 'zyyue.discoverSearch.v1'
+export interface DiscoverSearchSnapshot {
+  query: string
+  results: import('./api').SearchBook[]
+  filter: string
+  sourceId: string
+  at: number
+}
+export function saveDiscoverSearch(s: DiscoverSearchSnapshot): void {
+  try { localStorage.setItem(DISCOVER_SEARCH_KEY, JSON.stringify(s)) } catch { /* ignore */ }
+}
+export function loadDiscoverSearch(): DiscoverSearchSnapshot | null {
+  try {
+    const raw = localStorage.getItem(DISCOVER_SEARCH_KEY)
+    if (!raw) return null
+    const s = JSON.parse(raw) as DiscoverSearchSnapshot
+    // 超过 30 分钟的旧快照不再还原，避免展示过期结果
+    if (!s?.query || !Array.isArray(s.results) || Date.now() - s.at > 30 * 60 * 1000) return null
+    return s
+  } catch { return null }
+}
+export function clearDiscoverSearch(): void {
+  try { localStorage.removeItem(DISCOVER_SEARCH_KEY) } catch { /* ignore */ }
+}
+
 export function loadSearchHistory(): string[] {
   return readArray<string>(SEARCH_HISTORY_KEY)
 }

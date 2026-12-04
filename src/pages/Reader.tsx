@@ -92,7 +92,8 @@ const PAGE_MODES: { key: PageMode; label: string }[] = [
 function splitOversized(raw: string, box: HTMLElement, limit: number): string[] {
   box.innerHTML = ''
   box.insertAdjacentHTML('beforeend', raw)
-  if (box.scrollHeight <= limit || raw.length < 300) return [raw]
+  // 只按高度判断：短段落（<300字）在大字号下同样会超高，字数短路会让末行落入裁剪区。
+  if (box.scrollHeight <= limit) return [raw]
   const wrap = document.createElement('div')
   wrap.innerHTML = raw
   const el = wrap.firstElementChild as HTMLElement | null
@@ -101,16 +102,25 @@ function splitOversized(raw: string, box: HTMLElement, limit: number): string[] 
   const sentences = text.match(/[^。！？!?；;\n]+[。！？!?；;]?/g) || [text]
   let buf = ''
   const parts: string[] = []
+  const pushChunk = (chunk: string) => {
+    if (!chunk) return
+    // 单句仍超高时按字符硬切，确保任何块都不越出内容区（正文不越界红线）。
+    box.innerHTML = '<p>' + chunk + '</p>'
+    if (box.scrollHeight <= limit) { parts.push('<p>' + chunk + '</p>'); return }
+    const chars = Array.from(chunk)
+    const per = Math.max(1, Math.floor(chars.length / (Math.ceil(box.scrollHeight / limit) + 1)))
+    for (let i = 0; i < chars.length; i += per) parts.push('<p>' + chars.slice(i, i + per).join('') + '</p>')
+  }
   for (const s of sentences) {
     box.innerHTML = '<p>' + buf + s + '</p>'
     if (box.scrollHeight > limit && buf) {
-      parts.push('<p>' + buf + '</p>')
+      pushChunk(buf)
       buf = s
     } else {
       buf += s
     }
   }
-  if (buf) parts.push('<p>' + buf + '</p>')
+  pushChunk(buf)
   return parts.length ? parts : [raw]
 }
 
@@ -262,14 +272,22 @@ export default function Reader() {
     if (!vp || !measureEl) return
     const measure = () => {
       const cs = window.getComputedStyle(measureEl)
-      const innerH = Math.max(120, measureEl.clientHeight - parseFloat(cs.paddingTop || '0') - parseFloat(cs.paddingBottom || '0'))
+      // 留 8px 安全余量：测量与渲染的亚像素取整、末段 margin 会让末行贴边，
+      // 少排一行确保任何页的末行都完整落在页码栏上方，不被 overflow:hidden 裁切。
+      const innerH = Math.max(120, measureEl.clientHeight - parseFloat(cs.paddingTop || '0') - parseFloat(cs.paddingBottom || '0') - 8)
       setViewport({ w: measureEl.clientWidth, h: innerH })
     }
     measure()
+    // 内置思源字体异步加载完成后会改变行高与折行，必须重新测量，
+    // 否则首次按回退字体分页，字体就绪后末行增多即被 overflow:hidden 裁切。
+    let alive = true
+    if (typeof document !== 'undefined' && (document as Document & { fonts?: FontFaceSet }).fonts) {
+      void (document as Document & { fonts: FontFaceSet }).fonts.ready.then(() => { if (alive) measure() })
+    }
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
     ro?.observe(vp)
     window.addEventListener('resize', measure)
-    return () => { ro?.disconnect(); window.removeEventListener('resize', measure) }
+    return () => { alive = false; ro?.disconnect(); window.removeEventListener('resize', measure) }
   }, [])
 
   // 两种上下滑动模式都使用整章垂直滚动；连续模式额外拼接下一章正文。
