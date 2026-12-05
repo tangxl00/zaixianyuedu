@@ -1,0 +1,12 @@
+{
+  "/Users/runner/work/zaixianyuedu/zaixianyuedu/node_modules/@capacitor/ios/Capacitor/Capacitor/AppUUID.swift" : {
+    "abi-baseline-json" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/Pods.build/Release-iphoneos/Capacitor.build/Objects-normal/arm64/Capacitor.abi.json",
+    "const-values" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/Pods.build/Release-iphoneos/Capacitor.build/Objects-normal/arm64/Capacitor-primary.swiftconstvalues",
+    "dependencies" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/Pods.build/Release-iphoneos/Capacitor.build/Objects-normal/arm64/Capacitor-primary.d",
+    "diagnostics" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/Pods.build/Release-iphoneos/Capacitor.build/Objects-normal/arm64/Capacitor-primary.dia",
+    "objc-header" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/Pods.build/Release-iphoneos/Capacitor.build/Objects-normal/arm64/Capacitor-Swift.h",
+    "swiftdoc" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/Pods.build/Release-iphoneos/Capacitor.build/Objects-normal/arm64/Capacitor.swiftdoc",
+    "swiftmodule" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/Pods.build/Release-iphoneos/Capacitor.build/Objects-normal/arm64/Capacitor.swiftmodule",
+    "swiftsourceinfo" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/Pods.build/Release-iphoneos/Capacitor.build/Objects-normal/arm64/Capacitor.swiftsourceinfo"
+  }
+}
