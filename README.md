@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.8.3** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.8.3/zaixianyuedu-v1.8.3.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.8.3/zaixianyuedu-v1.8.3.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.8.4** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.8.4/zaixianyuedu-v1.8.4.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.8.4/zaixianyuedu-v1.8.4.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -94,6 +94,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.8.4 | 2026-12-05 | 彻底去掉 iOS 长按蓝色选区手柄与系统菜单，仅保留 App 笔记浮条 |
 | v1.8.3 | 2026-12-04 | 修复 iOS 长按系统菜单：正文禁用原生选字，改为长按段落弹出 App 笔记浮条 |
 | v1.8.2 | 2026-12-04 | 修复长按正文笔记面板；更新检查与下载改为中转本地优先，GitHub 备用 |
 | v1.8.1 | 2026-12-04 | 听书逐段高亮与音色/起点选择；iOS 中文本地化与长按系统菜单屏蔽 |

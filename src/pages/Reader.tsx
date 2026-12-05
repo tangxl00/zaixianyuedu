@@ -576,12 +576,36 @@ export default function Reader() {
   }
 
   // ===== 划线笔记（长按段落）=====
-  // iOS WKWebView 长按正文弹出的是原生 UIMenuController，JS 无法拦截（contextmenu
-  // 对纯文本长按不触发，-webkit-touch-callout 只管链接图片）。因此正文已彻底禁用
-  // user-select，改由 App 自己识别长按：500ms 后取手指所在 <p> 整段文本，弹笔记浮条。
-  // 短滑仍是翻页，长按不翻页。
+  // iOS WKWebView 长按正文弹出的是原生 UIMenuController（蓝色手柄 + 拷贝/查询/翻译）。
+  // user-select:none 单独使用无效；必须在 touchstart/touchmove 阶段 preventDefault 才能
+  // 阻止系统手势。React 的 onTouchStart 是 passive 监听，preventDefault 不生效，
+  // 故用原生 addEventListener({passive:false}) 绑到翻页热区/正文容器上。
+  // 长按与翻页逻辑仍由 React 事件处理；preventDefault 会阻止 click 合成，
+  // 因此点击（显示控制栏）改由 touchend 直接驱动。
   const longPressTimer = useRef<number | null>(null)
   const longPressFired = useRef(false)
+
+  useEffect(() => {
+    const root = viewportRef.current
+    if (!root) return
+    const block = (e: Event) => e.preventDefault()
+    // 只拦正文区与翻页热区；顶部栏、底部按钮、笔记浮条不拦，保证可点击可输入。
+    const targets: Element[] = [
+      ...Array.from(root.querySelectorAll('.page-tap')),
+      ...Array.from(root.querySelectorAll('.pg')),
+      ...Array.from(root.querySelectorAll('.page-measure'))
+    ]
+    targets.forEach(el => {
+      el.addEventListener('touchstart', block, { passive: false })
+      el.addEventListener('touchmove', block, { passive: false })
+    })
+    return () => {
+      targets.forEach(el => {
+        el.removeEventListener('touchstart', block)
+        el.removeEventListener('touchmove', block)
+      })
+    }
+  }, [page, displayPages.length])
 
   function clearLongPressTimer() {
     if (longPressTimer.current) { window.clearTimeout(longPressTimer.current); longPressTimer.current = null }
@@ -891,6 +915,9 @@ export default function Reader() {
   }
 
   // 横向滑动翻页 + 长按选段：短滑翻页，按住 500ms 不移动则弹笔记浮条。
+  // touchstart 必须 preventDefault：iOS WKWebView 的原生长按手势会先于 JS 建立文字选区，
+  // 弹出蓝色手柄与「拷贝/查询/翻译」菜单；仅靠 user-select:none 拦不住。
+  // preventDefault 会同时阻止 click 合成，因此点击（显示菜单）改由 touchend 直接驱动。
   function onTouchStart(e: React.TouchEvent) {
     const t = e.touches[0]
     if (!t) return
@@ -910,21 +937,27 @@ export default function Reader() {
     // 手指移动超过 12px 视为翻页滑动，取消长按。
     if (Math.abs(t.clientX - s.x) > 12 || Math.abs(t.clientY - s.y) > 12) clearLongPressTimer()
   }
-  function onTouchEnd(e: React.TouchEvent) {
+  function onTouchEnd(e: React.TouchEvent): 'flipped' | 'longpress' | 'tap' {
+    e.preventDefault()
     clearLongPressTimer()
     const s = touchStart.current
     touchStart.current = null
-    if (!s || selectionActiveRef.current) return
+    if (!s) return 'tap'
+    if (longPressFired.current) { longPressFired.current = false; return 'longpress' }
+    if (selectionActiveRef.current) return 'longpress'
     const t = e.changedTouches[0]
-    if (!t) return
+    if (!t) return 'tap'
     const dx = t.clientX - s.x
     const dy = t.clientY - s.y
-    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return
-    turn(dx < 0 ? 1 : -1)
+    if (Math.abs(dx) >= 48 && Math.abs(dx) >= Math.abs(dy) * 1.4) {
+      turn(dx < 0 ? 1 : -1)
+      return 'flipped'
+    }
+    return 'tap'
   }
 
-  function onTapZoneTouchEnd(e: React.TouchEvent) {
-    onTouchEnd(e)
+  function onTapZoneTouchEnd(zone: 'left' | 'center' | 'right', e: React.TouchEvent) {
+    if (onTouchEnd(e) === 'tap') handleTap(zone)
   }
 
   const theme = useMemo(() => THEMES.find(t => t.key === settings.theme) || THEMES[0], [settings.theme])
@@ -1053,9 +1086,9 @@ export default function Reader() {
       {/* 隐藏测量容器：与正文同宽同 padding，用于按屏切分段落 */}
       <div className="page-measure" ref={measureRef} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, fontFamily: fontCss }} />
 
-      <div className="page-tap page-tap-left" onClick={() => handleTap('left')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTapZoneTouchEnd} onContextMenu={preventNativeMenu} aria-label="上一页" />
-      <div className="page-tap page-tap-center" onClick={() => handleTap('center')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTapZoneTouchEnd} onContextMenu={preventNativeMenu} aria-label="显示或隐藏控制栏" />
-      <div className="page-tap page-tap-right" onClick={() => handleTap('right')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTapZoneTouchEnd} onContextMenu={preventNativeMenu} aria-label="下一页" />
+      <div className="page-tap page-tap-left" onClick={() => handleTap('left')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={e => onTapZoneTouchEnd('left', e)} onContextMenu={preventNativeMenu} aria-label="上一页" />
+      <div className="page-tap page-tap-center" onClick={() => handleTap('center')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={e => onTapZoneTouchEnd('center', e)} onContextMenu={preventNativeMenu} aria-label="显示或隐藏控制栏" />
+      <div className="page-tap page-tap-right" onClick={() => handleTap('right')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={e => onTapZoneTouchEnd('right', e)} onContextMenu={preventNativeMenu} aria-label="下一页" />
 
       {/* 页码栏：仅居中页码，两侧为上一章/下一章；读到末页再翻会提示 */}
       {chapters.length > 0 && (
