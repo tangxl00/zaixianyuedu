@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { ALL_SOURCES } from '../booksource/registry'
 import { getEnabledSources } from '../api'
 import {
-  APP_VERSION, checkUpdate, openGitHubDownload, openPlatformDownload, pickPlatformAsset,
-  type ReleaseInfo
+  APP_VERSION, autoCheckUpdate, openGitHubDownload, openPlatformDownload, pickPlatformAsset,
+  useUpdateState, type ReleaseInfo
 } from '../update'
 import {
   clearCache, clearReadHistory, loadNotes, loadReadHistory, loadReadStats,
@@ -18,19 +18,28 @@ export default function Mine() {
   const [checking, setChecking] = useState(false)
   const [updateInfo, setUpdateInfo] = useState<{ hasUpdate: boolean; release: ReleaseInfo } | null>(null)
   const [updateMsg, setUpdateMsg] = useState('')
+  const [dismissedVersion, setDismissedVersion] = useState('')
+  const autoUpdate = useUpdateState()
   const nav = useNavigate()
 
   useEffect(() => { setRecords(loadReadHistory()) }, [])
 
+  // 启动自动检测的结果直接展开更新面板；用户手动关闭后再检测到同一版本不重复弹出。
+  useEffect(() => {
+    if (autoUpdate?.hasUpdate && autoUpdate.release.version !== dismissedVersion) {
+      setUpdateInfo(autoUpdate)
+    }
+  }, [autoUpdate, dismissedVersion])
+
   async function onCheckUpdate() {
     setChecking(true)
     setUpdateMsg('')
-    setUpdateInfo(null)
+    setDismissedVersion('')
     try {
       // 只展示版本信息，是否更新由用户选择
-      setUpdateInfo(await checkUpdate())
-    } catch (e) {
-      setUpdateMsg(String((e as Error).message || e))
+      const result = await autoCheckUpdate(true)
+      if (result) setUpdateInfo(result)
+      else setUpdateMsg('检查更新失败，请稍后重试')
     } finally {
       setChecking(false)
     }
@@ -139,7 +148,7 @@ export default function Mine() {
                     立即更新 · {pickPlatformAsset(updateInfo.release)?.name || '当前系统安装包'}
                   </button>
                   <button className="update-btn ghost" onClick={doGitHubDownload}>GitHub 备用直链</button>
-                  <button className="update-btn ghost" onClick={() => setUpdateInfo(null)}>暂不更新</button>
+                  <button className="update-btn ghost" onClick={() => { setDismissedVersion(updateInfo.release.version); setUpdateInfo(null) }}>暂不更新</button>
                 </div>
               </>
             ) : (

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { loadSettings } from './store'
 import { syncCloudSources } from './booksource/cloud-sync'
+import { autoCheckUpdate, useUpdateState } from './update'
 import Shelf from './pages/Shelf'
 import Discover from './pages/Discover'
 import Mine from './pages/Mine'
@@ -14,7 +15,7 @@ import Stats from './pages/Stats'
 import Notes from './pages/Notes'
 import Sync from './pages/Sync'
 
-function TabBar() {
+function TabBar({ hasUpdate }: { hasUpdate: boolean }) {
   return (
     <nav className="tabbar">
       <NavLink to="/" end className={({ isActive }) => 'tab' + (isActive ? ' active' : '')}>
@@ -28,6 +29,7 @@ function TabBar() {
       <NavLink to="/mine" className={({ isActive }) => 'tab' + (isActive ? ' active' : '')}>
         <span className="tab-icon">♙</span>
         <span>我的</span>
+        {hasUpdate && <span className="tab-update-dot" />}
       </NavLink>
     </nav>
   )
@@ -50,6 +52,7 @@ function BackArrow() {
 export default function App() {
   const location = useLocation()
   const [night, setNight] = useState(() => loadSettings().globalNight)
+  const updateState = useUpdateState()
 
   useEffect(() => {
     const onStorage = () => setNight(loadSettings().globalNight)
@@ -61,6 +64,16 @@ export default function App() {
       window.removeEventListener('zyyue-settings', onStorage)
       window.clearInterval(timer)
     }
+  }, [])
+
+  // 启动与每次回到前台自动检查版本；结果写入共享状态，TabBar 与「我的」页同步提示。
+  useEffect(() => {
+    void autoCheckUpdate()
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void autoCheckUpdate()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
   }, [])
 
   // 书源规则走云端：启动与每次回到前台静默检查，指纹变化才覆盖本地规则。
@@ -95,7 +108,7 @@ export default function App() {
           <Route path="/sources" element={<SourceManage />} />
         </Routes>
       </main>
-      {!fullscreen && <TabBar />}
+      {!fullscreen && <TabBar hasUpdate={!!updateState?.hasUpdate} />}
     </div>
   )
 }

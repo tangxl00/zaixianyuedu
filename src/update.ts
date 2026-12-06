@@ -1,7 +1,8 @@
+import { useSyncExternalStore } from 'react'
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { RELAY_BASE, RELAY_CODE } from './config'
 
-export const APP_VERSION = '1.8.6'
+export const APP_VERSION = '1.8.7'
 export const RELEASES_URL = 'https://github.com/tangxl00/zaixianyuedu/releases'
 
 export interface UpdateAsset {
@@ -55,6 +56,45 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
   const release = (await resp.json()) as ReleaseInfo
   if (!release.version) throw new Error('更新信息格式错误')
   return { hasUpdate: compareVersion(release.version, APP_VERSION) > 0, release }
+}
+
+// 启动/回前台自动检查的共享状态：一次检查结果供 TabBar 与「我的」页共同使用。
+const UPDATE_EVENT = 'zyyue-update-state'
+const AUTO_CHECK_INTERVAL = 60_000
+let cachedUpdate: UpdateCheckResult | null = null
+let checkingPromise: Promise<UpdateCheckResult | null> | null = null
+let lastAutoCheckAt = 0
+
+export function getCachedUpdate(): UpdateCheckResult | null {
+  return cachedUpdate
+}
+
+export function subscribeUpdate(listener: () => void): () => void {
+  window.addEventListener(UPDATE_EVENT, listener)
+  return () => window.removeEventListener(UPDATE_EVENT, listener)
+}
+
+export function useUpdateState(): UpdateCheckResult | null {
+  return useSyncExternalStore(subscribeUpdate, getCachedUpdate, getCachedUpdate)
+}
+
+function publishUpdate(result: UpdateCheckResult): void {
+  cachedUpdate = result
+  window.dispatchEvent(new Event(UPDATE_EVENT))
+}
+
+// force=true 用于「我的」页手动检查；自动检查失败时静默保留上一次结果。
+export async function autoCheckUpdate(force = false): Promise<UpdateCheckResult | null> {
+  const now = Date.now()
+  if (!force && checkingPromise) return checkingPromise
+  if (!force && now - lastAutoCheckAt < AUTO_CHECK_INTERVAL) return cachedUpdate
+  lastAutoCheckAt = now
+  const task = checkUpdate()
+    .then((result) => { publishUpdate(result); return result })
+    .catch(() => null)
+    .finally(() => { checkingPromise = null })
+  checkingPromise = task
+  return task
 }
 
 export async function downloadAndInstall(asset: UpdateAsset): Promise<'installed' | 'external'> {
