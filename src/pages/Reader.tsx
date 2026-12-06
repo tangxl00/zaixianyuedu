@@ -179,6 +179,13 @@ export default function Reader() {
   // 长按选区只在正文内生效；selectionchange 监听依赖此 ref 锚点，避免误捕获笔记输入框里的选区。
   const articleRef = useRef<HTMLElement | null>(null)
   const selectionActiveRef = useRef(false)
+  // 自定义逐字选区：iOS WKWebView 原生选字会弹系统菜单/蓝色手柄，正文保持
+  // user-select:none，改由本应用把段落拆成字符 span 自行计算起止并绘制高亮。
+  const selPRef = useRef<HTMLElement | null>(null)
+  const selOriginalHtmlRef = useRef<string | null>(null)
+  const selAnchorRef = useRef(0)
+  const selFocusRef = useRef(0)
+  const selectionModeRef = useRef(false)
   // 阅读计时：每 15 秒累计一次，离开页面/切后台时补写，避免频繁写 localStorage。
   const elapsedRef = useRef(0)
   const lastTickRef = useRef(Date.now())
@@ -463,6 +470,7 @@ export default function Reader() {
     setPendingText('')
     setNoteDraft('')
     setNoteEditing(false)
+    restoreParagraph()
     selectionActiveRef.current = false
     longPressFired.current = false
     if (longPressTimer.current) { window.clearTimeout(longPressTimer.current); longPressTimer.current = null }
@@ -611,39 +619,135 @@ export default function Reader() {
     if (longPressTimer.current) { window.clearTimeout(longPressTimer.current); longPressTimer.current = null }
   }
 
-  function paragraphTextAt(x: number, y: number): string {
+  function restoreParagraph() {
+    const p = selPRef.current
+    if (p && selOriginalHtmlRef.current !== null) p.innerHTML = selOriginalHtmlRef.current
+    selPRef.current = null
+    selOriginalHtmlRef.current = null
+    selAnchorRef.current = 0
+    selFocusRef.current = 0
+    selectionModeRef.current = false
+  }
+
+  function paragraphAt(x: number, y: number): HTMLElement | null {
     const article = articleRef.current
-    if (!article) return ''
+    if (!article) return null
     // page-tap 热区在正文之上；elementsFromPoint 返回层叠元素，从中找正文内的 <p>。
     const stack = typeof document.elementsFromPoint === 'function' ? document.elementsFromPoint(x, y) : []
     for (const el of stack) {
-      if (article.contains(el) && el.tagName === 'P') return (el.textContent || '').trim()
+      if (article.contains(el) && el.tagName === 'P') return el as HTMLElement
     }
     // 回退：热区元素本身没有 <p> 时，从 article 内按坐标取最深的段落。
-    let best = ''
+    let best: HTMLElement | null = null
     let bestArea = Infinity
     article.querySelectorAll('p').forEach(p => {
       const r = p.getBoundingClientRect()
       if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
         const area = r.width * r.height
-        if (area < bestArea) { bestArea = area; best = (p.textContent || '').trim() }
+        if (area < bestArea) { bestArea = area; best = p }
       }
     })
     return best
   }
 
+  // 把段落的每个文本节点拆成单字 span，用于坐标命中和自定义高亮。
+  // 不修改正文源 HTML：进入选区前保存 innerHTML，退出时原样恢复。
+  function splitParagraph(p: HTMLElement) {
+    const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT)
+    const textNodes: Text[] = []
+    let n: Node | null = walker.nextNode()
+    while (n) {
+      if ((n.nodeValue || '').length) textNodes.push(n as Text)
+      n = walker.nextNode()
+    }
+    let idx = 0
+    for (const node of textNodes) {
+      const frag = document.createDocumentFragment()
+      const value = node.nodeValue || ''
+      for (let i = 0; i < value.length; i++) {
+        const span = document.createElement('span')
+        span.className = 'sel-char'
+        span.setAttribute('data-char-idx', String(idx++))
+        span.textContent = value[i]
+        frag.appendChild(span)
+      }
+      node.parentNode?.replaceChild(frag, node)
+    }
+  }
+
+  function charIndexAt(x: number, y: number): number {
+    const p = selPRef.current
+    if (!p) return -1
+    const spans = Array.from(p.querySelectorAll<HTMLElement>('.sel-char'))
+    if (!spans.length) return -1
+    const stack = typeof document.elementsFromPoint === 'function' ? document.elementsFromPoint(x, y) : []
+    for (const el of stack) {
+      if (el instanceof HTMLElement && el.classList.contains('sel-char') && p.contains(el)) {
+        return Number(el.getAttribute('data-char-idx')) || 0
+      }
+    }
+    let best = 0
+    let bestDist = Infinity
+    spans.forEach((el, i) => {
+      const r = el.getBoundingClientRect()
+      const dx = Math.max(r.left - x, 0, x - r.right)
+      const dy = Math.max(r.top - y, 0, y - r.bottom)
+      const d = dx * dx + dy * dy
+      if (d < bestDist) { bestDist = d; best = i }
+    })
+    return best
+  }
+
+  function paintSelection() {
+    const p = selPRef.current
+    if (!p) return
+    const a = Math.min(selAnchorRef.current, selFocusRef.current)
+    const b = Math.max(selAnchorRef.current, selFocusRef.current)
+    p.querySelectorAll<HTMLElement>('.sel-char').forEach(el => {
+      const i = Number(el.getAttribute('data-char-idx')) || 0
+      el.classList.toggle('sel-active', i >= a && i <= b)
+    })
+  }
+
+  function selectedText(): string {
+    const p = selPRef.current
+    if (!p) return ''
+    const a = Math.min(selAnchorRef.current, selFocusRef.current)
+    const b = Math.max(selAnchorRef.current, selFocusRef.current)
+    let out = ''
+    p.querySelectorAll<HTMLElement>('.sel-char').forEach(el => {
+      const i = Number(el.getAttribute('data-char-idx')) || 0
+      if (i >= a && i <= b) out += el.textContent || ''
+    })
+    return out.trim()
+  }
+
+  // 长按进入自定义选字：命中段落 → 拆字 → 以触点为锚点，随后 touchmove 拖动选择。
   function fireLongPress(x: number, y: number) {
-    const text = paragraphTextAt(x, y)
-    if (!text || text.length < 2) return
-    longPressFired.current = true
-    selectionActiveRef.current = true
-    setPendingText(text.slice(0, 500))
+    if (selectionModeRef.current) return
+    restoreParagraph()
+    selectionActiveRef.current = false
+    setPendingText('')
     setNoteDraft('')
     setNoteEditing(false)
+    const p = paragraphAt(x, y)
+    if (!p) return
+    const text = (p.textContent || '').trim()
+    if (text.length < 2) return
+    selOriginalHtmlRef.current = p.innerHTML
+    splitParagraph(p)
+    selPRef.current = p
+    const idx = charIndexAt(x, y)
+    selAnchorRef.current = idx
+    selFocusRef.current = idx
+    selectionModeRef.current = true
+    longPressFired.current = true
+    paintSelection()
     try { navigator.vibrate?.(12) } catch { /* ignore */ }
   }
 
   function clearPendingSelection() {
+    restoreParagraph()
     selectionActiveRef.current = false
     longPressFired.current = false
     setPendingText('')
@@ -931,9 +1035,16 @@ export default function Reader() {
     }, 500)
   }
   function onTouchMove(e: React.TouchEvent) {
-    const s = touchStart.current
     const t = e.touches[0]
-    if (!s || !t) return
+    if (!t) return
+    // 选字模式：按住后拖动即移动选区末端，不再按翻页滑动处理。
+    if (selectionModeRef.current) {
+      const idx = charIndexAt(t.clientX, t.clientY)
+      if (idx >= 0) { selFocusRef.current = idx; paintSelection() }
+      return
+    }
+    const s = touchStart.current
+    if (!s) return
     // 手指移动超过 12px 视为翻页滑动，取消长按。
     if (Math.abs(t.clientX - s.x) > 12 || Math.abs(t.clientY - s.y) > 12) clearLongPressTimer()
   }
@@ -942,9 +1053,28 @@ export default function Reader() {
     clearLongPressTimer()
     const s = touchStart.current
     touchStart.current = null
+    // 选字结束：把自定义选区文字交给浮条，保留高亮直至关闭。
+    if (selectionModeRef.current) {
+      selectionModeRef.current = false
+      longPressFired.current = false
+      const text = selectedText()
+      if (text) {
+        setPendingText(text.slice(0, 500))
+        setNoteDraft('')
+        setNoteEditing(false)
+        selectionActiveRef.current = true
+      } else {
+        clearPendingSelection()
+      }
+      return 'longpress'
+    }
     if (!s) return 'tap'
+    // 笔记浮条已打开：点击正文非笔记区域只隐藏浮条，不翻页、不唤控制栏。
+    if (selectionActiveRef.current || pendingText) {
+      clearPendingSelection()
+      return 'longpress'
+    }
     if (longPressFired.current) { longPressFired.current = false; return 'longpress' }
-    if (selectionActiveRef.current) return 'longpress'
     const t = e.changedTouches[0]
     if (!t) return 'tap'
     const dx = t.clientX - s.x
@@ -1043,7 +1173,17 @@ export default function Reader() {
   }
 
   return (
-    <div className={pageClass} ref={viewportRef} style={{ background: theme.bg, color: theme.fg, filter: `brightness(${settings.brightness})`, ...readerVars }}>
+    <div
+      className={pageClass}
+      ref={viewportRef}
+      onPointerDownCapture={e => {
+        // 笔记浮条打开时，点击浮条以外的任何区域（正文/工具栏/顶部栏）都隐藏浮条。
+        if (!selectionActiveRef.current) return
+        if ((e.target as HTMLElement)?.closest?.('.note-pop')) return
+        clearPendingSelection()
+      }}
+      style={{ background: theme.bg, color: theme.fg, filter: `brightness(${settings.brightness})`, ...readerVars }}
+    >
       {/* 顶部章节名常显：仅章节名，去掉「读书」前缀与右侧目录按钮 */}
       <div className="reader-top reader-top-floating" onClick={e => e.stopPropagation()}>
         <button className="icon-btn reader-top-back" onClick={leaveReader} aria-label="返回">‹</button>
