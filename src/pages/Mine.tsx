@@ -120,6 +120,7 @@ export default function Mine() {
             <span className="update-primary">{checking ? '正在检查…' : '检查更新'}</span>
             <span className="update-secondary">当前 v{APP_VERSION} · 中转加速，GitHub 归档</span>
           </span>
+          {updateInfo?.hasUpdate && <span className="update-badge">有更新</span>}
           <span className="row-arrow">›</span>
         </button>
         {updateInfo && (

@@ -260,6 +260,7 @@ button { cursor: pointer; }
 .update-labels { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
 .update-primary { font-size: 14px; color: var(--text); }
 .update-secondary { font-size: 11px; color: var(--muted); }
+.update-badge { flex: 0 0 auto; margin-left: 8px; padding: 3px 8px; border-radius: 999px; background: #ff4d4f; color: #fff; font-size: 11px; font-weight: 600; line-height: 1.2; }
 .update-panel { border-top: 1px solid var(--line); padding: 10px 14px 12px; }
 .update-panel-title { font-size: 13px; font-weight: 600; color: var(--accent); margin-bottom: 6px; }
 .update-panel-body { font-size: 12px; color: var(--muted); line-height: 1.6; white-space: pre-wrap; }
