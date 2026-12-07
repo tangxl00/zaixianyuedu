@@ -1,6 +1,6 @@
 import Foundation
 import Capacitor
-import sherpa_onnx
+import SherpaOnnx
 import AVFoundation
 
 /// 端侧神经 TTS（sherpa-onnx Kokoro multi-lang v1_1 int8）。
