@@ -6,6 +6,7 @@ import {
   APP_VERSION, autoCheckUpdate, openGitHubDownload, openPlatformDownload, pickPlatformAsset,
   useUpdateState, type ReleaseInfo
 } from '../update'
+import { syncAppConfig, useAppConfig } from '../app-config'
 import {
   clearCache, clearReadHistory, loadNotes, loadReadHistory, loadReadStats,
   loadSettings, saveSettings, type ReadRecord
@@ -20,6 +21,7 @@ export default function Mine() {
   const [updateMsg, setUpdateMsg] = useState('')
   const [dismissedVersion, setDismissedVersion] = useState('')
   const autoUpdate = useUpdateState()
+  const appConfig = useAppConfig()
   const nav = useNavigate()
 
   useEffect(() => { setRecords(loadReadHistory()) }, [])
@@ -36,8 +38,8 @@ export default function Mine() {
     setUpdateMsg('')
     setDismissedVersion('')
     try {
-      // 只展示版本信息，是否更新由用户选择
-      const result = await autoCheckUpdate(true)
+      // 只展示版本信息，是否更新由用户选择；同时刷新云端配置。
+      const [result] = await Promise.all([autoCheckUpdate(true), syncAppConfig(true)])
       if (result) setUpdateInfo(result)
       else setUpdateMsg('检查更新失败，请稍后重试')
     } finally {
@@ -88,25 +90,27 @@ export default function Mine() {
         </div>
       </div>
 
+      {appConfig.announcement && <div className="mine-announcement">{appConfig.announcement}</div>}
+
       <div className="mine-group">
         <div className="group-title">阅读</div>
         <button className="mine-row" onClick={() => nav('/history')}>
           <span className="row-ico">◷</span><span>阅读记录</span><span className="row-count">{records.length}</span><span className="row-arrow">›</span>
         </button>
-        <button className="mine-row" onClick={() => nav('/stats')}>
+        {appConfig.features.stats && <button className="mine-row" onClick={() => nav('/stats')}>
           <span className="row-ico">▥</span><span>阅读统计</span><span className="row-count">{loadReadStats().totalSeconds > 0 ? Math.floor(loadReadStats().totalSeconds / 3600) + '小时' : '暂无数据'}</span><span className="row-arrow">›</span>
-        </button>
+        </button>}
         <button className="mine-row" onClick={() => nav('/notes')}>
           <span className="row-ico">✎</span><span>我的笔记</span><span className="row-count">{loadNotes().length} 条</span><span className="row-arrow">›</span>
         </button>
       </div>
 
-      <div className="mine-group">
+      {appConfig.features.sync && <div className="mine-group">
         <div className="group-title">数据</div>
         <button className="mine-row" onClick={() => nav('/sync')}>
           <span className="row-ico">☁</span><span>云端同步</span><span className="row-count">{loadSettings().syncCode ? '已设置同步码' : '未启用'}</span><span className="row-arrow">›</span>
         </button>
-      </div>
+      </div>}
 
       <div className="mine-group">
         <div className="group-title">设置</div>

@@ -3,29 +3,15 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { explore, prefetchExplore, searchWithProgress, type SearchBook, type SourceSearchState } from '../api'
 import { ALL_SOURCES } from '../booksource/registry'
 import { addSearchHistory, clearDiscoverSearch, clearSearchHistory, loadDiscoverSearch, loadDiscoverSource, loadSearchHistory, saveDiscoverSearch, saveDiscoverSource } from '../store'
+import { useAppConfig } from '../app-config'
 import { CoverImage } from '../components/CoverImage'
 
-const CATEGORIES = [
-  { name: '玄幻', url: '/xuanhuan/' },
-  { name: '仙侠', url: '/xianxia/' },
-  { name: '都市', url: '/dushi/' },
-  { name: '历史', url: '/lishi/' },
-  { name: '军事', url: '/junshi/' },
-  { name: '科幻', url: '/kehuan/' },
-  { name: '言情', url: '/yanqing/' }
-]
-
-// 情绪标签找书：点击后以关键词触发全源搜索（走已有 doSearch 快照链路）。
-const MOOD_TAGS = [
-  { name: '解压爽看', q: '爽文' },
-  { name: '治愈系', q: '治愈' },
-  { name: '烧脑推理', q: '推理' },
-  { name: '甜宠', q: '甜宠' },
-  { name: '重生逆袭', q: '重生' },
-  { name: '无限流', q: '无限流' }
-]
+// 分类与情绪标签走云端配置热更新（默认值为 app-config 内置兜底，见 src/app-config.ts）。
 
 export default function Discover() {
+  const appConfig = useAppConfig()
+  const CATEGORIES = appConfig.categories
+  const MOOD_TAGS = appConfig.moodTags
   const [params] = useSearchParams()
   const urlQuery = params.get('q') || ''
   // 返回还原：URL 带 ?q= 时优先读取搜索快照，直接停在搜索结果界面。
@@ -73,14 +59,16 @@ export default function Discover() {
     let alive = true
     setLoading(true)
     setError('')
-    void explore(CATEGORIES[category].url, sourceId)
+    // 云端分类数量变化时钳制索引，避免越界。
+    const active = category < CATEGORIES.length ? category : 0
+    void explore(CATEGORIES[active].url, sourceId)
       .then(list => {
         if (!alive) return
         setBooks(list)
         // 当前分类加载完成后，延迟预取相邻分类，切换时秒开。
         window.setTimeout(() => {
           if (!alive) return
-          for (const next of [category + 1, category - 1, category + 2]) {
+          for (const next of [active + 1, active - 1, active + 2]) {
             if (next >= 0 && next < CATEGORIES.length) prefetchExplore(CATEGORIES[next].url, sourceId)
           }
         }, 400)
@@ -88,7 +76,7 @@ export default function Discover() {
       .catch(e => { if (alive) { setError(String((e as Error).message || e)); setBooks([]) } })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [category, sourceId])
+  }, [category, sourceId, CATEGORIES])
 
   async function doSearch(q: string) {
     const value = q.trim()
@@ -208,14 +196,16 @@ export default function Discover() {
         </div>
       </div>
 
-      <div className="mood-tags">
-        <span className="mood-label">按心情找</span>
-        <div className="mood-scroll">
-          {MOOD_TAGS.map(m => (
-            <button key={m.name} onClick={() => void doSearch(m.q)}>{m.name}</button>
-          ))}
+      {appConfig.features.showMoodTags && (
+        <div className="mood-tags">
+          <span className="mood-label">按心情找</span>
+          <div className="mood-scroll">
+            {MOOD_TAGS.map(m => (
+              <button key={m.name} onClick={() => void doSearch(m.q)}>{m.name}</button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {error && <div className="error">{error}</div>}
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { contentCache, getContentChain, getToc, searchWithProgress, type Chapter, type ContentResult, type SearchBook, type SourceSearchState } from '../api'
+import { getAppConfig } from '../app-config'
 import {
   addNote, addReadingTime, addToShelf, defaultSettings, getChapterNotes, loadNotes,
   loadSettings, loadShelf, markChapterBaseline, removeNote, saveSettings,
@@ -159,7 +160,8 @@ export default function Reader() {
   const [tts, setTts] = useState<{ speaking: boolean; rate: number; minutes: number; scope: 'chapter' | 'page'; voice: string }>(() => {
     let voice = ''
     try { voice = localStorage.getItem('zyyue.ttsVoice.v1') || '' } catch { /* ignore */ }
-    return { speaking: false, rate: 1, minutes: 0, scope: 'chapter', voice }
+    // 默认倍速走云端配置（用户进入阅读器时配置通常已拉取完成）；不响应式覆盖用户实时调整。
+    return { speaking: false, rate: getAppConfig().ttsDefaultRate, minutes: 0, scope: 'chapter', voice }
   })
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
   const [ttsActiveIdx, setTtsActiveIdx] = useState(-1)
@@ -1113,7 +1115,7 @@ export default function Reader() {
     if (dragHandleRef.current) {
       dragHandleRef.current = null
       const text = selectedText()
-      if (text) setPendingText(text.slice(0, 500))
+      if (text) setPendingText(text.slice(0, getAppConfig().noteMaxChars))
       return 'longpress'
     }
     // 选字结束：把自定义选区文字交给浮条，保留高亮直至关闭。
@@ -1122,7 +1124,7 @@ export default function Reader() {
       longPressFired.current = false
       const text = selectedText()
       if (text) {
-        setPendingText(text.slice(0, 500))
+        setPendingText(text.slice(0, getAppConfig().noteMaxChars))
         setNoteDraft('')
         setNoteEditing(false)
         selectionActiveRef.current = true

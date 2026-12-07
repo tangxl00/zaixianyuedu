@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { loadSettings } from './store'
 import { syncCloudSources } from './booksource/cloud-sync'
+import { syncAppConfig } from './app-config'
 import { autoCheckUpdate, useUpdateState } from './update'
 import Shelf from './pages/Shelf'
 import Discover from './pages/Discover'
@@ -82,6 +83,17 @@ export default function App() {
     void syncCloudSources()
     const onVisible = () => {
       if (document.visibilityState === 'visible') void syncCloudSources()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [])
+
+  // 应用配置走云端：发现分类/情绪标签/公告/功能开关等数据层参数热更新，
+  // 与书源同一中转链路；失败静默保留上次缓存，不影响任何界面可用性。
+  useEffect(() => {
+    void syncAppConfig()
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void syncAppConfig()
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
