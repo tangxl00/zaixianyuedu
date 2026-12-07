@@ -186,6 +186,8 @@ export default function Reader() {
   const selAnchorRef = useRef(0)
   const selFocusRef = useRef(0)
   const selectionModeRef = useRef(false)
+  // 笔记浮条打开后，抓住首/尾光标拖动微调选区；记录当前正被拖动的一端。
+  const dragHandleRef = useRef<'start' | 'end' | null>(null)
   // 阅读计时：每 15 秒累计一次，离开页面/切后台时补写，避免频繁写 localStorage。
   const elapsedRef = useRef(0)
   const lastTickRef = useRef(Date.now())
@@ -627,6 +629,7 @@ export default function Reader() {
     selAnchorRef.current = 0
     selFocusRef.current = 0
     selectionModeRef.current = false
+    dragHandleRef.current = null
   }
 
   function paragraphAt(x: number, y: number): HTMLElement | null {
@@ -696,6 +699,35 @@ export default function Reader() {
       if (d < bestDist) { bestDist = d; best = i }
     })
     return best
+  }
+
+  // 浮条打开后，判断触点是否落在首/尾光标端点附近（容差 30px，照顾手指精度）。
+  // 光标本身是伪元素无法命中，改判它附着的字符 span；a===b 时同一 span 两端都有，
+  // 用触点相对字符中心的左右决定抓哪一端。
+  function hitHandle(x: number, y: number): 'start' | 'end' | null {
+    const p = selPRef.current
+    if (!p || !selectionActiveRef.current) return null
+    const startEl = p.querySelector<HTMLElement>('.sel-cursor-start')
+    const endEl = p.querySelector<HTMLElement>('.sel-cursor-end')
+    if (!startEl && !endEl) return null
+    const TOL = 30
+    const rect = (el: HTMLElement | null) => el ? el.getBoundingClientRect() : null
+    const a = rect(startEl)
+    const b = rect(endEl)
+    const inY = (r: DOMRect | null) => !!r && y >= r.top - TOL && y <= r.bottom + TOL
+    const cands: { kind: 'start' | 'end'; r: DOMRect }[] = []
+    if (a && inY(a)) cands.push({ kind: 'start', r: a })
+    if (b && inY(b)) cands.push({ kind: 'end', r: b })
+    if (!cands.length) return null
+    let best = cands[0]
+    let bestD = Infinity
+    for (const c of cands) {
+      const d = Math.abs(x - (c.r.left + c.r.right) / 2)
+      if (d < bestD) { bestD = d; best = c }
+    }
+    if (bestD > TOL) return null
+    if (startEl === endEl) return x < (best.r.left + best.r.right) / 2 ? 'start' : 'end'
+    return best.kind
   }
 
   function paintSelection() {
@@ -1030,6 +1062,15 @@ export default function Reader() {
   function onTouchStart(e: React.TouchEvent) {
     const t = e.touches[0]
     if (!t) return
+    // 浮条打开时按住首/尾光标：进入端点拖动，不启动长按或翻页判定。
+    if (selectionActiveRef.current) {
+      const h = hitHandle(t.clientX, t.clientY)
+      if (h) {
+        dragHandleRef.current = h
+        clearLongPressTimer()
+        return
+      }
+    }
     touchStart.current = { x: t.clientX, y: t.clientY }
     longPressFired.current = false
     clearLongPressTimer()
@@ -1042,6 +1083,16 @@ export default function Reader() {
   function onTouchMove(e: React.TouchEvent) {
     const t = e.touches[0]
     if (!t) return
+    // 端点拖动：只修改被抓住的一端，paintSelection 重算高亮与两端光标。
+    if (dragHandleRef.current) {
+      const idx = charIndexAt(t.clientX, t.clientY)
+      if (idx >= 0) {
+        if (dragHandleRef.current === 'start') selAnchorRef.current = idx
+        else selFocusRef.current = idx
+        paintSelection()
+      }
+      return
+    }
     // 选字模式：按住后拖动即移动选区末端，不再按翻页滑动处理。
     if (selectionModeRef.current) {
       const idx = charIndexAt(t.clientX, t.clientY)
@@ -1058,6 +1109,13 @@ export default function Reader() {
     clearLongPressTimer()
     const s = touchStart.current
     touchStart.current = null
+    // 端点拖动结束：刷新浮条引文，浮条保持打开以便继续调整。
+    if (dragHandleRef.current) {
+      dragHandleRef.current = null
+      const text = selectedText()
+      if (text) setPendingText(text.slice(0, 500))
+      return 'longpress'
+    }
     // 选字结束：把自定义选区文字交给浮条，保留高亮直至关闭。
     if (selectionModeRef.current) {
       selectionModeRef.current = false
@@ -1185,6 +1243,8 @@ export default function Reader() {
         // 笔记浮条打开时，点击浮条以外的任何区域（正文/工具栏/顶部栏）都隐藏浮条。
         if (!selectionActiveRef.current) return
         if ((e.target as HTMLElement)?.closest?.('.note-pop')) return
+        // 按住光标端点是为了拖动微调选区，不能当作"点击非笔记区域"关闭浮条。
+        if (hitHandle(e.clientX, e.clientY)) return
         clearPendingSelection()
       }}
       style={{ background: theme.bg, color: theme.fg, filter: `brightness(${settings.brightness})`, ...readerVars }}
