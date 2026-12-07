@@ -127,12 +127,11 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
             try fm.createDirectory(at: target, withIntermediateDirectories: true)
         }
         let tarFile = root.appendingPathComponent("model.tar")
-        do {
-            try BZ2Helper.decompress(atPath: archive.path, toTarPath: tarFile.path) { p in
-                self.progress = p
-                self.emitStatus()
-            }
+        let ok = BZ2Helper.decompress(atPath: archive.path, toTarPath: tarFile.path) { p in
+            self.progress = p
+            self.emitStatus()
         }
+        if !ok { throw NSError(domain: "bz decompress failed", code: 4) }
         try extractTar(tarFile, to: target)
         progress = 0.95
         emitStatus()
