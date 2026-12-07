@@ -8,6 +8,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // Override point for customization after application launch.
+        // 显式引用，确保手写 Swift 插件类进入链接产物，使 Capacitor 6 通过
+        // NSClassFromString("NeuralTtsPlugin") 能找到它（否则端侧朗读会被误判为不支持）。
+        _ = NeuralTtsPlugin.self
         return true
     }
 

@@ -24,7 +24,23 @@ let pf = fs.readFileSync(podfile, 'utf8')
 pf = pf.replace("platform :ios, '13.0'", "platform :ios, '15.0'")
 fs.writeFileSync(podfile, pf, 'utf8')
 
-// 幂等：pbxproj 已打过补丁则跳过 pbxproj 部分（Podfile 已处理）。
+// Capacitor 6 运行时通过 capacitor.config.json 的 packageClassList 注册插件。
+// NeuralTtsPlugin.swift 是放在 App target 内的手写插件，不在 node_modules，
+// cap sync 只会扫描 node_modules 插件，因此它生成的 packageClassList 为空，
+// 导致 js 调用 NeuralTts.status() 抛 "not implemented"，Web 层误判为「设备不支持」。
+// 这里把 Swift 类的 @objc 名显式加入注册表；必须在 cap sync 之后执行。
+const capJsonPath = path.resolve(__dirname, '../ios/App/App/capacitor.config.json')
+const capJson = JSON.parse(fs.readFileSync(capJsonPath, 'utf8'))
+if (!Array.isArray(capJson.packageClassList)) capJson.packageClassList = []
+if (!capJson.packageClassList.includes('NeuralTtsPlugin')) {
+  capJson.packageClassList.push('NeuralTtsPlugin')
+  fs.writeFileSync(capJsonPath, JSON.stringify(capJson, null, '\t') + '\n', 'utf8')
+  console.log('registered NeuralTtsPlugin in capacitor.config.json')
+} else {
+  console.log('capacitor.config.json already registered NeuralTtsPlugin')
+}
+
+// 幂等：pbxproj 已打过补丁则跳过 pbxproj 部分（Podfile 与 config 已处理）。
 if (s.includes('NeuralTtsPlugin.swift in Sources')) {
   console.log('pbxproj already patched')
   process.exit(0)

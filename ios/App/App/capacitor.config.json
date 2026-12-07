@@ -19,5 +19,7 @@
 			"enabled": true
 		}
 	},
-	"packageClassList": []
+	"packageClassList": [
+		"NeuralTtsPlugin"
+	]
 }

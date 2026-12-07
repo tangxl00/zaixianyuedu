@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.9.1** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.9.1/zaixianyuedu-v1.9.1.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.9.1/zaixianyuedu-v1.9.1.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.9.2** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.9.2/zaixianyuedu-v1.9.2.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.9.2/zaixianyuedu-v1.9.2.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -94,6 +94,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.9.2 | 2026-12-07 | 修复 iOS 端侧神经 TTS 插件未注册导致的「设备不支持」误报；双端听书恢复正常 |
 | v1.9.1 | 2026-12-07 | 听书升级为端侧 Kokoro 神经音色（双端），音色清单/模型地址支持云端热更 |
 | v1.9.0 | 2026-12-07 | 落地云端 app-config：发现分类/情绪标签/公告/功能开关/TTS 默认倍速/笔记字数上限走云端热更新，无需重装即可改数据层参数 |
 | v1.8.9 | 2026-12-07 | 笔记浮条弹出后可抓住首尾光标拖动微调选字范围 |
