@@ -1,0 +1,46 @@
+name: Attach iOS IPA to Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach IPA to"
+        required: true
+        default: "v1.9.1"
+
+permissions:
+  contents: write
+
+jobs:
+  attach-ipa:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout ios-dist branch
+        uses: actions/checkout@v4
+        with:
+          ref: ios-dist
+          sparse-checkout: zaixianyuedu.ipa
+          sparse-checkout-cone-mode: false
+
+      - name: Inspect IPA
+        run: |
+          ls -lh zaixianyuedu.ipa
+          sha256sum zaixianyuedu.ipa
+
+      - name: Ensure release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --notes "iOS IPA build $TAG"
+          fi
+
+      - name: Upload IPA to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          cp zaixianyuedu.ipa "zaixianyuedu-${TAG}.ipa"
+          gh release upload "$TAG" "zaixianyuedu-${TAG}.ipa" --clobber
+          gh release view "$TAG"
