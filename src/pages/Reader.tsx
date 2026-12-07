@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { contentCache, getContentChain, getToc, searchWithProgress, type Chapter, type ContentResult, type SearchBook, type SourceSearchState } from '../api'
-import { getAppConfig } from '../app-config'
+import { getAppConfig, useAppConfig } from '../app-config'
+import {
+  checkNeuralTts, getDefaultVoiceSid, getModelUrl, getNeuralStatus, getNeuralVoices,
+  prepareNeuralTts, speakNeural, stopNeuralTts, subscribeNeuralStatus,
+  type NeuralTtsStatus, type NeuralVoice
+} from '../neural-tts'
 import {
   addNote, addReadingTime, addToShelf, defaultSettings, getChapterNotes, loadNotes,
   loadSettings, loadShelf, markChapterBaseline, removeNote, saveSettings,
@@ -156,16 +161,20 @@ export default function Reader() {
   const [settings, setSettings] = useState<Settings>(() => loadSettings())
   const [chrome, setChrome] = useState(false)
   const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout' | 'flip' | 'brightness' | 'source' | 'tts' | 'notes'>('none')
-  // 听书：Web Speech API 逐段朗读；倍速、定时、音色、起点在本地状态维护。
-  const [tts, setTts] = useState<{ speaking: boolean; rate: number; minutes: number; scope: 'chapter' | 'page'; voice: string }>(() => {
-    let voice = ''
-    try { voice = localStorage.getItem('zyyue.ttsVoice.v1') || '' } catch { /* ignore */ }
+  // 听书：端侧神经 TTS（Kokoro）逐段合成；倍速、定时、音色、起点在本地状态维护。
+  const [tts, setTts] = useState<{ speaking: boolean; rate: number; minutes: number; scope: 'chapter' | 'page'; voice: number }>(() => {
+    let voice = getDefaultVoiceSid()
+    try {
+      const saved = Number(localStorage.getItem('zyyue.ttsSid.v1'))
+      if (Number.isInteger(saved) && saved >= 0 && saved <= 102) voice = saved
+    } catch { /* ignore */ }
     // 默认倍速走云端配置（用户进入阅读器时配置通常已拉取完成）；不响应式覆盖用户实时调整。
     return { speaking: false, rate: getAppConfig().ttsDefaultRate, minutes: 0, scope: 'chapter', voice }
   })
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
+  const appConfig = useAppConfig()
+  const voices: NeuralVoice[] = appConfig.ttsVoices
+  const [neural, setNeural] = useState<NeuralTtsStatus>(() => getNeuralStatus())
   const [ttsActiveIdx, setTtsActiveIdx] = useState(-1)
-  const speechRef = useRef<SpeechSynthesisUtterance | null>(null)
   const sleepTimerRef = useRef<number | null>(null)
   const ttsQueueRef = useRef<{ text: string; page: number; idx: number }[]>([])
   const ttsPosRef = useRef(0)
@@ -426,8 +435,7 @@ export default function Reader() {
   const go = useCallback((next: number, atEnd = false) => {
     if (next < 0 || next >= chapters.length) return
     // 翻章时停止当前章朗读，避免语音内容与章节脱节。
-    try { window.speechSynthesis?.cancel() } catch { /* ignore */ }
-    speechRef.current = null
+    void stopNeuralTts()
     setTts(t => ({ ...t, speaking: false }))
     pendingPageRef.current = atEnd ? 'end' : 0
     setIdx(next)
@@ -463,7 +471,7 @@ export default function Reader() {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onHide)
       flushReadingTime()
-      try { window.speechSynthesis?.cancel() } catch { /* ignore */ }
+      void stopNeuralTts()
       if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current)
     }
   }, [bookUrl, flushReadingTime])
@@ -485,17 +493,11 @@ export default function Reader() {
     setTts(t => ({ ...t, speaking: false }))
   }, [bookUrl, targetUrl])
 
-  // 音色：取系统已安装的朗读语音，中文优先；移动端 WebView 离线可用。
+  // 端侧神经 TTS：进入阅读器检查插件与模型状态，并订阅下载/合成进度。
   useEffect(() => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
-    const load = () => {
-      const all = window.speechSynthesis.getVoices() || []
-      const zh = all.filter(v => /^zh/i.test(v.lang) || /Chinese|中文|普通话|Mandarin/i.test(v.name))
-      setVoices(zh.length ? zh : all)
-    }
-    load()
-    window.speechSynthesis.addEventListener?.('voiceschanged', load)
-    return () => window.speechSynthesis.removeEventListener?.('voiceschanged', load)
+    const unsub = subscribeNeuralStatus(() => setNeural(getNeuralStatus()))
+    void checkNeuralTts().then(s => setNeural(s))
+    return unsub
   }, [])
 
   // ===== TTS 听书 =====
@@ -516,14 +518,14 @@ export default function Reader() {
 
   function stopTts(keepQueue = false) {
     ttsTokenRef.current += 1
-    try { window.speechSynthesis?.cancel() } catch { /* ignore */ }
-    speechRef.current = null
+    void stopNeuralTts()
     if (sleepTimerRef.current) { window.clearTimeout(sleepTimerRef.current); sleepTimerRef.current = null }
     if (!keepQueue) { ttsQueueRef.current = []; ttsPosRef.current = 0; setTtsActiveIdx(-1) }
     setTts(t => ({ ...t, speaking: false }))
   }
 
-  function speakAt(pos: number, token: number) {
+  // 逐段合成播放：await 当前段播放结束后再进入下一段（原生 speak Promise 在播完时 resolve）。
+  async function speakAt(pos: number, token: number) {
     if (token !== ttsTokenRef.current) return
     const q = ttsQueueRef.current
     if (pos >= q.length) { stopTts(); showToast('本章朗读完毕'); return }
@@ -535,40 +537,38 @@ export default function Reader() {
       if (bookUrl && chapters[idx]) updateProgress(bookUrl, chapters[idx], chapterPercent(idx), item.page)
     }
     setTtsActiveIdx(pos)
-    const synth = window.speechSynthesis
-    const utter = new SpeechSynthesisUtterance(item.text.slice(0, 20000))
-    utter.lang = 'zh-CN'
-    utter.rate = ttsRateRef.current
-    const chosen = voices.find(v => v.voiceURI === ttsVoiceRef.current)
-    if (chosen) utter.voice = chosen
-    utter.onend = () => { if (token === ttsTokenRef.current) speakAt(pos + 1, token) }
-    utter.onerror = (ev) => {
-      if (token !== ttsTokenRef.current) return
-      const err = (ev as SpeechSynthesisErrorEvent).error
-      if (err === 'interrupted' || err === 'canceled') return
-      speakAt(pos + 1, token)
+    const res = await speakNeural(item.text.slice(0, 500), ttsVoiceRef.current, ttsRateRef.current, token)
+    if (token !== ttsTokenRef.current) return
+    if (!res.ok) {
+      const st = getNeuralStatus()
+      showToast(st.error ? `朗读失败：${st.error.slice(0, 40)}` : '朗读失败，请检查模型是否已下载')
+      stopTts()
+      return
     }
-    speechRef.current = utter
-    synth.speak(utter)
+    speakAt(pos + 1, token)
   }
 
-  function startTts(scopeArg?: 'chapter' | 'page') {
-    const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined
-    if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
-      showToast('当前设备不支持语音朗读')
-      return
+  async function startTts(scopeArg?: 'chapter' | 'page') {
+    // 端侧引擎：先确认模型就绪，未就绪时触发下载（Download 进度在面板展示）。
+    let st = await checkNeuralTts()
+    if (!st.available) { showToast('当前设备不支持端侧语音朗读'); return }
+    if (!st.modelReady && !st.downloading) {
+      showToast('首次使用需下载语音模型（约 90MB），请稍候')
+      const prep = await prepareNeuralTts(getModelUrl())
+      if (!prep.ok) { showToast('模型下载失败，请检查网络后重试'); return }
+      st = await checkNeuralTts()
+      if (!st.modelReady) { showToast('模型尚未就绪，请稍后重试'); return }
     }
     const scope = scopeArg || tts.scope
     if (scopeArg || !ttsQueueRef.current.length) {
       const q = buildTtsQueue(scope)
       if (!q.length) { showToast('本页暂无可朗读内容'); return }
-      try { synth.cancel() } catch { /* ignore */ }
       ttsQueueRef.current = q
       ttsPosRef.current = 0
     }
     setTts(t => ({ ...t, speaking: true, scope }))
     const token = ++ttsTokenRef.current
-    speakAt(ttsPosRef.current, token)
+    void speakAt(ttsPosRef.current, token)
     if (tts.minutes > 0) {
       if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current)
       sleepTimerRef.current = window.setTimeout(() => { stopTts(); showToast(`已朗读 ${tts.minutes} 分钟，定时关闭`) }, tts.minutes * 60 * 1000)
@@ -1372,10 +1372,23 @@ export default function Reader() {
 
           {panel === 'tts' && (
             <div className="reader-panel settings-panel tts-panel">
-              <div className="panel-head">听书 <span className="muted">逐段朗读，当前段落高亮</span></div>
+              <div className="panel-head">听书 <span className="muted">端侧神经音色 · 逐段朗读，当前段落高亮</span></div>
+              {neural.downloading && (
+                <div className="set-line">
+                  <span>模型</span>
+                  <span className="small muted">下载中 {Math.round(neural.progress * 100)}%</span>
+                </div>
+              )}
+              {!neural.available && <div className="font-source-note">当前环境不支持端侧语音朗读（需在 App 内使用）。</div>}
+              {neural.available && !neural.modelReady && !neural.downloading && (
+                <div className="set-line">
+                  <span>模型</span>
+                  <button className="btn" onClick={() => void prepareNeuralTts(getModelUrl()).then(() => checkNeuralTts()).then(setNeural)}>下载语音模型</button>
+                </div>
+              )}
               <div className="set-line">
                 <span>播放</span>
-                <button className="btn primary" onClick={() => tts.speaking ? stopTts() : startTts()}>{tts.speaking ? '暂停' : '开始朗读'}</button>
+                <button className="btn primary" disabled={neural.downloading} onClick={() => tts.speaking ? stopTts() : void startTts()}>{neural.downloading ? '模型下载中…' : tts.speaking ? '暂停' : '开始朗读'}</button>
               </div>
               <div className="set-line">
                 <span>起点</span>
@@ -1392,14 +1405,13 @@ export default function Reader() {
               <div className="set-line">
                 <span>音色</span>
                 <div className="preset-row voice-row">
-                  {voices.length === 0 && <span className="muted small">系统未提供可选语音，将用默认音色</span>}
-                  {voices.map((v, vi) => (
-                    <button key={v.voiceURI + '-' + vi} className={(tts.voice || voices[0]?.voiceURI) === v.voiceURI ? 'on' : ''} title={v.name} onClick={() => {
-                      ttsVoiceRef.current = v.voiceURI
-                      setTts(t => ({ ...t, voice: v.voiceURI }))
-                      try { localStorage.setItem('zyyue.ttsVoice.v1', v.voiceURI) } catch { /* ignore */ }
-                      if (tts.speaking) { stopTts(true); window.setTimeout(() => startTts(), 60) }
-                    }}>{v.name.replace(/^Microsoft\s+/i, '').slice(0, 12)}</button>
+                  {voices.map(v => (
+                    <button key={v.sid} className={tts.voice === v.sid ? 'on' : ''} title={v.label} onClick={() => {
+                      ttsVoiceRef.current = v.sid
+                      setTts(t => ({ ...t, voice: v.sid }))
+                      try { localStorage.setItem('zyyue.ttsSid.v1', String(v.sid)) } catch { /* ignore */ }
+                      if (tts.speaking) { stopTts(true); window.setTimeout(() => void startTts(), 60) }
+                    }}>{v.label}</button>
                   ))}
                 </div>
               </div>
@@ -1427,7 +1439,7 @@ export default function Reader() {
                   ))}
                 </div>
               </div>
-              <div className="font-source-note">音色取系统已安装语音，离线可用；朗读时当前段落底部加深，跨页自动跟随。切章自动停止。</div>
+              <div className="font-source-note">音色由端侧 Kokoro 神经模型合成，首次需下载模型、之后离线可用；朗读时当前段落底部加深，跨页自动跟随。切章自动停止。</div>
             </div>
           )}
 

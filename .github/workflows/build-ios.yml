@@ -33,6 +33,8 @@ jobs:
           run "npm ci" npm ci --no-audit --no-fund
           run "npm run build" npm run build
           run "cap sync ios" npx cap sync ios
+          # cap sync 可能重写 pbxproj；在其后重新注入端侧神经 TTS 原生依赖（幂等脚本）。
+          run "patch ios pbxproj for neural tts" node scripts/patch-ios-pbxproj.cjs
           cd "$GITHUB_WORKSPACE/ios/App"
           run "pod install" pod install --repo-update
 

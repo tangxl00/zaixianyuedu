@@ -6,6 +6,8 @@ import { RELAY_BASE, RELAY_CODE } from './config'
 
 export interface AppCategory { name: string; url: string }
 export interface MoodTag { name: string; q: string }
+// 端侧神经 TTS 音色（sid 对应 Kokoro v1_1 voices.bin 顺序）。走云端下发，改音色无需发版。
+export interface NeuralVoiceConfig { sid: number; label: string; gender: 'female' | 'male' }
 export interface AppFeatures {
   showMoodTags: boolean
   tts: boolean
@@ -20,6 +22,9 @@ export interface AppConfig {
   categories: AppCategory[]
   moodTags: MoodTag[]
   ttsDefaultRate: number
+  ttsVoices: NeuralVoiceConfig[]
+  ttsDefaultVoice: number
+  ttsModelUrl: string
   noteMaxChars: number
   features: AppFeatures
 }
@@ -46,6 +51,17 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     { name: '无限流', q: '无限流' }
   ],
   ttsDefaultRate: 1,
+  // Kokoro v1_1 中文音色：zf_* = sid 3-57（女），zm_* = sid 58-102（男）。
+  ttsVoices: [
+    { sid: 8, label: '晓晓 · 温柔女声', gender: 'female' },
+    { sid: 35, label: '晓云 · 清亮女声', gender: 'female' },
+    { sid: 47, label: '知性女声', gender: 'female' },
+    { sid: 58, label: '云健 · 沉稳男声', gender: 'male' },
+    { sid: 75, label: '云扬 · 活力男声', gender: 'male' },
+    { sid: 93, label: '旁白男声', gender: 'male' }
+  ],
+  ttsDefaultVoice: 8,
+  ttsModelUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2',
   noteMaxChars: 500,
   features: { showMoodTags: true, tts: true, notes: true, sync: true, stats: true }
 }
@@ -69,6 +85,18 @@ function strArray(raw: unknown, fallback: { name: string; url?: string; q?: stri
     : { name: String(x.name), q: String(x.q) })) as AppCategory[] | MoodTag[]
 }
 
+function normalizeVoices(raw: unknown): NeuralVoiceConfig[] {
+  if (!Array.isArray(raw)) return DEFAULT_APP_CONFIG.ttsVoices
+  const list = raw.filter(isObj)
+    .filter(x => Number.isInteger(x.sid) && (x.sid as number) >= 0 && (x.sid as number) <= 102 && typeof x.label === 'string')
+    .map(x => ({
+      sid: x.sid as number,
+      label: String(x.label).slice(0, 24),
+      gender: (x.gender === 'male' ? 'male' : 'female') as 'female' | 'male'
+    }))
+  return list.length ? list : DEFAULT_APP_CONFIG.ttsVoices
+}
+
 // 逐字段校验并回落默认值，避免云端配置写错导致整包不可用。
 export function normalizeAppConfig(raw: unknown): AppConfig {
   if (!isObj(raw)) return { ...DEFAULT_APP_CONFIG }
@@ -81,6 +109,11 @@ export function normalizeAppConfig(raw: unknown): AppConfig {
     categories: strArray(raw.categories, DEFAULT_APP_CONFIG.categories) as AppCategory[],
     moodTags: strArray(raw.moodTags, DEFAULT_APP_CONFIG.moodTags) as MoodTag[],
     ttsDefaultRate: Math.min(3, Math.max(0.5, num(raw.ttsDefaultRate, DEFAULT_APP_CONFIG.ttsDefaultRate))),
+    ttsVoices: normalizeVoices(raw.ttsVoices),
+    ttsDefaultVoice: Number.isInteger(raw.ttsDefaultVoice) && (raw.ttsDefaultVoice as number) >= 0 && (raw.ttsDefaultVoice as number) <= 102
+      ? raw.ttsDefaultVoice as number : DEFAULT_APP_CONFIG.ttsDefaultVoice,
+    ttsModelUrl: typeof raw.ttsModelUrl === 'string' && /^https?:\/\//.test(raw.ttsModelUrl)
+      ? raw.ttsModelUrl.slice(0, 500) : DEFAULT_APP_CONFIG.ttsModelUrl,
     noteMaxChars: Math.min(5000, Math.max(100, Math.round(num(raw.noteMaxChars, DEFAULT_APP_CONFIG.noteMaxChars)))),
     features: {
       showMoodTags: bool(f.showMoodTags, true),
