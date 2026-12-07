@@ -5,9 +5,11 @@
 @interface BZ2Helper : NSObject
 
 /// 解压 bz2 文件到目标 tar 路径。progress 回调参数 0..1（按输入字节比例）。
-+ (void)decompressFileAtPath:(NSString *)sourcePath
-                  toTarPath:(NSString *)tarPath
-                   progress:(void (^ _Nullable)(float))progress
-                      error:(NSError * _Nullable __autoreleasing *)error;
+/// NSError** 使 Swift 侧导入为 throws。
++ (void)decompressAtPath:(NSString *)sourcePath
+               toTarPath:(NSString *)tarPath
+                progress:(void (^ _Nullable)(float))progress
+                   error:(NSError * _Nullable __autoreleasing *)error
+    NS_SWIFT_NAME(decompress(atPath:toTarPath:progress:));
 
 @end

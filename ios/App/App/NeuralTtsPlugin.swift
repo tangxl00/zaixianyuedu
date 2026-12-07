@@ -127,12 +127,12 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
             try fm.createDirectory(at: target, withIntermediateDirectories: true)
         }
         let tarFile = root.appendingPathComponent("model.tar")
-        var bzError: NSError?
-        BZ2Helper.decompressFile(atPath: archive.path, toTarPath: tarFile.path, progress: { p in
-            self.progress = p
-            self.emitStatus()
-        }, error: &bzError)
-        if let e = bzError { throw e }
+        do {
+            try BZ2Helper.decompress(atPath: archive.path, toTarPath: tarFile.path) { p in
+                self.progress = p
+                self.emitStatus()
+            }
+        }
         try extractTar(tarFile, to: target)
         progress = 0.95
         emitStatus()
@@ -190,8 +190,8 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
             model: d.appendingPathComponent("model.onnx").path,
             voices: d.appendingPathComponent("voices.bin").path,
             tokens: d.appendingPathComponent("tokens.txt").path,
-            lexicon: lexiconString(d),
-            dataDir: d.appendingPathComponent("espeak-ng-data").path
+            dataDir: d.appendingPathComponent("espeak-ng-data").path,
+            lexicon: lexiconString(d)
         )
         var modelConfig = sherpaOnnxOfflineTtsModelConfig(kokoro: kokoro)
         var config = sherpaOnnxOfflineTtsConfig(model: modelConfig)

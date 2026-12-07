@@ -4,10 +4,10 @@
 
 @implementation BZ2Helper
 
-+ (void)decompressFileAtPath:(NSString *)sourcePath
-                  toTarPath:(NSString *)tarPath
-                   progress:(void (^)(float))progress
-                      error:(NSError *__autoreleasing *)error {
++ (void)decompressAtPath:(NSString *)sourcePath
+               toTarPath:(NSString *)tarPath
+                progress:(void (^)(float))progress
+                   error:(NSError *__autoreleasing *)error {
     FILE *in = fopen([sourcePath fileSystemRepresentation], "rb");
     if (!in) {
         if (error) *error = [NSError errorWithDomain:@"BZ2Helper" code:1 userInfo:@{NSLocalizedDescriptionKey: @"cannot open archive"}];
