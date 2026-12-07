@@ -705,7 +705,12 @@ export default function Reader() {
     const b = Math.max(selAnchorRef.current, selFocusRef.current)
     p.querySelectorAll<HTMLElement>('.sel-char').forEach(el => {
       const i = Number(el.getAttribute('data-char-idx')) || 0
-      el.classList.toggle('sel-active', i >= a && i <= b)
+      const active = i >= a && i <= b
+      el.classList.toggle('sel-active', active)
+      // 选区两端光标提示：起点在左、终点在右；拖动时随焦点实时移动。
+      // 每次重绘先清除旧光标类，避免残留；a===b 时同一字符同时带两端光标。
+      el.classList.toggle('sel-cursor-start', active && i === a)
+      el.classList.toggle('sel-cursor-end', active && i === b)
     })
   }
 

@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.8.7** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.8.7/zaixianyuedu-v1.8.7.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.8.7/zaixianyuedu-v1.8.7.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.8.8** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.8.8/zaixianyuedu-v1.8.8.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.8.8/zaixianyuedu-v1.8.8.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -94,6 +94,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.8.8 | 2026-12-07 | 笔记选区首末端增加光标提示，拖动选字时清晰显示起止位置 |
 | v1.8.7 | 2026-12-06 | 启动与回到前台自动检查版本更新，发现新版本时在底部导航和「我的」页提示「有更新」 |
 | v1.8.6 | 2026-12-06 | 长按阅读自定义逐字选区（拖动选择文字，不再是整段）；笔记浮条取消按钮加大；点击非笔记区域自动隐藏浮条 |
 | v1.8.5 | 2026-12-06 | 「我的」页检查更新后增加「有更新」红色徽标提示 |

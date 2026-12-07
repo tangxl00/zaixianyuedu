@@ -439,12 +439,29 @@ button { cursor: pointer; }
   letter-spacing: var(--reader-letter, 0);
 }
 /* 自定义逐字选区：index 与选区高亮由 App 自绘，不触发 iOS 原生手柄与菜单 */
-.article .sel-char { background: transparent; }
+.article .sel-char { background: transparent; position: relative; }
 .article .sel-char.sel-active {
   background: rgba(94, 168, 255, .38);
   box-shadow: inset 0 -2px 0 rgba(58, 130, 220, .75);
   border-radius: 2px;
 }
+/* 笔记选区两端光标提示：起点在字符左缘、终点在字符右缘。
+   白描边 + 蓝色光晕保证在深浅主题与蓝色高亮背景上都清晰可见。 */
+.article .sel-char.sel-cursor-start::before,
+.article .sel-char.sel-cursor-end::after {
+  content: '';
+  position: absolute;
+  top: -.16em;
+  bottom: -.16em;
+  width: 2px;
+  background: #2f7fe0;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .85), 0 0 4px rgba(47, 127, 224, .6);
+  z-index: 2;
+  pointer-events: none;
+}
+.article .sel-char.sel-cursor-start::before { left: -1px; }
+.article .sel-char.sel-cursor-end::after { right: -1px; }
 /* 章节标题独占一行居中加粗（爱阅记「常规」版式 titleAlignment=1 / titleFontBoldSize=1） */
 .article p.chapter-title {
   text-indent: 0; text-align: center;
