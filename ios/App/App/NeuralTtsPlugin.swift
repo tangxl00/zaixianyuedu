@@ -114,8 +114,15 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
         let partial = root.appendingPathComponent("model.tar.bz2.part")
 
         guard let url = URL(string: urlString) else { throw NSError(domain: "bad url", code: 1) }
-        let (tmp, response) = try URLSession.shared.synchronousDownload(from: url)
-        _ = response
+        // 下载阶段映射 0 -> 0.8；进度由 URLSessionDownloadDelegate 逐包上报。
+        let delegate = NeuralTtsDownloadDelegate { [weak self] frac in
+            guard let self = self else { return }
+            self.progress = Float(min(0.8, max(0, frac * 0.8)))
+            self.emitStatus()
+        }
+        let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let tmp = try delegate.downloadSync(session, from: url)
         try? fm.removeItem(at: partial)
         try fm.moveItem(at: tmp, to: partial)
         try? fm.removeItem(at: archive)
@@ -127,8 +134,9 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
             try fm.createDirectory(at: target, withIntermediateDirectories: true)
         }
         let tarFile = root.appendingPathComponent("model.tar")
+        // 解压阶段映射 0.8 -> 0.95（p 为解压内部进度 0~1）。
         let ok = BZ2Helper.decompress(atPath: archive.path, toTarPath: tarFile.path) { p in
-            self.progress = p
+            self.progress = 0.8 + Float(p) * 0.15
             self.emitStatus()
         }
         if !ok { throw NSError(domain: "bz decompress failed", code: 4) }
@@ -287,21 +295,56 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
-extension URLSession {
-    /// 同步下载到临时文件（仅用于后台队列调用）。
-    func synchronousDownload(from url: URL) throws -> (URL, URLResponse) {
-        let semaphore = DispatchSemaphore(value: 0)
-        var result: (URL?, URLResponse?, Error?) = (nil, nil, nil)
-        let task = self.downloadTask(with: url) { location, response, error in
-            result = (location, response, error)
-            semaphore.signal()
-        }
+/// 带进度上报的同步下载 delegate：在 worker 队列用 semaphore 等待完成，
+/// didWriteData 逐包回调进度（0~1），避免大文件下载期间进度条一直停在 0%。
+private final class NeuralTtsDownloadDelegate: NSObject, URLSessionDownloadDelegate {
+    private let onProgress: (Double) -> Void
+    private let semaphore = DispatchSemaphore(value: 0)
+    private var result: Result<URL, Error>?
+    private var lastProgress: Double = -1
+
+    init(onProgress: @escaping (Double) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func downloadSync(_ session: URLSession, from url: URL) throws -> URL {
+        let task = session.downloadTask(with: url)
         task.resume()
         semaphore.wait()
-        if let error = result.2 { throw error }
-        guard let location = result.0 else { throw NSError(domain: "download failed", code: 7) }
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".bz2")
-        try? FileManager.default.copyItem(at: location, to: tmp)
-        return (tmp, result.1!)
+        switch result {
+        case .success(let file): return file
+        case .failure(let error): throw error
+        case .none: throw NSError(domain: "download failed", code: 7)
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite: Int64) {
+        guard totalBytesExpectedToWrite > 0 else { return }
+        let frac = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        // 节流：每 0.5% 上报一次，避免频繁跨线程刷新 UI。
+        if frac - lastProgress >= 0.005 || frac >= 1 {
+            lastProgress = frac
+            onProgress(frac)
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString + ".bz2")
+        do {
+            try FileManager.default.copyItem(at: location, to: tmp)
+            result = .success(tmp)
+        } catch {
+            result = .failure(error)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    didCompleteWithError error: Error?) {
+        if let error = error, result == nil { result = .failure(error) }
+        semaphore.signal()
     }
 }
