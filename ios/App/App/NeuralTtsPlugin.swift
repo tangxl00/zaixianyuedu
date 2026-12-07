@@ -39,13 +39,23 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
         return modelRoot().appendingPathComponent(Self.modelDirName, isDirectory: true)
     }
 
+    /// int8 模型包内文件名是 model.int8.onnx，非量化包是 model.onnx，两者都兼容。
+    private func modelFileName() -> String {
+        let fm = FileManager.default
+        let d = modelDir()
+        if fm.fileExists(atPath: d.appendingPathComponent("model.int8.onnx").path) { return "model.int8.onnx" }
+        return "model.onnx"
+    }
+
     private func modelExists() -> Bool {
         let fm = FileManager.default
         let d = modelDir()
-        return fm.fileExists(atPath: d.appendingPathComponent("model.onnx").path)
+        let us = d.appendingPathComponent("lexicon-us-en.txt").path
+        let zh = d.appendingPathComponent("lexicon-zh.txt").path
+        return fm.fileExists(atPath: d.appendingPathComponent(modelFileName()).path)
             && fm.fileExists(atPath: d.appendingPathComponent("voices.bin").path)
             && fm.fileExists(atPath: d.appendingPathComponent("tokens.txt").path)
-            && fm.fileExists(atPath: d.appendingPathComponent("espeak-ng-data").path)
+            && (fm.fileExists(atPath: us) || fm.fileExists(atPath: zh))
     }
 
     private func statusDict() -> [String: Any] {
@@ -193,11 +203,13 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
     private func initTts() throws {
         if tts != nil || !modelExists() { return }
         let d = modelDir()
+        let espeak = d.appendingPathComponent("espeak-ng-data").path
+        let dataDir = FileManager.default.fileExists(atPath: espeak) ? espeak : ""
         var kokoro = sherpaOnnxOfflineTtsKokoroModelConfig(
-            model: d.appendingPathComponent("model.onnx").path,
+            model: d.appendingPathComponent(modelFileName()).path,
             voices: d.appendingPathComponent("voices.bin").path,
             tokens: d.appendingPathComponent("tokens.txt").path,
-            dataDir: d.appendingPathComponent("espeak-ng-data").path,
+            dataDir: dataDir,
             lexicon: lexiconString(d)
         )
         var modelConfig = sherpaOnnxOfflineTtsModelConfig(kokoro: kokoro)

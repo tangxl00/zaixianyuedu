@@ -555,7 +555,7 @@ export default function Reader() {
     if (!st.modelReady && !st.downloading) {
       showToast('首次使用需下载语音模型（约 90MB），请稍候')
       const prep = await prepareNeuralTts(getModelUrl())
-      if (!prep.ok) { showToast('模型下载失败，请检查网络后重试'); return }
+      if (!prep.ok) { showToast(prep.error ? `模型加载失败：${prep.error.slice(0, 40)}` : '模型下载失败，请检查网络后重试'); return }
       st = await checkNeuralTts()
       if (!st.modelReady) { showToast('模型尚未就绪，请稍后重试'); return }
     }
