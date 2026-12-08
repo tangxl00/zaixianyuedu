@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { RELAY_BASE, RELAY_CODE } from './config'
 
-export const APP_VERSION = '1.9.7'
+export const APP_VERSION = '1.9.8'
 export const RELEASES_URL = 'https://github.com/tangxl00/zaixianyuedu/releases'
 
 export interface UpdateAsset {

@@ -1453,6 +1453,20 @@ export default function Reader() {
                 <span>播放</span>
                 <button className="btn primary" disabled={neural.downloading} onClick={() => tts.speaking ? stopTts() : void startTts()}>{neural.downloading ? '模型下载中…' : tts.speaking ? '暂停' : '开始朗读'}</button>
               </div>
+              {tts.speaking && (
+                <div className="set-line">
+                  <span>诊断</span>
+                  <span className="small muted">
+                    第 {neural.diagSeg || 0} 段 · {neural.diagChars || 0} 字 · 生成 {neural.diagGenMs ? (neural.diagGenMs / 1000).toFixed(1) : '0'}s · 播放 {neural.diagPlayMs ? (neural.diagPlayMs / 1000).toFixed(1) : '0'}s · {neural.diagResult || '准备中'}
+                  </span>
+                </div>
+              )}
+              {!!neural.error && (
+                <div className="set-line">
+                  <span>引擎错误</span>
+                  <span className="small muted">{neural.error.slice(0, 60)}</span>
+                </div>
+              )}
               <div className="set-line">
                 <span>起点</span>
                 <div className="preset-row">

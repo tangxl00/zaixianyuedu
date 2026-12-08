@@ -14,6 +14,12 @@ export interface NeuralTtsStatus {
   speaking: boolean
   engine: string
   error: string
+  // 真机诊断：最近一段的合成/播放状态，用于定位"读一段就停"。
+  diagSeg?: number
+  diagChars?: number
+  diagGenMs?: number
+  diagPlayMs?: number
+  diagResult?: string
 }
 
 type SpeakResult = { ok: boolean; durationMs?: number; error?: string }
@@ -57,8 +63,13 @@ let cachedStatus: NeuralTtsStatus = {
   downloading: false,
   progress: 0,
   speaking: false,
-  engine: 'kokoro-multi-lang-v1_1-int8',
-  error: ''
+  engine: 'kokoro-multi-lang-v1_1',
+  error: '',
+  diagSeg: 0,
+  diagChars: 0,
+  diagGenMs: 0,
+  diagPlayMs: 0,
+  diagResult: ''
 }
 
 export function getNeuralStatus(): NeuralTtsStatus {
@@ -131,12 +142,12 @@ export async function speakNeural(
   requestId: number
 ): Promise<SpeakResult> {
   try {
-    // 单次合成+播放上限 180 秒：本地 int8 Kokoro 合成 76 字实测 ~50 秒，
-    // 切分后单句 <=120 字仍有较长耗时，90 秒上限会误杀慢设备上的正常段落。
+    // 单次合成+播放上限 300 秒：float32 非量化模型（音质更好）合成约为 int8 的 2-3 倍，
+    // 慢设备上单句 120 字可能接近 100 秒；留足余量避免误杀正常段落。
     // 超时后 Web 层跳过该句继续，不会终止整章。
     return await withTimeout(
       NeuralTts.speak({ text, sid, speed, requestId }),
-      180000,
+      300000,
       { ok: false, error: '本句朗读超时，已跳过' }
     )
   } catch (e) {

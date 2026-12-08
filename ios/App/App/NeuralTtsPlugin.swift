@@ -2,6 +2,7 @@ import Foundation
 import Capacitor
 import SherpaOnnx
 import AVFoundation
+import CommonCrypto
 
 /// 端侧神经 TTS（sherpa-onnx Kokoro multi-lang v1_1 int8）。
 /// 只做本地模型推理合成：运行时下载/缓存模型到 App 沙盒，合成 PCM 后用 AVAudioEngine 播放。
@@ -17,8 +18,23 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "status", returnType: CAPPluginReturnPromise)
     ]
 
-    private static let defaultModelUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2"
-    private static let modelDirName = "kokoro-multi-lang-v1_1"
+    private static let defaultModelUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_1.tar.bz2"
+    private static let legacyDirName = "kokoro-multi-lang-v1_1"
+    private static let modelUrlKey = "zyyue.tts.modelUrl.v1"
+
+    /// 按模型 URL 派生目录名：切换 int8/float32 时自动隔离缓存，避免混用旧模型文件。
+    private static func dirName(for url: String) -> String {
+        let legacy = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2"
+        if url == legacy { return legacyDirName }
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        if let data = url.data(using: .utf8) {
+            data.withUnsafeBytes { buf in
+                _ = CC_SHA256(buf.baseAddress, CC_LONG(data.count), &digest)
+            }
+        }
+        let hash = digest.prefix(6).map { String(format: "%02x", $0) }.joined()
+        return "kokoro-" + hash
+    }
 
     private var tts: SherpaOnnxOfflineTtsWrapper?
     private var audioEngine: AVAudioEngine?
@@ -28,6 +44,13 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
     private var ready = false
     private var progress: Float = 0
     private var lastError = ""
+    // 诊断：最近一次合成/播放的可观测数据，供真机定位"读一段就停"。
+    private var diagSeg = 0
+    private var diagChars = 0
+    private var diagGenMs = 0
+    private var diagPlayMs = 0
+    private var diagResult = ""
+    private var currentModelUrl = UserDefaults.standard.string(forKey: modelUrlKey) ?? defaultModelUrl
     private let worker = DispatchQueue(label: "com.zaixianyuedu.neuraltts", qos: .userInitiated)
 
     private func modelRoot() -> URL {
@@ -36,7 +59,7 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func modelDir() -> URL {
-        return modelRoot().appendingPathComponent(Self.modelDirName, isDirectory: true)
+        return modelRoot().appendingPathComponent(Self.dirName(for: currentModelUrl), isDirectory: true)
     }
 
     /// int8 模型包内文件名是 model.int8.onnx，非量化包是 model.onnx，两者都兼容。
@@ -65,8 +88,13 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
             "downloading": downloading,
             "progress": progress,
             "speaking": audioPlayer?.isPlaying ?? false,
-            "engine": "kokoro-multi-lang-v1_1-int8",
-            "error": lastError
+            "engine": "kokoro-multi-lang-v1_1",
+            "error": lastError,
+            "diagSeg": diagSeg,
+            "diagChars": diagChars,
+            "diagGenMs": diagGenMs,
+            "diagPlayMs": diagPlayMs,
+            "diagResult": diagResult
         ]
     }
 
@@ -85,6 +113,14 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
         let force = call.getBool("force") ?? false
         worker.async {
             do {
+                // 模型 URL 变化（int8 ↔ float32）时切换到隔离目录并丢弃旧引擎实例。
+                if url != self.currentModelUrl {
+                    self.currentModelUrl = url
+                    UserDefaults.standard.set(url, forKey: Self.modelUrlKey)
+                    self.tts = nil
+                    self.ready = false
+                    self.stopPlayback()
+                }
                 if !force && self.modelExists() {
                     try self.initTts()
                     DispatchQueue.main.async { call.resolve(["ok": true]) }
@@ -250,6 +286,12 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
             do {
                 self.stopPlayback()
                 self.activeRequestId = requestId
+                self.diagSeg += 1
+                self.diagChars = text.count
+                self.diagGenMs = 0
+                self.diagPlayMs = 0
+                self.diagResult = "合成中"
+                self.emitStatus()
                 if self.tts == nil { try self.initTts() }
                 guard let tts = self.tts, tts.tts != nil else {
                     throw NSError(domain: "model not ready", code: 3,
@@ -259,23 +301,31 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
                 gen.sid = sid
                 gen.speed = speed
                 gen.silenceScale = 0.2
+                let genStart = Date()
                 let audio = tts.generateWithConfig(text: text, config: gen, callback: nil, arg: nil)
+                self.diagGenMs = Int(Date().timeIntervalSince(genStart) * 1000)
                 // 纯标点段落 tokenize 后无 token，引擎返回空音频；此处给出可诊断提示，
                 // Web 层识别后跳过该段继续朗读，不再整体中断。
                 guard audio.n > 0 else {
+                    self.diagResult = "空音频"
                     throw NSError(domain: "empty audio", code: 4,
                                   userInfo: [NSLocalizedDescriptionKey: "该段没有可朗读的文字，已跳过"])
                 }
                 if self.activeRequestId != requestId {
+                    self.diagResult = "已取消"
                     DispatchQueue.main.async { call.resolve(["ok": false]) }
                     return
                 }
+                self.diagResult = "播放中"
+                self.emitStatus()
                 try self.playSamples(audio.samples, sampleRate: audio.sampleRate, requestId: requestId)
+                self.diagResult = "完成"
                 let ms = Int(Date().timeIntervalSince(start) * 1000)
                 self.emitStatus()
                 DispatchQueue.main.async { call.resolve(["ok": true, "durationMs": ms]) }
             } catch {
                 self.lastError = "\(error)"
+                self.diagResult = "错误"
                 self.emitStatus()
                 DispatchQueue.main.async { call.resolve(["ok": false, "error": self.lastError]) }
             }
@@ -306,14 +356,26 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
             for i in 0..<samples.count { ch[0][i] = samples[i] }
         }
         try engine.start()
-        player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
+        // 竞态修复：改用 scheduleBuffer 的 completionHandler + semaphore 等待播放真正结束。
+        // 旧实现轮询 player.isPlaying，play() 刚调用、引擎尚未开始渲染时 isPlaying 可能短暂
+        // 为 false，导致循环立即退出、stopPlayback 提前把 activeRequestId 置 -1，
+        // 下一段 speak 被误判失效而中断整章——这正是"读一段就停"的根因。
+        let done = DispatchSemaphore(value: 0)
+        let expectedSec = Double(samples.count) / Double(sampleRate)
+        player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: {
+            done.signal()
+        })
         player.play()
         audioEngine = engine
         audioPlayer = player
         emitStatus()
-        while player.isPlaying && activeRequestId == requestId {
-            Thread.sleep(forTimeInterval: 0.1)
+        let playStart = Date()
+        let deadline = Date().addingTimeInterval(expectedSec + 30)
+        // 每 0.2s 检查一次完成信号；请求被 stop 或超时则提前退出，避免永久阻塞 worker。
+        while activeRequestId == requestId && Date() < deadline {
+            if done.wait(timeout: .now() + 0.2) == .success { break }
         }
+        diagPlayMs = Int(Date().timeIntervalSince(playStart) * 1000)
         stopPlayback()
     }
 

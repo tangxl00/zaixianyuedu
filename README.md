@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.9.7** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.9.7/zaixianyuedu-v1.9.7.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.9.7/zaixianyuedu-v1.9.7.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.9.8** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.9.8/zaixianyuedu-v1.9.8.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.9.8/zaixianyuedu-v1.9.8.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -94,6 +94,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.9.8 | 2026-12-08 | 修复端侧听书读一段就停：iOS 播放完成改用 completionHandler 消除竞态；新增听书诊断面板显示每段生成/播放耗时；音质升级为 float32 非量化 Kokoro 模型（云端热更，约348MB） |
 | v1.9.7 | 2026-12-08 | 修复端侧听书只读一段即停止：按句读切分朗读队列、单段失败改为跳过续播、超时放宽到180秒；提升音色自然度：相邻句联合建模韵律（maxNumSentences=2） |
 | v1.9.6 | 2026-12-08 | 修复端侧听书点击无反应：iOS 补齐 AVAudioSession 播放会话配置，JS 桥接加超时避免引擎调用永久挂起，启动与音色切换增加即时可见反馈 |
 | v1.9.5 | 2026-12-08 | 修复端侧听书点击开始朗读无反应：章节开头孤立标点段落从排版中剔除，空音频段落自动跳过并给出可诊断提示 |
