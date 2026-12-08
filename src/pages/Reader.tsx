@@ -572,9 +572,11 @@ export default function Reader() {
   }
 
   async function startTts(scopeArg?: 'chapter' | 'page') {
+    // 立即给出点击反馈：后续 await 原生桥时用户能看到状态，不再表现为"没实装"。
+    showToast('正在准备朗读…')
     // 端侧引擎：先确认模型就绪，未就绪时触发下载（Download 进度在面板展示）。
     let st = await checkNeuralTts()
-    if (!st.available) { showToast('当前设备不支持端侧语音朗读'); return }
+    if (!st.available) { showToast(st.error ? `语音引擎不可用：${st.error.slice(0, 32)}` : '当前设备不支持端侧语音朗读'); return }
     if (!st.modelReady && !st.downloading) {
       showToast('首次使用需下载语音模型（约 90MB），请稍候')
       const prep = await prepareNeuralTts(getModelUrl())
@@ -1434,6 +1436,7 @@ export default function Reader() {
                       setTts(t => ({ ...t, voice: v.sid }))
                       try { localStorage.setItem('zyyue.ttsSid.v1', String(v.sid)) } catch { /* ignore */ }
                       if (tts.speaking) { stopTts(true); window.setTimeout(() => void startTts(), 60) }
+                      else showToast(`已选音色：${v.label}（点「开始朗读」试听）`)
                     }}>{v.label}</button>
                   ))}
                 </div>

@@ -75,24 +75,35 @@ function publish(s: NeuralTtsStatus): void {
   window.dispatchEvent(new Event('zyyue-neural-tts'))
 }
 
+/** 给原生桥调用加超时：插件未加载/原生方法未返回时不能让整条朗读链路永久挂起。 */
+function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([
+    p,
+    new Promise<T>(resolve => { window.setTimeout(() => resolve(fallback), ms) })
+  ])
+}
+
 /** 监听原生进度事件（下载/合成/播放状态）。 */
 let listenerBound = false
-export async function bindNeuralEvents(): Promise<void> {
+export function bindNeuralEvents(): void {
   if (listenerBound) return
   listenerBound = true
-  try {
-    await NeuralTts.addListener('onProgress', (s) => publish({ ...cachedStatus, ...s }))
-  } catch {
-    /* 插件未就绪时静默 */
-  }
+  // 关键：不要在启动链路里 await 监听注册。原生侧未就绪时 addListener 可能长期不返回，
+  // 曾导致 checkNeuralTts() 永久挂起、点朗读后按钮/提示/声音全部无反应。
+  void withTimeout(
+    NeuralTts.addListener('onProgress', (s) => publish({ ...cachedStatus, ...s })),
+    3000,
+    undefined
+  ).catch(() => { /* 插件未就绪时静默 */ })
 }
 
 /** 确认插件可用并拉取当前状态。 */
 export async function checkNeuralTts(): Promise<NeuralTtsStatus> {
-  await bindNeuralEvents()
+  bindNeuralEvents()
   try {
-    const s = await NeuralTts.status()
-    publish({ ...cachedStatus, ...s, available: true })
+    const s = await withTimeout(NeuralTts.status(), 4000, null)
+    if (s) publish({ ...cachedStatus, ...s, available: true })
+    else publish({ ...cachedStatus, available: false, error: '语音引擎响应超时' })
   } catch (e) {
     publish({ ...cachedStatus, available: false, error: String(e) })
   }
@@ -101,9 +112,10 @@ export async function checkNeuralTts(): Promise<NeuralTtsStatus> {
 
 /** 触发模型下载/加载。modelUrl 为空时原生层使用内置默认地址。 */
 export async function prepareNeuralTts(modelUrl?: string, force = false): Promise<PrepareResult> {
-  await bindNeuralEvents()
+  bindNeuralEvents()
   try {
-    return await NeuralTts.prepare({ modelUrl, force })
+    // 下载 147MB 模型在慢网下可能耗时数分钟，这里给足上限，仅防"永不返回"。
+    return await withTimeout(NeuralTts.prepare({ modelUrl, force }), 600000, { ok: false, error: '模型准备超时，请重试' })
   } catch (e) {
     const msg = String(e)
     publish({ ...cachedStatus, error: msg })
@@ -119,7 +131,12 @@ export async function speakNeural(
   requestId: number
 ): Promise<SpeakResult> {
   try {
-    return await NeuralTts.speak({ text, sid, speed, requestId })
+    // 单次合成+播放上限 90 秒；超时后返回错误，Web 层会给出可见提示而非静默卡死。
+    return await withTimeout(
+      NeuralTts.speak({ text, sid, speed, requestId }),
+      90000,
+      { ok: false, error: '朗读超时，已停止该段' }
+    )
   } catch (e) {
     return { ok: false, error: String(e) }
   }

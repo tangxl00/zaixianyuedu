@@ -281,8 +281,17 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// iOS 必须显式配置并激活播放会话，否则 AVAudioEngine.start() 会失败或随静音键静音，
+    /// 表现为"点朗读没声音"。playback 类别不受静音键与铃声音量影响。
+    private func ensureAudioSession() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try session.setActive(true, options: [])
+    }
+
     private func playSamples(_ samples: [Float], sampleRate: Int32, requestId: Int) throws {
         guard !samples.isEmpty else { throw NSError(domain: "empty audio", code: 5) }
+        try ensureAudioSession()
         let engine = AVAudioEngine()
         let player = AVAudioPlayerNode()
         engine.attach(player)
