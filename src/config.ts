@@ -4,6 +4,13 @@
 export const RELAY_BASE = 'https://suduguu-relay.app.workbuddy.host'
 export const RELAY_CODE = '4IPYOT3MKX'
 
+// TTS 模型内置下载地址：走中转国内缓存（支持 Range 断点续传），云端 app-config 可随时覆盖。
+// 旧 GitHub 直链在国内出口仅 42KB/s 且易触发 iOS NSURLErrorNetworkConnectionLost(-1005)，不再作为兜底。
+export const TTS_MODEL_URL =
+  RELAY_BASE +
+  '/api/model?name=kokoro-multi-lang-v1_1.tar.bz2&sharecode=' +
+  encodeURIComponent(RELAY_CODE)
+
 export function relayRawUrl(url: string, charset: string): string {
   return (
     RELAY_BASE +

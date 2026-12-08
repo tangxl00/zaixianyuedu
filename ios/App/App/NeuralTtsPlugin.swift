@@ -166,7 +166,12 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
             self.progress = Float(min(0.8, max(0, frac * 0.8)))
             self.emitStatus()
         }
-        let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+        // 移动网络短暂失联时等待恢复而非立刻判失败；单请求超时放宽到 120s 避免慢网误杀。
+        let config = URLSessionConfiguration.default
+        config.waitsForConnectivity = true
+        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForResource = 900
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let tmp = try delegate.downloadSync(session, from: url)
         try? fm.removeItem(at: partial)
@@ -406,15 +411,34 @@ private final class NeuralTtsDownloadDelegate: NSObject, URLSessionDownloadDeleg
         self.onProgress = onProgress
     }
 
+    /// 断点续传下载：iOS 移动网络切换/WiFi 休眠会触发 NSURLErrorNetworkConnectionLost (-1005)，
+    /// 系统会在 error.userInfo 里给出 resumeData，用它从断点继续，避免 348MB 每次从头重来。
     func downloadSync(_ session: URLSession, from url: URL) throws -> URL {
-        let task = session.downloadTask(with: url)
-        task.resume()
-        semaphore.wait()
-        switch result {
-        case .success(let file): return file
-        case .failure(let error): throw error
-        case .none: throw NSError(domain: "download failed", code: 7)
+        let maxAttempts = 5
+        var resumeData: Data?
+        var lastError: Error = NSError(domain: "download failed", code: 7)
+        for attempt in 1...maxAttempts {
+            result = nil
+            let task: URLSessionDownloadTask
+            if let rd = resumeData {
+                task = session.downloadTask(withResumeData: rd)
+            } else {
+                task = session.downloadTask(with: url)
+            }
+            task.resume()
+            semaphore.wait()
+            switch result {
+            case .success(let file): return file
+            case .failure(let error):
+                lastError = error
+                let nsErr = error as NSError
+                resumeData = nsErr.userInfo["NSURLSessionDownloadTaskResumeData"] as? Data
+                if attempt < maxAttempts { Thread.sleep(forTimeInterval: Double(attempt) * 0.8) }
+            case .none:
+                lastError = NSError(domain: "download failed", code: 7)
+            }
         }
+        throw lastError
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,

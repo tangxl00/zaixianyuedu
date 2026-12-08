@@ -2,7 +2,7 @@
 // 数据层参数（发现分类、情绪标签、公告、TTS 默认倍速、笔记字数上限、功能开关）
 // 走云端下发，改配置无需发版；UI/交互等代码层功能仍走客户端发版。
 import { useSyncExternalStore } from 'react'
-import { RELAY_BASE, RELAY_CODE } from './config'
+import { RELAY_BASE, RELAY_CODE, TTS_MODEL_URL } from './config'
 
 export interface AppCategory { name: string; url: string }
 export interface MoodTag { name: string; q: string }
@@ -61,7 +61,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     { sid: 93, label: '旁白男声', gender: 'male' }
   ],
   ttsDefaultVoice: 8,
-  ttsModelUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2',
+  ttsModelUrl: TTS_MODEL_URL,
   noteMaxChars: 500,
   features: { showMoodTags: true, tts: true, notes: true, sync: true, stats: true }
 }

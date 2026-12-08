@@ -194,6 +194,11 @@ public class NeuralTtsPlugin extends Plugin {
         return r;
     }
 
+    /** 重试前退避，让网络恢复；在 worker 线程调用，不阻塞 UI。 */
+    private void sleepBeforeRetry(int attempt) {
+        try { Thread.sleep(800L * attempt); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+    }
+
     /** 下载 tar.bz2 模型包并解压到私有目录。使用 org.apache.commons.compress 不可用时退回手工 tar+bz2。 */
     private void downloadAndExtract(String url) throws Exception {
         File root = modelRoot();
@@ -201,29 +206,59 @@ public class NeuralTtsPlugin extends Plugin {
         File archive = new File(root, "model.tar.bz2");
         File partial = new File(root, "model.tar.bz2.part");
 
-        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-        conn.setRequestMethod("GET");
-        conn.setConnectTimeout(30000);
-        conn.setReadTimeout(120000);
-        conn.setInstanceFollowRedirects(true);
-        int code = conn.getResponseCode();
-        if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
-        long total = conn.getContentLengthLong();
-
-        try (InputStream raw = new BufferedInputStream(conn.getInputStream());
-             FileOutputStream fos = new FileOutputStream(partial)) {
-            byte[] buf = new byte[32768];
-            long readTotal = 0;
-            int n;
-            while ((n = raw.read(buf)) > 0) {
-                fos.write(buf, 0, n);
-                readTotal += n;
-                if (total > 0) {
-                    progress = (float) readTotal / (float) total * 0.8f;
-                    emitStatus();
-                }
+        // 断点续传：.part 保留已下载字节，重试用 Range 从断点继续，避免弱网每次从头下载 348MB。
+        // 中转 /api/model 支持 Range(206)；若服务端忽略 Range 返回 200，则从头覆盖写入。
+        final int MAX_ATTEMPTS = 5;
+        long total = 0;
+        Exception lastError = new Exception("download failed");
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            long offset = partial.exists() ? partial.length() : 0L;
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(30000);
+            conn.setReadTimeout(120000);
+            conn.setInstanceFollowRedirects(true);
+            if (offset > 0) conn.setRequestProperty("Range", "bytes=" + offset + "-");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                lastError = new Exception("HTTP " + code);
+                conn.disconnect();
+                if (attempt < MAX_ATTEMPTS) sleepBeforeRetry(attempt);
+                continue;
             }
+            boolean appending = code == 206 && offset > 0;
+            long contentLen = conn.getContentLengthLong();
+            total = appending ? offset + contentLen : contentLen;
+
+            try (InputStream raw = new BufferedInputStream(conn.getInputStream());
+                 FileOutputStream fos = new FileOutputStream(partial, appending)) {
+                byte[] buf = new byte[32768];
+                long readTotal = offset;
+                int n;
+                while ((n = raw.read(buf)) > 0) {
+                    fos.write(buf, 0, n);
+                    readTotal += n;
+                    if (total > 0) {
+                        progress = (float) readTotal / (float) total * 0.8f;
+                        emitStatus();
+                    }
+                }
+            } catch (Exception e) {
+                lastError = e;
+                conn.disconnect();
+                if (attempt < MAX_ATTEMPTS) sleepBeforeRetry(attempt);
+                continue;
+            }
+            conn.disconnect();
+            // 下载完整才 finalize；长度校验避免服务端返回 200 但内容不完整时被误判完成。
+            if (total > 0 && partial.length() < total) {
+                lastError = new Exception("download incomplete: " + partial.length() + "/" + total);
+                if (attempt < MAX_ATTEMPTS) sleepBeforeRetry(attempt);
+                continue;
+            }
+            break;
         }
+        if (total > 0 && partial.length() < total) throw lastError;
         if (!partial.renameTo(archive)) throw new Exception("cannot finalize archive");
 
         // bz2 -> tar -> files（流式解压，不落中间 tar 文件）
