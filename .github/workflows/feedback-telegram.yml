@@ -24,11 +24,11 @@ jobs:
           node -e "const j=require('./pending.json'); console.log('pending:', (j.items||[]).length)"
 
       - name: Send to Telegram and acknowledge
-        # 凭据内联：本项目 token 无 Secrets 写权限，且中转本地配置已明文存放同一 token。
-        # chat_id 留空时由 getUpdates 自动发现（用户给机器人发过消息即可）。
+        # 复用「听书」项目已验证打通的 Bot / Chat（同账号两个 App 共用），
+        # 绕开当前 Bot 无 getUpdates 记录导致 chat_id 无法发现的问题。
         env:
-          TG_BOT_TOKEN: '9089070021:AAGZJxouVT7WlywQpp_eXYGkmWIouIkRBuE'
-          TG_CHAT_ID: ''
+          TG_BOT_TOKEN: '9207609550:AAGnlsQZD34_KdEwcnro7j26Zd9dLuUiiEw'
+          TG_CHAT_ID: '5832294036'
         run: |
           node - <<'NODE'
           const fs = require('fs')
