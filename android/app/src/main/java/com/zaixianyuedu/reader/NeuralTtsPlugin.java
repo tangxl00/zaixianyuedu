@@ -47,8 +47,11 @@ import com.k2fsa.sherpa.onnx.OfflineTtsZipVoiceModelConfig;
 public class NeuralTtsPlugin extends Plugin {
 
     private static final String DEFAULT_MODEL_URL =
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_1.tar.bz2";
+    private static final String LEGACY_MODEL_URL =
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2";
     private static final String MODEL_DIR = "kokoro-multi-lang-v1_1";
+    private static final String MODEL_URL_KEY = "zyyue.tts.modelUrl.v1";
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile OfflineTts tts = null;
@@ -58,13 +61,42 @@ public class NeuralTtsPlugin extends Plugin {
     private volatile boolean ready = false;
     private volatile float progress = 0f;
     private volatile String lastError = "";
+    // 诊断字段：真机定位"读一段就停"。
+    private volatile int diagSeg = 0;
+    private volatile int diagChars = 0;
+    private volatile int diagGenMs = 0;
+    private volatile int diagPlayMs = 0;
+    private volatile String diagResult = "";
+    private volatile String currentModelUrl = null;
+
+    private String currentModelUrl() {
+        if (currentModelUrl == null) {
+            currentModelUrl = getContext().getSharedPreferences("zyyue", 0)
+                    .getString(MODEL_URL_KEY, DEFAULT_MODEL_URL);
+        }
+        return currentModelUrl;
+    }
+
+    /** 按模型 URL 派生目录名：int8 ↔ float32 切换时隔离缓存，避免混用旧模型文件。 */
+    private String dirNameFor(String url) {
+        if (LEGACY_MODEL_URL.equals(url)) return MODEL_DIR;
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] d = md.digest(url.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder("kokoro-");
+            for (int i = 0; i < 6; i++) sb.append(String.format("%02x", d[i] & 0xff));
+            return sb.toString();
+        } catch (Exception e) {
+            return "kokoro-hash";
+        }
+    }
 
     private File modelRoot() {
         return new File(getContext().getFilesDir(), "neural-tts");
     }
 
     private File modelDir() {
-        return new File(modelRoot(), MODEL_DIR);
+        return new File(modelRoot(), dirNameFor(currentModelUrl()));
     }
 
     /** int8 包内文件名是 model.int8.onnx，非量化包是 model.onnx，两者都兼容。 */
@@ -84,29 +116,30 @@ public class NeuralTtsPlugin extends Plugin {
                 && (us.exists() || zh.exists());
     }
 
-    private void emitStatus() {
+    private JSObject statusDict() {
         JSObject s = new JSObject();
         s.put("available", true);
         s.put("modelReady", ready && modelExists());
         s.put("downloading", downloading);
         s.put("progress", progress);
         s.put("speaking", audioTrack != null);
-        s.put("engine", "kokoro-multi-lang-v1_1-int8");
+        s.put("engine", "kokoro-multi-lang-v1_1");
         s.put("error", lastError);
-        notifyListeners("onProgress", s);
+        s.put("diagSeg", diagSeg);
+        s.put("diagChars", diagChars);
+        s.put("diagGenMs", diagGenMs);
+        s.put("diagPlayMs", diagPlayMs);
+        s.put("diagResult", diagResult);
+        return s;
+    }
+
+    private void emitStatus() {
+        notifyListeners("onProgress", statusDict());
     }
 
     @PluginMethod
     public void status(PluginCall call) {
-        JSObject s = new JSObject();
-        s.put("available", true);
-        s.put("modelReady", ready && modelExists());
-        s.put("downloading", downloading);
-        s.put("progress", progress);
-        s.put("speaking", audioTrack != null);
-        s.put("engine", "kokoro-multi-lang-v1_1-int8");
-        s.put("error", lastError);
-        call.resolve(s);
+        call.resolve(statusDict());
     }
 
     @PluginMethod
@@ -115,6 +148,15 @@ public class NeuralTtsPlugin extends Plugin {
         boolean force = call.getBoolean("force", false);
         worker.execute(() -> {
             try {
+                // 模型 URL 变化（int8 ↔ float32）时切换隔离目录并丢弃旧引擎。
+                if (!url.equals(currentModelUrl())) {
+                    currentModelUrl = url;
+                    getContext().getSharedPreferences("zyyue", 0).edit()
+                            .putString(MODEL_URL_KEY, url).apply();
+                    tts = null;
+                    ready = false;
+                    stopPlayback();
+                }
                 if (!force && modelExists()) {
                     initTts();
                     getActivity().runOnUiThread(() -> call.resolve(ok()));
@@ -272,23 +314,38 @@ public class NeuralTtsPlugin extends Plugin {
             try {
                 stopPlayback();
                 activeRequestId = requestId;
+                diagSeg++;
+                diagChars = text.length();
+                diagGenMs = 0;
+                diagPlayMs = 0;
+                diagResult = "合成中";
+                emitStatus();
                 if (tts == null) initTts();
                 if (tts == null) throw new Exception("model not ready");
 
+                long genStart = System.currentTimeMillis();
                 GeneratedAudio audio = tts.generate(text, sid, speed);
+                diagGenMs = (int) (System.currentTimeMillis() - genStart);
                 float[] samples = audio == null ? null : audio.getSamples();
                 // 纯标点段落 tokenize 后无 token，引擎返回空音频；Web 层识别后跳过该段。
                 if (samples == null || samples.length == 0) {
+                    diagResult = "空音频";
                     throw new Exception("该段没有可朗读的文字，已跳过");
                 }
                 int sampleRate = audio.getSampleRate();
                 if (activeRequestId != requestId) {
+                    diagResult = "已取消";
                     JSObject r = new JSObject();
                     r.put("ok", false);
                     getActivity().runOnUiThread(() -> call.resolve(r));
                     return;
                 }
+                diagResult = "播放中";
+                emitStatus();
+                long playStart = System.currentTimeMillis();
                 playPcm(samples, sampleRate, requestId);
+                diagPlayMs = (int) (System.currentTimeMillis() - playStart);
+                diagResult = "完成";
                 long ms = System.currentTimeMillis() - start;
                 JSObject r = new JSObject();
                 r.put("ok", true);
@@ -297,6 +354,7 @@ public class NeuralTtsPlugin extends Plugin {
                 getActivity().runOnUiThread(() -> call.resolve(r));
             } catch (Exception e) {
                 lastError = e.getMessage() == null ? e.toString() : e.getMessage();
+                diagResult = "错误";
                 emitStatus();
                 JSObject r = new JSObject();
                 r.put("ok", false);
