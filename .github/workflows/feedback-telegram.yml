@@ -1,46 +1,87 @@
 name: Forward Feedback to Telegram
 
 # 中转沙箱无 Telegram 出口（境内网络限制），由 GitHub Actions 境外 runner 定时转发。
-# 每 5 分钟拉取中转收件箱中未送达的反馈，发送 Telegram 后回执标记 ok。
+# 复用「听书」项目已验证的 Bot / Chat：直接 sendMessage，不依赖 getUpdates 发现 chat_id。
+# 已发送 ID 持久化在本仓库 sent-feedback-ids.json（沙箱本地文件会在部署时重置，不能用作回执）。
 on:
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   forward:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Fetch pending feedback
-        id: pending
+      - name: Fetch pending feedback and sent-id ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           curl -fsS --max-time 20 \
             "https://suduguu-relay.app.workbuddy.host/api/feedback/pending/4IPYOT3MKX?sharecode=4IPYOT3MKX" \
             -o pending.json
           node -e "const j=require('./pending.json'); console.log('pending:', (j.items||[]).length)"
 
-      - name: Send to Telegram and acknowledge
-        # 复用「听书」项目已验证打通的 Bot / Chat（同账号两个 App 共用），
-        # 绕开当前 Bot 无 getUpdates 记录导致 chat_id 无法发现的问题。
+          curl -fsS --max-time 20 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/contents/sent-feedback-ids.json?ref=main" \
+            -o ledger.json || echo '{"content":""}' > ledger.json
+          node - <<'NODE'
+          const fs = require('fs')
+          let ids = []
+          try {
+            const l = JSON.parse(fs.readFileSync('ledger.json', 'utf8'))
+            ids = JSON.parse(Buffer.from(l.content || '', 'base64').toString('utf8') || '[]')
+          } catch { ids = [] }
+          fs.writeFileSync('sent-ids.json', JSON.stringify(ids))
+          console.log('ledger ids:', ids.length)
+          NODE
+
+      - name: Send to Telegram and commit ledger
         env:
           TG_BOT_TOKEN: '9207609550:AAGnlsQZD34_KdEwcnro7j26Zd9dLuUiiEw'
           TG_CHAT_ID: '5832294036'
+          GH_TOKEN: ${{ github.token }}
         run: |
           node - <<'NODE'
           const fs = require('fs')
+          const https = require('https')
           const j = JSON.parse(fs.readFileSync('pending.json', 'utf8'))
           const items = Array.isArray(j.items) ? j.items : []
-          if (!items.length) { console.log('nothing to send'); process.exit(0) }
-          const token = process.env.TG_BOT_TOKEN || ''
-          const chatId = process.env.TG_CHAT_ID || ''
-          if (!token) { console.error('TG_BOT_TOKEN secret missing'); process.exit(1) }
+          const already = new Set(JSON.parse(fs.readFileSync('sent-ids.json', 'utf8')))
+          const todo = items.filter(x => !already.has(String(x.id)))
+          if (!todo.length) { console.log('nothing new to send'); process.exit(0) }
+          const token = process.env.TG_BOT_TOKEN
+          const chatId = process.env.TG_CHAT_ID
+
+          function request(method, url, body, headers = {}) {
+            return new Promise((resolve, reject) => {
+              const data = body ? JSON.stringify(body) : null
+              const req = https.request(url, {
+                method,
+                headers: {
+                  'User-Agent': 'zyyue-feedback-forward',
+                  ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}),
+                  ...headers
+                }
+              }, res => {
+                let b = ''
+                res.on('data', c => b += c)
+                res.on('end', () => resolve({ status: res.statusCode, body: b }))
+              })
+              req.on('error', reject)
+              if (data) req.write(data)
+              req.end()
+            })
+          }
+
           ;(async () => {
             const sent = []
-            for (const x of items) {
+            for (const x of todo) {
               const text = [
                 '【读书 App 反馈】',
                 `类型：${x.kind || '建议'}`,
@@ -49,36 +90,36 @@ jobs:
                 '',
                 String(x.text || '').slice(0, 3500)
               ].join('\n')
-              let target = chatId
-              if (!target) {
-                try {
-                  const r = await fetch(`https://api.telegram.org/bot${token}/getUpdates?limit=10`)
-                  const u = await r.json()
-                  for (const it of (u.result || [])) {
-                    const c = (it.message && it.message.chat) || (it.channel_post && it.channel_post.chat)
-                    if (c && c.id !== undefined) { target = String(c.id); break }
-                  }
-                } catch (e) { console.error('chat discovery failed:', e.message) }
-              }
-              if (!target) { console.error('no chat_id available'); break }
               try {
-                const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ chat_id: target, text })
+                const r = await request('POST', `https://api.telegram.org/bot${token}/sendMessage`, {
+                  chat_id: chatId, text
                 })
-                const jr = await r.json().catch(() => ({}))
-                if (r.ok && jr.ok !== false) sent.push(x.id)
+                const jr = JSON.parse(r.body || '{}')
+                if (r.status === 200 && jr.ok !== false) sent.push(String(x.id))
                 else console.error('send failed:', jr.description || r.status)
               } catch (e) { console.error('send error:', e.message) }
             }
-            if (sent.length) {
-              const r = await fetch('https://suduguu-relay.app.workbuddy.host/api/feedback/ack/4IPYOT3MKX?sharecode=4IPYOT3MKX', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ids: sent })
-              })
-              console.log('acked:', sent.length, 'status:', r.status)
+            if (!sent.length) { console.log('no messages sent'); return }
+
+            const apiHeaders = {
+              Authorization: 'Bearer ' + process.env.GH_TOKEN,
+              Accept: 'application/vnd.github+json'
             }
+            const repo = process.env.GITHUB_REPOSITORY
+            const apiBase = 'https://api.github.com/repos/' + repo + '/contents/sent-feedback-ids.json'
+            let sha = ''
+            try {
+              const cur = await request('GET', apiBase + '?ref=main', null, apiHeaders)
+              sha = JSON.parse(cur.body || '{}').sha || ''
+            } catch { /* 文件不存在时新建 */ }
+            const next = [...already, ...sent].slice(-1000)
+            const body = {
+              message: 'chore: mark feedback sent to Telegram (' + sent.length + ')',
+              content: Buffer.from(JSON.stringify(next, null, 2)).toString('base64'),
+              branch: 'main'
+            }
+            if (sha) body.sha = sha
+            const put = await request('PUT', apiBase, body, apiHeaders)
+            console.log('sent:', sent.length, 'ledger commit:', put.status)
           })()
           NODE
