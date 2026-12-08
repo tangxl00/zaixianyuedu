@@ -176,14 +176,16 @@ export default function Reader() {
   const [chrome, setChrome] = useState(false)
   const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout' | 'flip' | 'brightness' | 'source' | 'tts' | 'notes'>('none')
   // 听书：端侧神经 TTS（Kokoro）逐段合成；倍速、定时、音色、起点在本地状态维护。
-  const [tts, setTts] = useState<{ speaking: boolean; rate: number; minutes: number; scope: 'chapter' | 'page'; voice: number }>(() => {
+  const [tts, setTts] = useState<{ speaking: boolean; rate: number; minutes: number; scope: 'chapter' | 'page'; voice: number; roleRead: boolean }>(() => {
     let voice = getDefaultVoiceSid()
     try {
       const saved = Number(localStorage.getItem('zyyue.ttsSid.v1'))
       if (Number.isInteger(saved) && saved >= 0 && saved <= 102) voice = saved
     } catch { /* ignore */ }
     // 默认倍速走云端配置（用户进入阅读器时配置通常已拉取完成）；不响应式覆盖用户实时调整。
-    return { speaking: false, rate: getAppConfig().ttsDefaultRate, minutes: 0, scope: 'chapter', voice }
+    let roleRead = true
+    try { roleRead = localStorage.getItem('zyyue.ttsRoleRead.v1') !== '0' } catch { /* ignore */ }
+    return { speaking: false, rate: getAppConfig().ttsDefaultRate, minutes: 0, scope: 'chapter', voice, roleRead }
   })
   const appConfig = useAppConfig()
   // 当前选中模型（本地持久化）；音色表随模型变化。
@@ -195,7 +197,8 @@ export default function Reader() {
   const [neural, setNeural] = useState<NeuralTtsStatus>(() => getNeuralStatus())
   const [ttsActiveIdx, setTtsActiveIdx] = useState(-1)
   const sleepTimerRef = useRef<number | null>(null)
-  const ttsQueueRef = useRef<{ text: string; page: number; idx: number; sent: number }[]>([])
+  // sid = 该句朗读使用的音色；分角色朗读时对话句用角色音色，旁白用默认音色。
+  const ttsQueueRef = useRef<{ text: string; page: number; idx: number; sent: number; sid: number }[]>([])
   const ttsPosRef = useRef(0)
   const ttsTokenRef = useRef(0)
   const ttsRateRef = useRef(tts.rate)
@@ -550,10 +553,90 @@ export default function Reader() {
     return out
   }
 
+  // ===== 分角色朗读：参考番茄小说，按对话引导词识别说话人并锁定音色 =====
+  // 规则：① "某某说/道/问/答/喊/笑道：" 等引导词后，引号内对话归该角色；
+  //       ② 角色名首次出现时从音色池分配一个固定 sid，全章稳定（同一角色不会变声）；
+  //       ③ 代词（他/她/众人…）跟随最近角色，不新建；无引导词的引号对话也跟随最近角色；
+  //       ④ 旁白用用户选的默认音色；引号符号不送合成（模型会读成停顿/噪声）。
+  const ROLE_LEAD_RE = /([^，。！？；：、\s"'“”‘’「」『』]{1,8}?)(?:低声|大声|轻声|喃喃|嘟囔|冷笑|微笑|笑道|喝道|吼道|叫道|喊道|问道|答道|说道|说|道|问|答|喊|叫|笑|喝|吼)(?:道)?[：:，,]?["“‘「『]?/g
+  const PRONOUN_RE = /^(他|她|它|他们|她们|它们|这人|那人|对方|两人|众人|有人|自己|双方)$/
+  const QUOTE_STRIP_RE = /[""“”‘’「」『』'']/g
+  function isOpenQuote(c: string): boolean { return c === '"' || c === '“' || c === '‘' || c === '「' || c === '『' }
+  function isCloseQuote(c: string, open: string): boolean {
+    const pairs: Record<string, string> = { '"': '"', '“': '”', '‘': '’', '「': '」', '『': '』' }
+    return c === (pairs[open] || open)
+  }
+  type RoleState = { map: Map<string, number>; cursor: number; lastSid: number }
+
+  /** 从一段文本里切出带音色标记的短句。roleState 跨段落共享以保证全章音色稳定。 */
+  function splitTtsTextWithRoles(text: string, narratorSid: number, voicePool: number[], st: RoleState): { text: string; sid: number }[] {
+    if (!tts.roleRead || voicePool.length < 2) {
+      return splitTtsText(text).map(t => ({ text: t, sid: narratorSid }))
+    }
+    const out: { text: string; sid: number }[] = []
+    type Event = { pos: number; kind: 'lead' | 'dialogue'; end: number; name?: string }
+    const events: Event[] = []
+    // 引导词事件：非贪婪取角色名，动词表从长到短排列以正确切分"张三说道"。
+    ROLE_LEAD_RE.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = ROLE_LEAD_RE.exec(text)) !== null) {
+      const name = m[1].trim()
+      if (name) events.push({ pos: m.index, kind: 'lead', end: m.index + m[0].length, name })
+    }
+    // 对话事件：逐字符配对引号，提取引号内区间。
+    let qStart = -1
+    let qOpen = ''
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i]
+      if (qStart < 0) {
+        if (isOpenQuote(c)) { qStart = i + 1; qOpen = c }
+      } else if (isCloseQuote(c, qOpen)) {
+        if (i > qStart) events.push({ pos: qStart, kind: 'dialogue', end: i })
+        qStart = -1
+        qOpen = ''
+      }
+    }
+    events.sort((a, b) => a.pos - b.pos || b.end - a.end)
+    // 按事件点切分正文为片段：引导词/对话用角色音色，其余旁白用默认音色。
+    let cursor = 0
+    type Seg = { text: string; sid: number }
+    const segs: Seg[] = []
+    for (const ev of events) {
+      if (ev.pos > cursor) segs.push({ text: text.slice(cursor, ev.pos), sid: narratorSid })
+      let sid = st.lastSid
+      if (ev.kind === 'lead') {
+        const name = ev.name || ''
+        if (!PRONOUN_RE.test(name)) {
+          let assigned = st.map.get(name)
+          if (assigned === undefined) {
+            assigned = voicePool[st.cursor % voicePool.length]
+            st.cursor++
+            st.map.set(name, assigned)
+          }
+          sid = assigned
+        }
+        st.lastSid = sid
+      }
+      segs.push({ text: text.slice(ev.pos, ev.end), sid })
+      cursor = Math.max(cursor, ev.end)
+    }
+    if (cursor < text.length) segs.push({ text: text.slice(cursor), sid: narratorSid })
+    for (const seg of segs) {
+      const clean = seg.text.replace(QUOTE_STRIP_RE, '').trim()
+      if (!clean) continue
+      splitTtsText(clean).forEach(t => out.push({ text: t, sid: seg.sid }))
+    }
+    return out
+  }
+
   // 朗读单元 = 分页后的每个 <p> 内的短句。逐句朗读才能把高亮精确落到"听到的句子"。
   function buildTtsQueue(scope: 'chapter' | 'page') {
-    const q: { text: string; page: number; idx: number; sent: number }[] = []
+    const q: { text: string; page: number; idx: number; sent: number; sid: number }[] = []
     const from = scope === 'page' ? pageRef.current : 0
+    // 分角色音色池：排除旁白音色，剩余音色按角色首次出现顺序分配。
+    const narratorSid = ttsVoiceRef.current
+    const voicePool = voices.map(v => v.sid).filter(s => s !== narratorSid)
+    const roleState: RoleState = { map: new Map(), cursor: 0, lastSid: narratorSid }
     for (let pi = from; pi < pages.length; pi++) {
       const doc = new DOMParser().parseFromString(pages[pi] || '', 'text/html')
       const ps = Array.from(doc.body.querySelectorAll('p'))
@@ -566,8 +649,9 @@ export default function Reader() {
         // 句读切分：本地引擎合成 76 字需 ~50 秒，整段 500 字会逼近 90 秒超时。
         // 按中文句读切成短句逐句合成，既压低单次耗时，也让引擎在句边界正确停顿。
         // 每段上限 120 字，超长句再按逗号细分。sent 记录句序号供逐句高亮定位。
-        splitTtsText(text).forEach((piece, sent) => {
-          q.push({ text: piece, page: pi, idx, sent })
+        const pieces = splitTtsTextWithRoles(text, narratorSid, voicePool, roleState)
+        pieces.forEach((piece, sent) => {
+          q.push({ text: piece.text, page: pi, idx, sent, sid: piece.sid })
         })
       })
     }
@@ -596,12 +680,14 @@ export default function Reader() {
       if (bookUrl && chapters[idx]) updateProgress(bookUrl, chapters[idx], chapterPercent(idx), item.page)
     }
     setTtsActiveIdx(pos)
-    // 先发预合成请求（不 await），让它与本句播放并行。
-    const next = q[pos + 1]
-    if (next) {
-      void synthNeural(next.text, ttsVoiceRef.current, ttsRateRef.current, `${token}:${pos + 1}`)
+    // 预合成窗口 = 后 2 句（不 await），与本句播放并行。
+    // 原生 synthQueue 串行执行，多排一句可吸收合成耗时抖动，命中率更稳；
+    // 命中时 play 直接播缓存 PCM，段间只剩毫秒级播放器切换。
+    for (let k = 1; k <= 2; k++) {
+      const n = q[pos + k]
+      if (n) void synthNeural(n.text, n.sid, ttsRateRef.current, `${token}:${pos + k}`)
     }
-    const res = await playNeural(item.text, ttsVoiceRef.current, ttsRateRef.current, token, `${token}:${pos}`)
+    const res = await playNeural(item.text, item.sid, ttsRateRef.current, token, `${token}:${pos}`)
     if (token !== ttsTokenRef.current) return
     if (!res.ok) {
       const st = getNeuralStatus()
@@ -646,7 +732,7 @@ export default function Reader() {
     // 首句也走预合成：与首句播放并行，句间不再出现合成等待。
     const first = ttsQueueRef.current[ttsPosRef.current]
     if (first) {
-      void synthNeural(first.text, ttsVoiceRef.current, ttsRateRef.current, `${token}:${ttsPosRef.current}`)
+      void synthNeural(first.text, first.sid, ttsRateRef.current, `${token}:${ttsPosRef.current}`)
     }
     void speakAt(ttsPosRef.current, token)
     if (tts.minutes > 0) {
@@ -1574,6 +1660,22 @@ export default function Reader() {
                 </div>
               </div>
               <div className="set-line">
+                <span>分角色</span>
+                <div className="preset-row">
+                  {([['on', '开启'], ['off', '关闭']] as const).map(([val, label]) => (
+                    <button key={val} className={(tts.roleRead ? 'on' : 'off') === val ? 'on' : ''} onClick={() => {
+                      const next = val === 'on'
+                      try { localStorage.setItem('zyyue.ttsRoleRead.v1', next ? '1' : '0') } catch { /* ignore */ }
+                      if (next !== tts.roleRead) {
+                        setTts(t => ({ ...t, roleRead: next }))
+                        if (tts.speaking) { stopTts(true); window.setTimeout(() => void startTts(), 60) }
+                        else showToast(next ? '已开启分角色朗读（对话按角色切换音色）' : '已关闭分角色朗读')
+                      }
+                    }}>{label}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="set-line">
                 <span>语速</span>
                 <div className="preset-row">
                   {[0.75, 1, 1.25, 1.5, 2].map(r => (
@@ -1597,7 +1699,7 @@ export default function Reader() {
                   ))}
                 </div>
               </div>
-              <div className="font-source-note">音色由端侧 Kokoro 神经模型合成，首次需下载模型、之后离线可用；朗读时当前段落底部加深，跨页自动跟随。切章自动停止。</div>
+              <div className="font-source-note">端侧神经模型离线合成，首次需下载模型。开启"分角色"后，"某某说/道/问"引导的对话自动用独立音色、同一角色全章不变声，旁白用所选音色（需模型有 2 个以上音色）。逐句高亮跟随，切章自动停止。</div>
             </div>
           )}
 

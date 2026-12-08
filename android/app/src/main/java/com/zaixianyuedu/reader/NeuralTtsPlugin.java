@@ -521,6 +521,14 @@ public class NeuralTtsPlugin extends Plugin {
 
     /** 播放预合成结果：命中缓存直接播，未命中时现场合成（等价于 speak）。 */
     @PluginMethod
+    /** 段间软停：只让上一段请求失效并释放 AudioTrack，保留预合成缓存。
+     *  不能用 stopPlayback()——它会 pcmCache.clear()，刚预合成的下一句会被清掉，
+     *  导致逐句预合成完全失效，是"段与段之间有明显停顿"的直接根因。 */
+    private void softStopForNextSegment() {
+        activeRequestId = -1;
+        releaseTrack();
+    }
+
     public void play(PluginCall call) {
         String key = call.getString("key", "");
         String text = call.getString("text", "");
@@ -530,7 +538,7 @@ public class NeuralTtsPlugin extends Plugin {
         worker.execute(() -> {
             long start = System.currentTimeMillis();
             try {
-                stopPlayback();
+                softStopForNextSegment();
                 activeRequestId = requestId;
                 diagSeg++;
                 diagChars = text.length();

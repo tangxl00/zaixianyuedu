@@ -65,6 +65,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     { name: '无限流', q: '无限流' }
   ],
   ttsDefaultRate: 1,
+  // 兜底音色表（旧版 Kokoro sid 段）；当前音色表以 ttsModels[].voices 为准。
   // Kokoro v1_1 中文音色：zf_* = sid 3-57（女），zm_* = sid 58-102（男）。
   ttsVoices: [
     { sid: 8, label: '晓晓 · 温柔女声', gender: 'female' },
@@ -85,12 +86,14 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
       url: RELAY_BASE + '/api/model?name=sherpa-onnx-vits-zh-ll.tar.bz2&sharecode=' + encodeURIComponent(RELAY_CODE),
       engine: 'vits',
       sizeMB: 113,
+      // zh-ll 真实音色顺序（两个独立技术来源一致）：0 女 / 1 男 / 2 女 / 3 男 / 4 男。
+      // 旧标注把 1、4 标成女声、2 标成男声，导致"选女声实际是男声"。
       voices: [
-        { sid: 0, label: '女声 · 0', gender: 'female' },
-        { sid: 1, label: '女声 · 1', gender: 'female' },
-        { sid: 2, label: '男声 · 2', gender: 'male' },
-        { sid: 3, label: '男声 · 3', gender: 'male' },
-        { sid: 4, label: '女声 · 4', gender: 'female' }
+        { sid: 0, label: '温柔女声', gender: 'female' },
+        { sid: 1, label: '沉稳男声', gender: 'male' },
+        { sid: 2, label: '清亮女声', gender: 'female' },
+        { sid: 3, label: '活力男声', gender: 'male' },
+        { sid: 4, label: '旁白男声', gender: 'male' }
       ],
       defaultVoice: 0
     },

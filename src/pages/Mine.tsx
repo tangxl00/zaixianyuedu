@@ -7,6 +7,7 @@ import {
   useUpdateState, type ReleaseInfo
 } from '../update'
 import { syncAppConfig, useAppConfig } from '../app-config'
+import { FEEDBACK_URL } from '../config'
 import {
   clearCache, clearReadHistory, loadNotes, loadReadHistory, loadReadStats,
   loadSettings, saveSettings, type ReadRecord
@@ -20,6 +21,11 @@ export default function Mine() {
   const [updateInfo, setUpdateInfo] = useState<{ hasUpdate: boolean; release: ReleaseInfo } | null>(null)
   const [updateMsg, setUpdateMsg] = useState('')
   const [dismissedVersion, setDismissedVersion] = useState('')
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const [feedbackText, setFeedbackText] = useState('')
+  const [feedbackKind, setFeedbackKind] = useState('建议')
+  const [feedbackSending, setFeedbackSending] = useState(false)
+  const [feedbackMsg, setFeedbackMsg] = useState('')
   const autoUpdate = useUpdateState()
   const appConfig = useAppConfig()
   const nav = useNavigate()
@@ -57,6 +63,44 @@ export default function Mine() {
     if (!updateInfo) return
     const ok = openGitHubDownload(updateInfo.release)
     setUpdateMsg(ok ? '已打开 GitHub 备用直链' : '当前版本未提供 GitHub 备用直链')
+  }
+
+  async function sendFeedback() {
+    const text = feedbackText.trim()
+    if (!text) { setFeedbackMsg('请先填写反馈内容'); return }
+    if (text.length > 1000) { setFeedbackMsg('反馈内容请控制在 1000 字以内'); return }
+    try {
+      const last = Number(localStorage.getItem('zyyue.feedback.last') || 0)
+      if (Date.now() - last < 60_000) { setFeedbackMsg('提交太频繁，请 1 分钟后再试'); return }
+    } catch { /* ignore */ }
+    setFeedbackSending(true)
+    setFeedbackMsg('')
+    try {
+      const controller = new AbortController()
+      const timer = window.setTimeout(() => controller.abort(), 15000)
+      let resp: Response
+      try {
+        resp = await fetch(FEEDBACK_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, kind: feedbackKind, version: APP_VERSION }),
+          signal: controller.signal
+        })
+      } finally {
+        window.clearTimeout(timer)
+      }
+      if (!resp.ok) throw new Error('HTTP ' + resp.status)
+      const result = await resp.json() as { ok?: boolean }
+      if (!result.ok) throw new Error('服务端未确认')
+      try { localStorage.setItem('zyyue.feedback.last', String(Date.now())) } catch { /* ignore */ }
+      setFeedbackText('')
+      setFeedbackMsg('已收到，感谢你的反馈')
+      window.setTimeout(() => { setFeedbackOpen(false); setFeedbackMsg('') }, 1500)
+    } catch (e) {
+      setFeedbackMsg('提交失败，请检查网络后重试：' + String(e).slice(0, 40))
+    } finally {
+      setFeedbackSending(false)
+    }
   }
 
   function toggleNight() {
@@ -123,6 +167,36 @@ export default function Mine() {
         <button className="mine-row" onClick={doClear}>
           <span className="row-ico">♲</span><span>清理缓存</span><span className="row-count">{cacheMsg || '搜索与阅读记录'}</span><span className="row-arrow">›</span>
         </button>
+      </div>
+
+      <div className="mine-group">
+        <div className="group-title">帮助</div>
+        <button className="mine-row" onClick={() => { setFeedbackOpen(v => !v); setFeedbackMsg('') }}>
+          <span className="row-ico">✉</span><span>建议反馈</span><span className="row-count">{feedbackOpen ? '收起' : '想法和问题直达开发者'}</span><span className="row-arrow">›</span>
+        </button>
+        {feedbackOpen && (
+          <div className="feedback-panel">
+            <div className="feedback-kinds">
+              {['建议', '问题', '书源', '其他'].map(k => (
+                <button key={k} className={feedbackKind === k ? 'on' : ''} onClick={() => setFeedbackKind(k)}>{k}</button>
+              ))}
+            </div>
+            <textarea
+              className="feedback-input"
+              placeholder="写下你的建议或遇到的问题…（最多 1000 字）"
+              value={feedbackText}
+              maxLength={1000}
+              onChange={e => setFeedbackText(e.target.value)}
+            />
+            <div className="feedback-actions">
+              <span className="feedback-count">{feedbackText.length}/1000</span>
+              <button className="feedback-submit" disabled={feedbackSending || !feedbackText.trim()} onClick={() => void sendFeedback()}>
+                {feedbackSending ? '提交中…' : '提交反馈'}
+              </button>
+            </div>
+            {feedbackMsg && <div className="feedback-msg">{feedbackMsg}</div>}
+          </div>
+        )}
       </div>
 
       <div className="mine-group version-group">

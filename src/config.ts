@@ -11,6 +11,9 @@ export const TTS_MODEL_URL =
   '/api/model?name=kokoro-multi-lang-v1_1.tar.bz2&sharecode=' +
   encodeURIComponent(RELAY_CODE)
 
+// 建议反馈：POST 纯文本，中转转发到 Telegram Bot。
+export const FEEDBACK_URL = RELAY_BASE + '/api/feedback?sharecode=' + encodeURIComponent(RELAY_CODE)
+
 export function relayRawUrl(url: string, charset: string): string {
   return (
     RELAY_BASE +

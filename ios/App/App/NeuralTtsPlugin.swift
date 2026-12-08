@@ -448,6 +448,15 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// 段间软停：只让上一段播放请求失效并停住播放器，保留 AVAudioEngine 与预合成缓存。
+    /// 不能用 stopPlayback()——它会 removeAll pcmCache（刚预合成的下一句被清掉）并 teardown 引擎，
+    /// 导致逐句预合成完全失效、每段重建引擎，是"段与段之间有明显停顿"的直接根因。
+    private func softStopForNextSegment() {
+        activeRequestId = -1
+        if let p = audioPlayer { if p.isPlaying { p.stop() } }
+        // 保留 audioEngine / audioPlayer / engineFormat / pcmCache 供下一段复用。
+    }
+
     /// 播放预合成结果：命中缓存直接播，未命中时现场合成（等价于 speak）。
     @objc func play(_ call: CAPPluginCall) {
         let key = call.getString("key") ?? ""
@@ -458,7 +467,7 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
         worker.async {
             let start = Date()
             do {
-                self.stopPlayback()
+                self.softStopForNextSegment()
                 self.activeRequestId = requestId
                 self.diagSeg += 1
                 self.diagChars = text.count
