@@ -20,12 +20,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          curl -fsS --max-time 20 \
-            "https://suduguu-relay.app.workbuddy.host/api/feedback/pending/4IPYOT3MKX?sharecode=4IPYOT3MKX" \
-            -o pending.json
+          for i in 1 2 3; do
+            curl -fsS --max-time 30 --retry 2 --retry-delay 2 \
+              "https://suduguu-relay.app.workbuddy.host/api/feedback/pending/4IPYOT3MKX?sharecode=4IPYOT3MKX" \
+              -o pending.json && break
+            echo "pending fetch attempt $i failed; retrying"
+            sleep 3
+          done
+          if [ ! -s pending.json ]; then echo '{"items":[]}' > pending.json; fi
           node -e "const j=require('./pending.json'); console.log('pending:', (j.items||[]).length)"
 
-          curl -fsS --max-time 20 \
+          curl -fsS --max-time 30 --retry 2 \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/contents/sent-feedback-ids.json?ref=main" \
