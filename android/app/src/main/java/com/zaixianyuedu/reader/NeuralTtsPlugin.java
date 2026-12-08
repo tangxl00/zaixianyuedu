@@ -241,7 +241,8 @@ public class NeuralTtsPlugin extends Plugin {
                 new OfflineTtsSupertonicModelConfig(),
                 1, false, "cpu");
         // OfflineTtsConfig(model, ruleFsts, ruleFars, maxNumSentences, silenceScale)
-        OfflineTtsConfig config = new OfflineTtsConfig(modelConfig, "", "", 1, 0.2f);
+        // maxNumSentences=2：相邻句一起建模韵律，避免逐句合成的机械感。
+        OfflineTtsConfig config = new OfflineTtsConfig(modelConfig, "", "", 2, 0.2f);
         tts = new OfflineTts(null, config);
         if (tts == null) throw new Exception("语音模型加载失败，请重新下载模型");
         ready = true;
