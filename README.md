@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v2.0.1** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.0.1/zaixianyuedu-v2.0.1.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.0.1/zaixianyuedu-v2.0.1.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v2.0.2** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.0.2/zaixianyuedu-v2.0.2.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.0.2/zaixianyuedu-v2.0.2.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -94,6 +94,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v2.0.2 | 2026-12-08 | 修复检查更新无提示与点击无反应：中转元数据滞后时改用 GitHub API 兜底判定；检查请求增加超时；手动检查失败原因直接显示；安装包地址在中转不可用时自动回退 GitHub 直链 |
 | v2.0.1 | 2026-12-08 | 分角色朗读（参考番茄小说，按角色锁定音色）；修正中文5音色性别标注；消除段间停顿；我的页新增建议反馈入口 |
 | v2.0.0 | 2026-12-08 | 听书三项改进：1) 预合成流水线，播放当前句时后台合成下一句，段间停顿从整句合成耗时降到毫秒级切换；2) 新增中文专训模型（VITS 中文5音色 / 中英混读），云端可热切，音质明显优于原英文主导模型；3) 逐句高亮跟随 + 合成音频首尾静音裁剪，接近主流听书体验。 |
 | v1.10.0 | 2026-12-08 | 听书三项改进：1) 预合成流水线，播放当前句时后台合成下一句，段间停顿从整句合成耗时降到毫秒级切换；2) 新增中文专训模型（VITS 中文5音色 / 中英混读），云端可热切，音质明显优于原英文主导模型；3) 逐句高亮跟随 + 合成音频首尾静音裁剪，接近主流听书体验。 |

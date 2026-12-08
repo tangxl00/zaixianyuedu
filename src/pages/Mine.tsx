@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { ALL_SOURCES } from '../booksource/registry'
 import { getEnabledSources } from '../api'
 import {
-  APP_VERSION, autoCheckUpdate, openGitHubDownload, openPlatformDownload, pickPlatformAsset,
-  useUpdateState, type ReleaseInfo
+  APP_VERSION, manualCheckUpdate, openGitHubDownload, openPlatformDownload,
+  pickPlatformAsset, preResolvePlatformUrl, useUpdateState, type ReleaseInfo
 } from '../update'
 import { syncAppConfig, useAppConfig } from '../app-config'
 import { FEEDBACK_URL } from '../config'
@@ -39,15 +39,25 @@ export default function Mine() {
     }
   }, [autoUpdate, dismissedVersion])
 
+  // 有更新时预解析下载地址（中转可用走中转，否则回退 GitHub 直链），
+  // 保证点击「立即更新」时能同步 window.open，不被 WebView 弹窗拦截。
+  useEffect(() => {
+    if (updateInfo?.hasUpdate) void preResolvePlatformUrl(updateInfo.release)
+  }, [updateInfo])
+
   async function onCheckUpdate() {
+    if (checking) return
     setChecking(true)
     setUpdateMsg('')
     setDismissedVersion('')
     try {
-      // 只展示版本信息，是否更新由用户选择；同时刷新云端配置。
-      const [result] = await Promise.all([autoCheckUpdate(true), syncAppConfig(true)])
-      if (result) setUpdateInfo(result)
-      else setUpdateMsg('检查更新失败，请稍后重试')
+      // 手动检查必须把失败原因显示出来；云端配置刷新与之解耦，任何一方失败都不影响另一方。
+      // 成功时由下方更新面板展示结果（新版本详情或「已是最新」），不再重复写 updateMsg。
+      const result = await manualCheckUpdate()
+      setUpdateInfo(result)
+      void syncAppConfig(true).catch(() => {})
+    } catch (e) {
+      setUpdateMsg('检查更新失败：' + (e instanceof Error ? e.message : String(e)))
     } finally {
       setChecking(false)
     }
