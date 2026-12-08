@@ -243,6 +243,7 @@ public class NeuralTtsPlugin extends Plugin {
         // OfflineTtsConfig(model, ruleFsts, ruleFars, maxNumSentences, silenceScale)
         OfflineTtsConfig config = new OfflineTtsConfig(modelConfig, "", "", 1, 0.2f);
         tts = new OfflineTts(null, config);
+        if (tts == null) throw new Exception("语音模型加载失败，请重新下载模型");
         ready = true;
     }
 
@@ -274,7 +275,11 @@ public class NeuralTtsPlugin extends Plugin {
                 if (tts == null) throw new Exception("model not ready");
 
                 GeneratedAudio audio = tts.generate(text, sid, speed);
-                float[] samples = audio.getSamples();
+                float[] samples = audio == null ? null : audio.getSamples();
+                // 纯标点段落 tokenize 后无 token，引擎返回空音频；Web 层识别后跳过该段。
+                if (samples == null || samples.length == 0) {
+                    throw new Exception("该段没有可朗读的文字，已跳过");
+                }
                 int sampleRate = audio.getSampleRate();
                 if (activeRequestId != requestId) {
                     JSObject r = new JSObject();
