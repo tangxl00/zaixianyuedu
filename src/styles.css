@@ -434,6 +434,12 @@ button { cursor: pointer; }
   border-radius: 2px;
   box-shadow: inset 0 -2px 0 rgba(214, 132, 0, .55);
 }
+/* 逐句高亮：段内当前朗读句加深底色，与段落级高亮叠加形成"读到哪亮到哪" */
+.article p.tts-active .tts-active-sent {
+  background: rgba(255, 188, 32, .62);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgba(214, 132, 0, .45);
+}
 .article p {
   margin: 0 0 var(--reader-para-gap, .62em); text-indent: 2em;
   text-align: justify; text-justify: inter-ideograph;

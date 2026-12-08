@@ -13,6 +13,7 @@ export interface NeuralTtsStatus {
   progress: number
   speaking: boolean
   engine: string
+  modelUrl?: string
   error: string
   // 真机诊断：最近一段的合成/播放状态，用于定位"读一段就停"。
   diagSeg?: number
@@ -22,13 +23,23 @@ export interface NeuralTtsStatus {
   diagResult?: string
 }
 
-type SpeakResult = { ok: boolean; durationMs?: number; error?: string }
+type SpeakResult = { ok: boolean; durationMs?: number; error?: string; prefetched?: boolean }
 type PrepareResult = { ok: boolean; error?: string }
 type ProgressListener = (s: NeuralTtsStatus) => void
 
 interface NeuralTtsPluginDef {
   prepare(options: { modelUrl?: string; force?: boolean }): Promise<PrepareResult>
   speak(options: {
+    text: string
+    sid: number
+    speed: number
+    requestId: number
+  }): Promise<SpeakResult>
+  /** 预合成：只合成不播放，结果按 key 缓存。 */
+  synth(options: { text: string; sid: number; speed: number; key: string }): Promise<{ ok: boolean; error?: string }>
+  /** 播放预合成结果：命中缓存直接播，未命中时现场合成。 */
+  play(options: {
+    key: string
     text: string
     sid: number
     speed: number
@@ -42,19 +53,42 @@ interface NeuralTtsPluginDef {
 
 const NeuralTts = registerPlugin<NeuralTtsPluginDef>('NeuralTts')
 
-/** 音色清单来自云端 app-config（Kokoro v1_1：zf_* sid 3-57 / zm_* sid 58-102），可热更。 */
+/** 音色清单来自云端 app-config（按当前模型），可热更。 */
 export function getNeuralVoices(): NeuralVoice[] {
-  return getAppConfig().ttsVoices
+  const cfg = getAppConfig()
+  const m = cfg.ttsModels.find(x => x.id === getSelectedModelId())
+  return m ? m.voices : cfg.ttsVoices
 }
 
-/** 默认音色 sid 来自云端配置。 */
+/** 默认音色 sid：优先取当前模型默认值。 */
 export function getDefaultVoiceSid(): number {
-  return getAppConfig().ttsDefaultVoice
+  const cfg = getAppConfig()
+  const m = cfg.ttsModels.find(x => x.id === getSelectedModelId())
+  return m ? m.defaultVoice : cfg.ttsDefaultVoice
 }
 
-/** 模型下载地址来自云端配置（可切换 CDN / 镜像，无需发版）。 */
+const MODEL_KEY = 'zyyue.ttsModel.v1'
+
+/** 用户选中的模型 id（本地持久化，云端给出可选列表与默认值）。 */
+export function getSelectedModelId(): string {
+  try {
+    const saved = localStorage.getItem(MODEL_KEY)
+    const cfg = getAppConfig()
+    if (saved && cfg.ttsModels.some(m => m.id === saved)) return saved
+  } catch { /* ignore */ }
+  const cfg = getAppConfig()
+  return cfg.ttsModels.some(m => m.id === cfg.ttsDefaultModel) ? cfg.ttsDefaultModel : (cfg.ttsModels[0]?.id || 'kokoro')
+}
+
+export function setSelectedModelId(id: string): void {
+  try { localStorage.setItem(MODEL_KEY, id) } catch { /* ignore */ }
+}
+
+/** 模型下载地址：优先取选中模型，云端未配置多模型时回退单地址。 */
 export function getModelUrl(): string {
-  return getAppConfig().ttsModelUrl
+  const cfg = getAppConfig()
+  const m = cfg.ttsModels.find(x => x.id === getSelectedModelId())
+  return m ? m.url : cfg.ttsModelUrl
 }
 
 let cachedStatus: NeuralTtsStatus = {
@@ -163,4 +197,43 @@ export async function stopNeuralTts(): Promise<void> {
     /* ignore */
   }
   publish({ ...cachedStatus, speaking: false })
+}
+
+/** 预合成一段文本（不播放）。key 需与后续 playNeural 的 key 一致。
+ *  失败静默：play 时未命中会现场合成，不影响朗读连续性。 */
+export async function synthNeural(
+  text: string,
+  sid: number,
+  speed: number,
+  key: string
+): Promise<boolean> {
+  try {
+    const r = await withTimeout(
+      NeuralTts.synth({ text, sid, speed, key }),
+      300000,
+      { ok: false }
+    )
+    return !!r.ok
+  } catch {
+    return false
+  }
+}
+
+/** 播放预合成结果：命中缓存直接播，段间只剩毫秒级切换。 */
+export async function playNeural(
+  text: string,
+  sid: number,
+  speed: number,
+  requestId: number,
+  key: string
+): Promise<SpeakResult> {
+  try {
+    return await withTimeout(
+      NeuralTts.play({ key, text, sid, speed, requestId }),
+      300000,
+      { ok: false, error: '本句朗读超时，已跳过' }
+    )
+  } catch (e) {
+    return { ok: false, error: String(e) }
+  }
 }

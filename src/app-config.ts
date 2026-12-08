@@ -6,8 +6,20 @@ import { RELAY_BASE, RELAY_CODE, TTS_MODEL_URL } from './config'
 
 export interface AppCategory { name: string; url: string }
 export interface MoodTag { name: string; q: string }
-// 端侧神经 TTS 音色（sid 对应 Kokoro v1_1 voices.bin 顺序）。走云端下发，改音色无需发版。
+// 端侧神经 TTS 音色（sid 对应模型 voices 顺序）。走云端下发，改音色无需发版。
 export interface NeuralVoiceConfig { sid: number; label: string; gender: 'female' | 'male' }
+// 可选语音模型：不同引擎（Kokoro 多语 / VITS 中文）各有模型地址与音色表。
+// 走云端下发，新增或切换模型无需发版。
+export interface TtsModelConfig {
+  id: string
+  label: string
+  desc: string
+  url: string
+  engine: 'kokoro' | 'vits'
+  sizeMB: number
+  voices: NeuralVoiceConfig[]
+  defaultVoice: number
+}
 export interface AppFeatures {
   showMoodTags: boolean
   tts: boolean
@@ -25,6 +37,8 @@ export interface AppConfig {
   ttsVoices: NeuralVoiceConfig[]
   ttsDefaultVoice: number
   ttsModelUrl: string
+  ttsModels: TtsModelConfig[]
+  ttsDefaultModel: string
   noteMaxChars: number
   features: AppFeatures
 }
@@ -62,6 +76,53 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   ],
   ttsDefaultVoice: 8,
   ttsModelUrl: TTS_MODEL_URL,
+  // 可选模型列表：VITS 中文模型音质明显优于 Kokoro 中文，Kokoro 保留作多音色备选。
+  ttsModels: [
+    {
+      id: 'zh-ll',
+      label: '中文 5 音色',
+      desc: '中文专训，韵律自然，5 个音色可选',
+      url: RELAY_BASE + '/api/model?name=sherpa-onnx-vits-zh-ll.tar.bz2&sharecode=' + encodeURIComponent(RELAY_CODE),
+      engine: 'vits',
+      sizeMB: 113,
+      voices: [
+        { sid: 0, label: '女声 · 0', gender: 'female' },
+        { sid: 1, label: '女声 · 1', gender: 'female' },
+        { sid: 2, label: '男声 · 2', gender: 'male' },
+        { sid: 3, label: '男声 · 3', gender: 'male' },
+        { sid: 4, label: '女声 · 4', gender: 'female' }
+      ],
+      defaultVoice: 0
+    },
+    {
+      id: 'melo',
+      label: '中英混读',
+      desc: '自然度最高，44.1kHz，单音色',
+      url: RELAY_BASE + '/api/model?name=vits-melo-tts-zh_en.tar.bz2&sharecode=' + encodeURIComponent(RELAY_CODE),
+      engine: 'vits',
+      sizeMB: 159,
+      voices: [{ sid: 0, label: '默认女声', gender: 'female' }],
+      defaultVoice: 0
+    },
+    {
+      id: 'kokoro',
+      label: '多语 6 音色',
+      desc: '旧版模型，中文韵律偏平',
+      url: TTS_MODEL_URL,
+      engine: 'kokoro',
+      sizeMB: 348,
+      voices: [
+        { sid: 8, label: '晓晓 · 温柔女声', gender: 'female' },
+        { sid: 35, label: '晓云 · 清亮女声', gender: 'female' },
+        { sid: 47, label: '知性女声', gender: 'female' },
+        { sid: 58, label: '云健 · 沉稳男声', gender: 'male' },
+        { sid: 75, label: '云扬 · 活力男声', gender: 'male' },
+        { sid: 93, label: '旁白男声', gender: 'male' }
+      ],
+      defaultVoice: 8
+    }
+  ],
+  ttsDefaultModel: 'zh-ll',
   noteMaxChars: 500,
   features: { showMoodTags: true, tts: true, notes: true, sync: true, stats: true }
 }
@@ -97,6 +158,28 @@ function normalizeVoices(raw: unknown): NeuralVoiceConfig[] {
   return list.length ? list : DEFAULT_APP_CONFIG.ttsVoices
 }
 
+function normalizeModels(raw: unknown): TtsModelConfig[] {
+  if (!Array.isArray(raw)) return DEFAULT_APP_CONFIG.ttsModels
+  const list = raw.filter(isObj)
+    .filter(x => typeof x.id === 'string' && typeof x.url === 'string' && /^https?:\/\//.test(x.url as string))
+    .map(x => {
+      const voices = Array.isArray(x.voices) ? normalizeVoices(x.voices) : []
+      const def = Number.isInteger(x.defaultVoice) ? x.defaultVoice as number : (voices[0]?.sid ?? 0)
+      return {
+        id: String(x.id).slice(0, 32),
+        label: typeof x.label === 'string' ? String(x.label).slice(0, 24) : String(x.id),
+        desc: typeof x.desc === 'string' ? String(x.desc).slice(0, 60) : '',
+        url: String(x.url).slice(0, 500),
+        engine: (x.engine === 'kokoro' ? 'kokoro' : 'vits') as 'kokoro' | 'vits',
+        sizeMB: typeof x.sizeMB === 'number' && x.sizeMB > 0 ? Math.round(x.sizeMB) : 0,
+        voices,
+        defaultVoice: def
+      }
+    })
+    .filter(m => m.voices.length > 0)
+  return list.length ? list : DEFAULT_APP_CONFIG.ttsModels
+}
+
 // 逐字段校验并回落默认值，避免云端配置写错导致整包不可用。
 export function normalizeAppConfig(raw: unknown): AppConfig {
   if (!isObj(raw)) return { ...DEFAULT_APP_CONFIG }
@@ -114,6 +197,9 @@ export function normalizeAppConfig(raw: unknown): AppConfig {
       ? raw.ttsDefaultVoice as number : DEFAULT_APP_CONFIG.ttsDefaultVoice,
     ttsModelUrl: typeof raw.ttsModelUrl === 'string' && /^https?:\/\//.test(raw.ttsModelUrl)
       ? raw.ttsModelUrl.slice(0, 500) : DEFAULT_APP_CONFIG.ttsModelUrl,
+    ttsModels: normalizeModels(raw.ttsModels),
+    ttsDefaultModel: typeof raw.ttsDefaultModel === 'string' && raw.ttsDefaultModel
+      ? String(raw.ttsDefaultModel).slice(0, 32) : DEFAULT_APP_CONFIG.ttsDefaultModel,
     noteMaxChars: Math.min(5000, Math.max(100, Math.round(num(raw.noteMaxChars, DEFAULT_APP_CONFIG.noteMaxChars)))),
     features: {
       showMoodTags: bool(f.showMoodTags, true),

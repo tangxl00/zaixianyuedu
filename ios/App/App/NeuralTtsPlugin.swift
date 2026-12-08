@@ -4,7 +4,7 @@ import SherpaOnnx
 import AVFoundation
 import CommonCrypto
 
-/// 端侧神经 TTS（sherpa-onnx Kokoro multi-lang v1_1 int8）。
+/// 端侧神经 TTS：sherpa-onnx 多引擎（Kokoro multi-lang / VITS 中文）。
 /// 只做本地模型推理合成：运行时下载/缓存模型到 App 沙盒，合成 PCM 后用 AVAudioEngine 播放。
 /// 无系统 TTS 兜底、无音效预设、无在线音色服务。
 @objc(NeuralTtsPlugin)
@@ -14,15 +14,30 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "prepare", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "speak", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "synth", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "play", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "status", returnType: CAPPluginReturnPromise)
     ]
+
+    /// 引擎类型：Kokoro（多语，英文主导）与 VITS（中文专训）。
+    enum Engine: String {
+        case kokoro
+        case vits
+    }
 
     private static let defaultModelUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_1.tar.bz2"
     private static let legacyDirName = "kokoro-multi-lang-v1_1"
     private static let modelUrlKey = "zyyue.tts.modelUrl.v1"
 
-    /// 按模型 URL 派生目录名：切换 int8/float32 时自动隔离缓存，避免混用旧模型文件。
+    /// 按 URL 文件名判定引擎：kokoro-* 走 Kokoro，其余（zh-ll / melo）走 VITS。
+    private static func engine(for url: String) -> Engine {
+        let lower = url.lowercased()
+        if lower.contains("kokoro") { return .kokoro }
+        return .vits
+    }
+
+    /// 按模型 URL 派生目录名：不同模型自动隔离缓存，避免混用旧模型文件。
     private static func dirName(for url: String) -> String {
         let legacy = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2"
         if url == legacy { return legacyDirName }
@@ -33,12 +48,13 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
         let hash = digest.prefix(6).map { String(format: "%02x", $0) }.joined()
-        return "kokoro-" + hash
+        return engine(for: url).rawValue + "-" + hash
     }
 
     private var tts: SherpaOnnxOfflineTtsWrapper?
     private var audioEngine: AVAudioEngine?
     private var audioPlayer: AVAudioPlayerNode?
+    private var engineFormat: AVAudioFormat?
     private var activeRequestId: Int = -1
     private var downloading = false
     private var ready = false
@@ -52,6 +68,11 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
     private var diagResult = ""
     private var currentModelUrl = UserDefaults.standard.string(forKey: modelUrlKey) ?? defaultModelUrl
     private let worker = DispatchQueue(label: "com.zaixianyuedu.neuraltts", qos: .userInitiated)
+    /// 预合成专用队列：与播放队列并行，让第 N+1 段合成与第 N 段播放重叠。
+    private let synthQueue = DispatchQueue(label: "com.zaixianyuedu.neuraltts.synth", qos: .userInitiated)
+    /// 预合成 PCM 缓存（key -> 音频），play 时取走即删，避免内存堆积。
+    private var pcmCache: [String: (samples: [Float], sampleRate: Int32)] = [:]
+    private let pcmLock = NSLock()
 
     private func modelRoot() -> URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -70,15 +91,32 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
         return "model.onnx"
     }
 
+    private var engine: Engine { Self.engine(for: currentModelUrl) }
+
+    /// 按引擎校验必需文件：Kokoro 需 voices.bin + 双语 lexicon；VITS 只需 model/lexicon/tokens。
     private func modelExists() -> Bool {
         let fm = FileManager.default
         let d = modelDir()
-        let us = d.appendingPathComponent("lexicon-us-en.txt").path
-        let zh = d.appendingPathComponent("lexicon-zh.txt").path
-        return fm.fileExists(atPath: d.appendingPathComponent(modelFileName()).path)
-            && fm.fileExists(atPath: d.appendingPathComponent("voices.bin").path)
-            && fm.fileExists(atPath: d.appendingPathComponent("tokens.txt").path)
-            && (fm.fileExists(atPath: us) || fm.fileExists(atPath: zh))
+        guard fm.fileExists(atPath: d.appendingPathComponent(modelFileName()).path),
+              fm.fileExists(atPath: d.appendingPathComponent("tokens.txt").path) else { return false }
+        switch engine {
+        case .kokoro:
+            let us = d.appendingPathComponent("lexicon-us-en.txt").path
+            let zh = d.appendingPathComponent("lexicon-zh.txt").path
+            return fm.fileExists(atPath: d.appendingPathComponent("voices.bin").path)
+                && (fm.fileExists(atPath: us) || fm.fileExists(atPath: zh))
+        case .vits:
+            return fm.fileExists(atPath: d.appendingPathComponent("lexicon.txt").path)
+        }
+    }
+
+    /// VITS 文本规则 FST：数字/日期/电话规范化，缺失时忽略。
+    private func ruleFsts() -> String {
+        let fm = FileManager.default
+        let d = modelDir()
+        let names = ["date.fst", "number.fst", "phone.fst", "new_heteronym.fst"]
+        let found = names.map { d.appendingPathComponent($0).path }.filter { fm.fileExists(atPath: $0) }
+        return found.joined(separator: ",")
     }
 
     private func statusDict() -> [String: Any] {
@@ -88,7 +126,8 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
             "downloading": downloading,
             "progress": progress,
             "speaking": audioPlayer?.isPlaying ?? false,
-            "engine": "kokoro-multi-lang-v1_1",
+            "engine": engine.rawValue,
+            "modelUrl": currentModelUrl,
             "error": lastError,
             "diagSeg": diagSeg,
             "diagChars": diagChars,
@@ -244,18 +283,41 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
     private func initTts() throws {
         if tts != nil || !modelExists() { return }
         let d = modelDir()
-        let espeak = d.appendingPathComponent("espeak-ng-data").path
-        let dataDir = FileManager.default.fileExists(atPath: espeak) ? espeak : ""
-        var kokoro = sherpaOnnxOfflineTtsKokoroModelConfig(
-            model: d.appendingPathComponent(modelFileName()).path,
-            voices: d.appendingPathComponent("voices.bin").path,
-            tokens: d.appendingPathComponent("tokens.txt").path,
-            dataDir: dataDir,
-            lexicon: lexiconString(d)
+        let modelPath = d.appendingPathComponent(modelFileName()).path
+        let tokensPath = d.appendingPathComponent("tokens.txt").path
+        var modelConfig: SherpaOnnxOfflineTtsModelConfig
+
+        switch engine {
+        case .kokoro:
+            let espeak = d.appendingPathComponent("espeak-ng-data").path
+            let dataDir = FileManager.default.fileExists(atPath: espeak) ? espeak : ""
+            let kokoro = sherpaOnnxOfflineTtsKokoroModelConfig(
+                model: modelPath,
+                voices: d.appendingPathComponent("voices.bin").path,
+                tokens: tokensPath,
+                dataDir: dataDir,
+                lexicon: lexiconString(d)
+            )
+            modelConfig = sherpaOnnxOfflineTtsModelConfig(kokoro: kokoro)
+        case .vits:
+            // VITS 中文模型：model + lexicon + tokens，dictDir 指向 jieba 分词词典。
+            let dictPath = d.appendingPathComponent("dict").path
+            let dictDir = FileManager.default.fileExists(atPath: dictPath) ? dictPath : ""
+            let vits = sherpaOnnxOfflineTtsVitsModelConfig(
+                model: modelPath,
+                lexicon: d.appendingPathComponent("lexicon.txt").path,
+                tokens: tokensPath,
+                dictDir: dictDir
+            )
+            modelConfig = sherpaOnnxOfflineTtsModelConfig(vits: vits)
+        }
+
+        // maxNumSentences=2：让引擎在相邻句之间建模韵律，避免逐句机械感。
+        var config = sherpaOnnxOfflineTtsConfig(
+            model: modelConfig,
+            ruleFsts: engine == .vits ? ruleFsts() : "",
+            maxNumSentences: 2
         )
-        var modelConfig = sherpaOnnxOfflineTtsModelConfig(kokoro: kokoro)
-        // maxNumSentences=2：让 Kokoro 在相邻句之间建模韵律，避免逐句机械感。
-        var config = sherpaOnnxOfflineTtsConfig(model: modelConfig, maxNumSentences: 2)
         let wrapper = SherpaOnnxOfflineTtsWrapper(config: &config)
         // C 层创建失败时 Swift wrapper 对象仍非 nil，但内部指针为空；
         // 此时必须显式报错，否则合成只会得到 0 samples（表面看是 synthesis failed Code=4）。
@@ -277,6 +339,44 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
         return ""
     }
 
+    /// 合成一段文本为 PCM（不播放）。预合成流水线与 speak 共用。
+    private func synthesize(_ text: String, sid: Int, speed: Float) throws -> (samples: [Float], sampleRate: Int32) {
+        if tts == nil { try initTts() }
+        guard let tts = tts, tts.tts != nil else {
+            throw NSError(domain: "model not ready", code: 3,
+                          userInfo: [NSLocalizedDescriptionKey: "语音模型未加载，请重新下载模型"])
+        }
+        var gen = SherpaOnnxGenerationConfigSwift()
+        gen.sid = sid
+        gen.speed = speed
+        gen.silenceScale = 0.2
+        let audio = tts.generateWithConfig(text: text, config: gen, callback: nil, arg: nil)
+        // 纯标点段落 tokenize 后无 token，引擎返回空音频；此处给出可诊断提示，
+        // Web 层识别后跳过该段继续朗读，不再整体中断。
+        guard audio.n > 0 else {
+            throw NSError(domain: "empty audio", code: 4,
+                          userInfo: [NSLocalizedDescriptionKey: "该段没有可朗读的文字，已跳过"])
+        }
+        return (trimSilence(audio.samples, sampleRate: audio.sampleRate), audio.sampleRate)
+    }
+
+    /// 裁剪首尾静音：模型在每段首尾都会生成静音帧，逐段播放时累加成明显停顿。
+    /// 保留约 40ms 余量避免切掉字头辅音，段间停顿由 Web 层按语义统一控制。
+    private func trimSilence(_ samples: [Float], sampleRate: Int32) -> [Float] {
+        guard !samples.isEmpty, sampleRate > 0 else { return samples }
+        let threshold: Float = 0.012
+        var start = 0
+        var end = samples.count - 1
+        while start < samples.count && abs(samples[start]) < threshold { start += 1 }
+        while end > start && abs(samples[end]) < threshold { end -= 1 }
+        guard start < end else { return samples }
+        let pad = max(1, Int(Double(sampleRate) * 0.04))
+        start = max(0, start - pad)
+        end = min(samples.count - 1, end + pad)
+        return Array(samples[start...end])
+    }
+
+    /// 合成并播放（保留原接口，兼容旧调用）。
     @objc func speak(_ call: CAPPluginCall) {
         let text = call.getString("text") ?? ""
         let sid = call.getInt("sid") ?? 47
@@ -297,25 +397,9 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
                 self.diagPlayMs = 0
                 self.diagResult = "合成中"
                 self.emitStatus()
-                if self.tts == nil { try self.initTts() }
-                guard let tts = self.tts, tts.tts != nil else {
-                    throw NSError(domain: "model not ready", code: 3,
-                                  userInfo: [NSLocalizedDescriptionKey: "语音模型未加载，请重新下载模型"])
-                }
-                var gen = SherpaOnnxGenerationConfigSwift()
-                gen.sid = sid
-                gen.speed = speed
-                gen.silenceScale = 0.2
                 let genStart = Date()
-                let audio = tts.generateWithConfig(text: text, config: gen, callback: nil, arg: nil)
+                let audio = try self.synthesize(text, sid: sid, speed: speed)
                 self.diagGenMs = Int(Date().timeIntervalSince(genStart) * 1000)
-                // 纯标点段落 tokenize 后无 token，引擎返回空音频；此处给出可诊断提示，
-                // Web 层识别后跳过该段继续朗读，不再整体中断。
-                guard audio.n > 0 else {
-                    self.diagResult = "空音频"
-                    throw NSError(domain: "empty audio", code: 4,
-                                  userInfo: [NSLocalizedDescriptionKey: "该段没有可朗读的文字，已跳过"])
-                }
                 if self.activeRequestId != requestId {
                     self.diagResult = "已取消"
                     DispatchQueue.main.async { call.resolve(["ok": false]) }
@@ -337,6 +421,82 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// 预合成：只合成不播放，结果按 key 缓存，供 play 立即取用。
+    /// 播放第 N 段时后台合成第 N+1 段，段间停顿从"整段合成耗时"降到毫秒级切换。
+    @objc func synth(_ call: CAPPluginCall) {
+        let text = call.getString("text") ?? ""
+        let sid = call.getInt("sid") ?? 47
+        let speed = Float(call.getDouble("speed") ?? 1.0)
+        let key = call.getString("key") ?? ""
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !key.isEmpty else {
+            call.resolve(["ok": false, "error": "empty text or key"])
+            return
+        }
+        synthQueue.async {
+            do {
+                let audio = try self.synthesize(text, sid: sid, speed: speed)
+                self.pcmLock.lock()
+                self.pcmCache[key] = audio
+                self.pcmLock.unlock()
+                DispatchQueue.main.async { call.resolve(["ok": true]) }
+            } catch {
+                DispatchQueue.main.async { call.resolve(["ok": false, "error": "\(error)"]) }
+            }
+        }
+    }
+
+    /// 播放预合成结果：命中缓存直接播，未命中时现场合成（等价于 speak）。
+    @objc func play(_ call: CAPPluginCall) {
+        let key = call.getString("key") ?? ""
+        let text = call.getString("text") ?? ""
+        let sid = call.getInt("sid") ?? 47
+        let speed = Float(call.getDouble("speed") ?? 1.0)
+        let requestId = call.getInt("requestId") ?? -1
+        worker.async {
+            let start = Date()
+            do {
+                self.stopPlayback()
+                self.activeRequestId = requestId
+                self.diagSeg += 1
+                self.diagChars = text.count
+                self.diagPlayMs = 0
+                self.pcmLock.lock()
+                let cached = self.pcmCache.removeValue(forKey: key)
+                self.pcmLock.unlock()
+                let audio: (samples: [Float], sampleRate: Int32)
+                if let cached = cached {
+                    // 命中预合成：合成耗时已被上一段播放期吸收。
+                    self.diagGenMs = 0
+                    self.diagResult = "预合成命中"
+                    audio = cached
+                } else {
+                    self.diagResult = "合成中"
+                    self.emitStatus()
+                    let genStart = Date()
+                    audio = try self.synthesize(text, sid: sid, speed: speed)
+                    self.diagGenMs = Int(Date().timeIntervalSince(genStart) * 1000)
+                }
+                if self.activeRequestId != requestId {
+                    self.diagResult = "已取消"
+                    DispatchQueue.main.async { call.resolve(["ok": false]) }
+                    return
+                }
+                self.diagResult = "播放中"
+                self.emitStatus()
+                try self.playSamples(audio.samples, sampleRate: audio.sampleRate, requestId: requestId)
+                self.diagResult = "完成"
+                let ms = Int(Date().timeIntervalSince(start) * 1000)
+                self.emitStatus()
+                DispatchQueue.main.async { call.resolve(["ok": true, "durationMs": ms, "prefetched": cached != nil]) }
+            } catch {
+                self.lastError = "\(error)"
+                self.diagResult = "错误"
+                self.emitStatus()
+                DispatchQueue.main.async { call.resolve(["ok": false, "error": self.lastError]) }
+            }
+        }
+    }
+
     /// iOS 必须显式配置并激活播放会话，否则 AVAudioEngine.start() 会失败或随静音键静音，
     /// 表现为"点朗读没声音"。playback 类别不受静音键与铃声音量影响。
     private func ensureAudioSession() throws {
@@ -348,11 +508,21 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
     private func playSamples(_ samples: [Float], sampleRate: Int32, requestId: Int) throws {
         guard !samples.isEmpty else { throw NSError(domain: "empty audio", code: 5) }
         try ensureAudioSession()
-        let engine = AVAudioEngine()
-        let player = AVAudioPlayerNode()
-        engine.attach(player)
         let format = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: 1)!
-        engine.connect(player, to: engine.mainMixerNode, format: format)
+        // 引擎复用：采样率一致时沿用上一段的 AVAudioEngine/PlayerNode，
+        // 避免每段重建带来的启动开销（这是段间停顿的来源之一）。
+        var engine = audioEngine
+        var player = audioPlayer
+        if engine == nil || player == nil || engineFormat?.sampleRate != format.sampleRate {
+            if let p = player { p.stop() }
+            if let e = engine { if e.isRunning { e.stop() } }
+            engine = AVAudioEngine()
+            player = AVAudioPlayerNode()
+            engine!.attach(player!)
+            engine!.connect(player!, to: engine!.mainMixerNode, format: format)
+            try engine!.start()
+            engineFormat = format
+        }
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else {
             throw NSError(domain: "buffer failed", code: 6)
         }
@@ -360,17 +530,16 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
         if let ch = buffer.floatChannelData {
             for i in 0..<samples.count { ch[0][i] = samples[i] }
         }
-        try engine.start()
         // 竞态修复：改用 scheduleBuffer 的 completionHandler + semaphore 等待播放真正结束。
         // 旧实现轮询 player.isPlaying，play() 刚调用、引擎尚未开始渲染时 isPlaying 可能短暂
         // 为 false，导致循环立即退出、stopPlayback 提前把 activeRequestId 置 -1，
         // 下一段 speak 被误判失效而中断整章——这正是"读一段就停"的根因。
         let done = DispatchSemaphore(value: 0)
         let expectedSec = Double(samples.count) / Double(sampleRate)
-        player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: {
+        player!.scheduleBuffer(buffer, at: nil, options: [], completionHandler: {
             done.signal()
         })
-        player.play()
+        player!.play()
         audioEngine = engine
         audioPlayer = player
         emitStatus()
@@ -381,15 +550,26 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
             if done.wait(timeout: .now() + 0.2) == .success { break }
         }
         diagPlayMs = Int(Date().timeIntervalSince(playStart) * 1000)
-        stopPlayback()
+        // 段间衔接只停播放器、保留引擎；真正停止时才销毁。
+        if let p = audioPlayer { p.stop() }
+        if activeRequestId != requestId { teardownEngine() }
     }
 
-    private func stopPlayback() {
-        activeRequestId = -1
+    private func teardownEngine() {
         if let p = audioPlayer { if p.isPlaying { p.stop() } }
         if let e = audioEngine { if e.isRunning { e.stop() } }
         audioPlayer = nil
         audioEngine = nil
+        engineFormat = nil
+    }
+
+    private func stopPlayback() {
+        activeRequestId = -1
+        teardownEngine()
+        // 丢弃未播放的预合成结果，避免切换音色/倍速后播到旧音频。
+        pcmLock.lock()
+        pcmCache.removeAll()
+        pcmLock.unlock()
     }
 
     @objc func stop(_ call: CAPPluginCall) {

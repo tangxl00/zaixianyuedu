@@ -3,8 +3,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { contentCache, getContentChain, getToc, searchWithProgress, type Chapter, type ContentResult, type SearchBook, type SourceSearchState } from '../api'
 import { getAppConfig, useAppConfig } from '../app-config'
 import {
-  checkNeuralTts, getDefaultVoiceSid, getModelUrl, getNeuralStatus, getNeuralVoices,
-  prepareNeuralTts, speakNeural, stopNeuralTts, subscribeNeuralStatus,
+  checkNeuralTts, getDefaultVoiceSid, getModelUrl, getNeuralStatus, getNeuralVoices, getSelectedModelId,
+  playNeural, prepareNeuralTts, setSelectedModelId, stopNeuralTts, subscribeNeuralStatus, synthNeural,
   type NeuralTtsStatus, type NeuralVoice
 } from '../neural-tts'
 import {
@@ -186,11 +186,16 @@ export default function Reader() {
     return { speaking: false, rate: getAppConfig().ttsDefaultRate, minutes: 0, scope: 'chapter', voice }
   })
   const appConfig = useAppConfig()
-  const voices: NeuralVoice[] = appConfig.ttsVoices
+  // 当前选中模型（本地持久化）；音色表随模型变化。
+  const [ttsModel, setTtsModel] = useState<string>(() => getSelectedModelId())
+  const voices: NeuralVoice[] = useMemo(() => {
+    const m = appConfig.ttsModels.find(x => x.id === ttsModel)
+    return m ? m.voices : appConfig.ttsVoices
+  }, [appConfig, ttsModel])
   const [neural, setNeural] = useState<NeuralTtsStatus>(() => getNeuralStatus())
   const [ttsActiveIdx, setTtsActiveIdx] = useState(-1)
   const sleepTimerRef = useRef<number | null>(null)
-  const ttsQueueRef = useRef<{ text: string; page: number; idx: number }[]>([])
+  const ttsQueueRef = useRef<{ text: string; page: number; idx: number; sent: number }[]>([])
   const ttsPosRef = useRef(0)
   const ttsTokenRef = useRef(0)
   const ttsRateRef = useRef(tts.rate)
@@ -545,25 +550,25 @@ export default function Reader() {
     return out
   }
 
-  // 朗读单元 = 分页后的每个 <p> 内的短句。逐句朗读才能把高亮精确落到"听到的段落"。
+  // 朗读单元 = 分页后的每个 <p> 内的短句。逐句朗读才能把高亮精确落到"听到的句子"。
   function buildTtsQueue(scope: 'chapter' | 'page') {
-    const q: { text: string; page: number; idx: number }[] = []
+    const q: { text: string; page: number; idx: number; sent: number }[] = []
     const from = scope === 'page' ? pageRef.current : 0
     for (let pi = from; pi < pages.length; pi++) {
       const doc = new DOMParser().parseFromString(pages[pi] || '', 'text/html')
       const ps = Array.from(doc.body.querySelectorAll('p'))
       ps.forEach((p, idx) => {
         const text = (p.textContent || '').replace(/\s+/g, ' ').trim()
-        // Kokoro 词表不含纯标点/破折号/孤立引号：这类段落 tokenize 后为空，
+        // Kokoro/VITS 词表不含纯标点/破折号/孤立引号：这类段落 tokenize 后为空，
         // 引擎返回 0 samples（iOS 报 synthesis failed Code=4），会让朗读在第 0 段直接中断。
         // 只把含实际可发音字符的段落入队，避免"点开始朗读没反应"。
         if (!text || !/[\u3400-\u9fffA-Za-z0-9\u3040-\u30ff\uac00-\ud7af]/.test(text)) return
-        // 句读切分：本地 int8 引擎合成 76 字需 ~50 秒，整段 500 字会逼近 90 秒超时。
-        // 按中文句读切成短句逐句合成，既压低单次耗时，也让 Kokoro 在句边界正确停顿，
-        // 避免长段落一次生成导致的机械感。每段上限 120 字，超长句再按逗号细分。
-        for (const piece of splitTtsText(text)) {
-          q.push({ text: piece, page: pi, idx })
-        }
+        // 句读切分：本地引擎合成 76 字需 ~50 秒，整段 500 字会逼近 90 秒超时。
+        // 按中文句读切成短句逐句合成，既压低单次耗时，也让引擎在句边界正确停顿。
+        // 每段上限 120 字，超长句再按逗号细分。sent 记录句序号供逐句高亮定位。
+        splitTtsText(text).forEach((piece, sent) => {
+          q.push({ text: piece, page: pi, idx, sent })
+        })
       })
     }
     return q
@@ -577,7 +582,8 @@ export default function Reader() {
     setTts(t => ({ ...t, speaking: false }))
   }
 
-  // 逐段合成播放：await 当前段播放结束后再进入下一段（原生 speak Promise 在播完时 resolve）。
+  // 逐句播放 + 预合成流水线：播放第 pos 句时后台已合成第 pos+1 句，
+  // 段间停顿从"整句合成耗时"降到毫秒级切换（番茄小说式连续朗读的核心）。
   async function speakAt(pos: number, token: number) {
     if (token !== ttsTokenRef.current) return
     const q = ttsQueueRef.current
@@ -590,12 +596,17 @@ export default function Reader() {
       if (bookUrl && chapters[idx]) updateProgress(bookUrl, chapters[idx], chapterPercent(idx), item.page)
     }
     setTtsActiveIdx(pos)
-    const res = await speakNeural(item.text, ttsVoiceRef.current, ttsRateRef.current, token)
+    // 先发预合成请求（不 await），让它与本句播放并行。
+    const next = q[pos + 1]
+    if (next) {
+      void synthNeural(next.text, ttsVoiceRef.current, ttsRateRef.current, `${token}:${pos + 1}`)
+    }
+    const res = await playNeural(item.text, ttsVoiceRef.current, ttsRateRef.current, token, `${token}:${pos}`)
     if (token !== ttsTokenRef.current) return
     if (!res.ok) {
       const st = getNeuralStatus()
       const err = res.error || st.error || ''
-      // 单段失败（空音频/超时/合成异常）只跳过该句继续，不能终止整章。
+      // 单句失败（空音频/超时/合成异常）只跳过该句继续，不能终止整章。
       // 实测逐句合成偶发超时会中断整章，是"只读一段就停"的直接原因。
       if (!/model not ready|model.*failed|模型.*失败|模型未加载/i.test(err)) {
         if (err) showToast(`跳过一句：${err.slice(0, 30)}`)
@@ -616,7 +627,8 @@ export default function Reader() {
     let st = await checkNeuralTts()
     if (!st.available) { showToast(st.error ? `语音引擎不可用：${st.error.slice(0, 32)}` : '当前设备不支持端侧语音朗读'); return }
     if (!st.modelReady && !st.downloading) {
-      showToast('首次使用需下载语音模型（约 90MB），请稍候')
+      const m = getAppConfig().ttsModels.find(x => x.id === getSelectedModelId())
+      showToast(`首次使用需下载语音模型（约 ${m?.sizeMB || 150}MB），请稍候`)
       const prep = await prepareNeuralTts(getModelUrl())
       if (!prep.ok) { showToast(prep.error ? `模型加载失败：${prep.error.slice(0, 40)}` : '模型下载失败，请检查网络后重试'); return }
       st = await checkNeuralTts()
@@ -631,6 +643,11 @@ export default function Reader() {
     }
     setTts(t => ({ ...t, speaking: true, scope }))
     const token = ++ttsTokenRef.current
+    // 首句也走预合成：与首句播放并行，句间不再出现合成等待。
+    const first = ttsQueueRef.current[ttsPosRef.current]
+    if (first) {
+      void synthNeural(first.text, ttsVoiceRef.current, ttsRateRef.current, `${token}:${ttsPosRef.current}`)
+    }
     void speakAt(ttsPosRef.current, token)
     if (tts.minutes > 0) {
       if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current)
@@ -638,7 +655,7 @@ export default function Reader() {
     }
   }
 
-  // 当前朗读段落加高亮 class，其余段落保持原样。
+  // 当前朗读段落 + 当前句加高亮 class，其余保持原样（逐句跟随，接近番茄小说的听书体验）。
   function decorateTtsHtml(html: string, pageIdx: number): string {
     if (ttsActiveIdx < 0) return html
     const item = ttsQueueRef.current[ttsActiveIdx]
@@ -647,6 +664,51 @@ export default function Reader() {
     const p = doc.body.querySelectorAll('p')[item.idx]
     if (!p) return html
     p.classList.add('tts-active')
+    // 句级高亮：把段落按同一套切分规则拆开，仅给当前句加 tts-active-sent。
+    // 用 textContent 重建可避免破坏原始行内标签结构外的文本节点。
+    const raw = (p.textContent || '').replace(/\s+/g, ' ').trim()
+    const pieces = splitTtsText(raw)
+    if (pieces.length > 1 && pieces[item.sent] !== undefined) {
+      const doc2 = new DOMParser().parseFromString(html, 'text/html')
+      const p2 = doc2.body.querySelectorAll('p')[item.idx]
+      if (p2) {
+        p2.classList.add('tts-active')
+        // 逐文本节点累加字符偏移，命中当前句区间时包 span。
+        const walker = doc2.createTreeWalker(p2, NodeFilter.SHOW_TEXT)
+        const target = pieces[item.sent]
+        let consumed = 0
+        let placed = false
+        const nodes: { node: Text; start: number; end: number }[] = []
+        let n: Node | null = walker.nextNode()
+        while (n) {
+          const t = n as Text
+          const len = t.data.length
+          nodes.push({ node: t, start: consumed, end: consumed + len })
+          consumed += len
+          n = walker.nextNode()
+        }
+        // 在原始文本中定位当前句（允许首尾空白差异）。
+        const at = raw.indexOf(target)
+        if (at >= 0) {
+          const from = at
+          const to = at + target.length
+          for (const { node, start, end } of nodes) {
+            if (end <= from || start >= to) continue
+            const s = Math.max(0, from - start)
+            const e = Math.min(node.data.length, to - start)
+            if (s >= e) continue
+            const mid = node.splitText(s)
+            if (e - s < mid.data.length) mid.splitText(e - s)
+            const span = doc2.createElement('span')
+            span.className = 'tts-active-sent'
+            mid.parentNode?.insertBefore(span, mid)
+            span.appendChild(mid)
+            placed = true
+          }
+        }
+        if (placed) return doc2.body.innerHTML
+      }
+    }
     return doc.body.innerHTML
   }
 
@@ -1436,6 +1498,24 @@ export default function Reader() {
           {panel === 'tts' && (
             <div className="reader-panel settings-panel tts-panel">
               <div className="panel-head">听书 <span className="muted">端侧神经音色 · 逐段朗读，当前段落高亮</span></div>
+              <div className="set-line">
+                <span>模型</span>
+                <div className="preset-row voice-row">
+                  {appConfig.ttsModels.map(m => (
+                    <button key={m.id} className={ttsModel === m.id ? 'on' : ''} title={m.desc} onClick={() => {
+                      if (m.id === ttsModel) return
+                      setSelectedModelId(m.id)
+                      setTtsModel(m.id)
+                      // 切换模型后音色表不同，回到该模型默认音色。
+                      ttsVoiceRef.current = m.defaultVoice
+                      setTts(t => ({ ...t, voice: m.defaultVoice }))
+                      try { localStorage.setItem('zyyue.ttsSid.v1', String(m.defaultVoice)) } catch { /* ignore */ }
+                      stopTts()
+                      showToast(`已切到「${m.label}」，点「下载语音模型」后再朗读`)
+                    }}>{m.label}{m.sizeMB ? ` · ${m.sizeMB}MB` : ''}</button>
+                  ))}
+                </div>
+              </div>
               {neural.downloading && (
                 <div className="set-line">
                   <span>模型</span>

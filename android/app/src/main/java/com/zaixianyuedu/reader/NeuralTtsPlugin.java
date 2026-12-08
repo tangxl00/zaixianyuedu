@@ -39,7 +39,7 @@ import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineTtsZipVoiceModelConfig;
 
 /**
- * 端侧神经 TTS（sherpa-onnx Kokoro multi-lang v1_1 int8）。
+ * 端侧神经 TTS：sherpa-onnx 多引擎（Kokoro multi-lang / VITS 中文）。
  * 只做本地模型推理合成：运行时下载/缓存模型到 App 私有目录，合成 PCM 后用 AudioTrack 播放。
  * 无系统 TTS 兜底、无音效预设、无在线音色服务。
  */
@@ -53,7 +53,17 @@ public class NeuralTtsPlugin extends Plugin {
     private static final String MODEL_DIR = "kokoro-multi-lang-v1_1";
     private static final String MODEL_URL_KEY = "zyyue.tts.modelUrl.v1";
 
+    /** 引擎类型：Kokoro（多语，英文主导）与 VITS（中文专训）。 */
+    private enum Engine { KOKORO, VITS }
+
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    /** 预合成线程池：与播放线程并行，让第 N+1 段合成与第 N 段播放重叠。 */
+    private final ExecutorService synthPool = Executors.newSingleThreadExecutor();
+    /** 预合成 PCM 缓存（key -> 音频），play 时取走即删。 */
+    private final java.util.concurrent.ConcurrentHashMap<String, float[]> pcmCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, Integer> pcmRateCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private volatile OfflineTts tts = null;
     private volatile AudioTrack audioTrack = null;
     private volatile int activeRequestId = -1;
@@ -77,17 +87,23 @@ public class NeuralTtsPlugin extends Plugin {
         return currentModelUrl;
     }
 
-    /** 按模型 URL 派生目录名：int8 ↔ float32 切换时隔离缓存，避免混用旧模型文件。 */
+    /** 按 URL 文件名判定引擎：kokoro-* 走 Kokoro，其余（zh-ll / melo）走 VITS。 */
+    private Engine engineFor(String url) {
+        return url != null && url.toLowerCase().contains("kokoro") ? Engine.KOKORO : Engine.VITS;
+    }
+
+    /** 按模型 URL 派生目录名：不同模型隔离缓存，避免混用旧模型文件。 */
     private String dirNameFor(String url) {
         if (LEGACY_MODEL_URL.equals(url)) return MODEL_DIR;
         try {
             java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
             byte[] d = md.digest(url.getBytes("UTF-8"));
-            StringBuilder sb = new StringBuilder("kokoro-");
+            String prefix = engineFor(url) == Engine.KOKORO ? "kokoro-" : "vits-";
+            StringBuilder sb = new StringBuilder(prefix);
             for (int i = 0; i < 6; i++) sb.append(String.format("%02x", d[i] & 0xff));
             return sb.toString();
         } catch (Exception e) {
-            return "kokoro-hash";
+            return "tts-hash";
         }
     }
 
@@ -106,14 +122,31 @@ public class NeuralTtsPlugin extends Plugin {
         return "model.onnx";
     }
 
+    /** 按引擎校验必需文件：Kokoro 需 voices.bin + 双语 lexicon；VITS 只需 model/lexicon/tokens。 */
     private boolean modelExists() {
         File d = modelDir();
-        File us = new File(d, "lexicon-us-en.txt");
-        File zh = new File(d, "lexicon-zh.txt");
-        return new File(d, modelFileName()).exists()
-                && new File(d, "voices.bin").exists()
-                && new File(d, "tokens.txt").exists()
-                && (us.exists() || zh.exists());
+        if (!new File(d, modelFileName()).exists() || !new File(d, "tokens.txt").exists()) return false;
+        if (engineFor(currentModelUrl()) == Engine.KOKORO) {
+            File us = new File(d, "lexicon-us-en.txt");
+            File zh = new File(d, "lexicon-zh.txt");
+            return new File(d, "voices.bin").exists() && (us.exists() || zh.exists());
+        }
+        return new File(d, "lexicon.txt").exists();
+    }
+
+    /** VITS 文本规则 FST：数字/日期/电话规范化，缺失时忽略。 */
+    private String ruleFsts() {
+        File d = modelDir();
+        String[] names = {"date.fst", "number.fst", "phone.fst", "new_heteronym.fst"};
+        StringBuilder sb = new StringBuilder();
+        for (String n : names) {
+            File f = new File(d, n);
+            if (f.exists()) {
+                if (sb.length() > 0) sb.append(",");
+                sb.append(f.getAbsolutePath());
+            }
+        }
+        return sb.toString();
     }
 
     private JSObject statusDict() {
@@ -123,7 +156,8 @@ public class NeuralTtsPlugin extends Plugin {
         s.put("downloading", downloading);
         s.put("progress", progress);
         s.put("speaking", audioTrack != null);
-        s.put("engine", "kokoro-multi-lang-v1_1");
+        s.put("engine", engineFor(currentModelUrl()) == Engine.KOKORO ? "kokoro" : "vits");
+        s.put("modelUrl", currentModelUrl());
         s.put("error", lastError);
         s.put("diagSeg", diagSeg);
         s.put("diagChars", diagChars);
@@ -293,23 +327,46 @@ public class NeuralTtsPlugin extends Plugin {
     private void initTts() throws Exception {
         if (tts != null || !modelExists()) return;
         File d = modelDir();
-        // Kotlin data class 默认参数不生成无参构造，必须按 v2.0.3 全参顺序传入。
-        // OfflineTtsKokoroModelConfig(model, voices, tokens, dataDir, lexicon, lang, dictDir, lengthScale)
-        File espeakDir = new File(d, "espeak-ng-data");
-        String dataDir = espeakDir.isDirectory() ? espeakDir.getAbsolutePath() : "";
-        OfflineTtsKokoroModelConfig kokoro = new OfflineTtsKokoroModelConfig(
-                new File(d, modelFileName()).getAbsolutePath(), // model
-                new File(d, "voices.bin").getAbsolutePath(),   // voices
-                new File(d, "tokens.txt").getAbsolutePath(),   // tokens
-                dataDir,                                       // dataDir (espeak-ng-data)
-                joinLexicons(d),                               // lexicon
-                "",                                            // lang
-                "",                                            // dictDir
-                1.0f                                           // lengthScale
-        );
+        String modelPath = new File(d, modelFileName()).getAbsolutePath();
+        String tokensPath = new File(d, "tokens.txt").getAbsolutePath();
+        OfflineTtsVitsModelConfig vits = new OfflineTtsVitsModelConfig();
+        OfflineTtsKokoroModelConfig kokoro = new OfflineTtsKokoroModelConfig();
+        String fsts = "";
+        Engine engine = engineFor(currentModelUrl());
+
+        if (engine == Engine.KOKORO) {
+            // OfflineTtsKokoroModelConfig(model, voices, tokens, dataDir, lexicon, lang, dictDir, lengthScale)
+            File espeakDir = new File(d, "espeak-ng-data");
+            String dataDir = espeakDir.isDirectory() ? espeakDir.getAbsolutePath() : "";
+            kokoro = new OfflineTtsKokoroModelConfig(
+                    modelPath,                                  // model
+                    new File(d, "voices.bin").getAbsolutePath(), // voices
+                    tokensPath,                                  // tokens
+                    dataDir,                                     // dataDir (espeak-ng-data)
+                    joinLexicons(d),                             // lexicon
+                    "",                                          // lang
+                    "",                                          // dictDir
+                    1.0f                                         // lengthScale
+            );
+        } else {
+            // OfflineTtsVitsModelConfig(model, lexicon, tokens, dataDir, dictDir, noiseScale, noiseScaleW, lengthScale)
+            File dictDir = new File(d, "dict");
+            vits = new OfflineTtsVitsModelConfig(
+                    modelPath,                                             // model
+                    new File(d, "lexicon.txt").getAbsolutePath(),          // lexicon
+                    tokensPath,                                             // tokens
+                    "",                                                     // dataDir（VITS 不需要 espeak）
+                    dictDir.isDirectory() ? dictDir.getAbsolutePath() : "", // dictDir（jieba 分词）
+                    0.667f,                                                 // noiseScale
+                    0.8f,                                                   // noiseScaleW
+                    1.0f                                                    // lengthScale
+            );
+            fsts = ruleFsts();
+        }
+
         // OfflineTtsModelConfig(vits, matcha, kokoro, zipvoice, kitten, pocket, supertonic, numThreads, debug, provider)
         OfflineTtsModelConfig modelConfig = new OfflineTtsModelConfig(
-                new OfflineTtsVitsModelConfig(),
+                vits,
                 new OfflineTtsMatchaModelConfig(),
                 kokoro,
                 new OfflineTtsZipVoiceModelConfig(),
@@ -319,7 +376,7 @@ public class NeuralTtsPlugin extends Plugin {
                 1, false, "cpu");
         // OfflineTtsConfig(model, ruleFsts, ruleFars, maxNumSentences, silenceScale)
         // maxNumSentences=2：相邻句一起建模韵律，避免逐句合成的机械感。
-        OfflineTtsConfig config = new OfflineTtsConfig(modelConfig, "", "", 2, 0.2f);
+        OfflineTtsConfig config = new OfflineTtsConfig(modelConfig, fsts, "", 2, 0.2f);
         tts = new OfflineTts(null, config);
         if (tts == null) throw new Exception("语音模型加载失败，请重新下载模型");
         ready = true;
@@ -332,6 +389,46 @@ public class NeuralTtsPlugin extends Plugin {
         if (zh.exists()) return zh.getAbsolutePath();
         if (us.exists()) return us.getAbsolutePath();
         return "";
+    }
+
+    /** 合成结果：PCM + 采样率。 */
+    private static final class Audio {
+        final float[] samples;
+        final int sampleRate;
+        Audio(float[] s, int r) { samples = s; sampleRate = r; }
+    }
+
+    /** 合成一段文本为 PCM（不播放）。预合成流水线与 speak 共用。 */
+    private Audio synthesize(String text, int sid, float speed) throws Exception {
+        if (tts == null) initTts();
+        if (tts == null) throw new Exception("model not ready");
+        GeneratedAudio audio = tts.generate(text, sid, speed);
+        float[] samples = audio == null ? null : audio.getSamples();
+        // 纯标点段落 tokenize 后无 token，引擎返回空音频；Web 层识别后跳过该段继续。
+        if (samples == null || samples.length == 0) {
+            throw new Exception("该段没有可朗读的文字，已跳过");
+        }
+        int rate = audio.getSampleRate();
+        if (rate <= 0) rate = 24000;
+        return new Audio(trimSilence(samples, rate), rate);
+    }
+
+    /** 裁剪首尾静音：模型在每段首尾都会生成静音帧，逐段播放时累加成明显停顿。
+     *  保留约 40ms 余量避免切掉字头辅音。 */
+    private float[] trimSilence(float[] samples, int sampleRate) {
+        if (samples == null || samples.length == 0) return samples;
+        float threshold = 0.012f;
+        int start = 0;
+        int end = samples.length - 1;
+        while (start < samples.length && Math.abs(samples[start]) < threshold) start++;
+        while (end > start && Math.abs(samples[end]) < threshold) end--;
+        if (start >= end) return samples;
+        int pad = Math.max(1, (int) (sampleRate * 0.04));
+        start = Math.max(0, start - pad);
+        end = Math.min(samples.length - 1, end + pad);
+        float[] out = new float[end - start + 1];
+        System.arraycopy(samples, start, out, 0, out.length);
+        return out;
     }
 
     @PluginMethod
@@ -355,19 +452,109 @@ public class NeuralTtsPlugin extends Plugin {
                 diagPlayMs = 0;
                 diagResult = "合成中";
                 emitStatus();
-                if (tts == null) initTts();
-                if (tts == null) throw new Exception("model not ready");
 
                 long genStart = System.currentTimeMillis();
-                GeneratedAudio audio = tts.generate(text, sid, speed);
+                Audio a = synthesize(text, sid, speed);
                 diagGenMs = (int) (System.currentTimeMillis() - genStart);
-                float[] samples = audio == null ? null : audio.getSamples();
-                // 纯标点段落 tokenize 后无 token，引擎返回空音频；Web 层识别后跳过该段。
-                if (samples == null || samples.length == 0) {
-                    diagResult = "空音频";
-                    throw new Exception("该段没有可朗读的文字，已跳过");
+                if (activeRequestId != requestId) {
+                    diagResult = "已取消";
+                    JSObject r = new JSObject();
+                    r.put("ok", false);
+                    getActivity().runOnUiThread(() -> call.resolve(r));
+                    return;
                 }
-                int sampleRate = audio.getSampleRate();
+                diagResult = "播放中";
+                emitStatus();
+                long playStart = System.currentTimeMillis();
+                playPcm(a.samples, a.sampleRate, requestId);
+                diagPlayMs = (int) (System.currentTimeMillis() - playStart);
+                diagResult = "完成";
+                long ms = System.currentTimeMillis() - start;
+                JSObject r = new JSObject();
+                r.put("ok", true);
+                r.put("durationMs", ms);
+                emitStatus();
+                getActivity().runOnUiThread(() -> call.resolve(r));
+            } catch (Exception e) {
+                lastError = e.getMessage() == null ? e.toString() : e.getMessage();
+                diagResult = "错误";
+                emitStatus();
+                JSObject r = new JSObject();
+                r.put("ok", false);
+                r.put("error", lastError);
+                getActivity().runOnUiThread(() -> call.resolve(r));
+            }
+        });
+    }
+
+    /** 预合成：只合成不播放，结果按 key 缓存供 play 立即取用。
+     *  播放第 N 段时后台合成第 N+1 段，段间停顿从"整段合成耗时"降到毫秒级切换。 */
+    @PluginMethod
+    public void synth(PluginCall call) {
+        String text = call.getString("text", "");
+        int sid = call.getInt("sid", 47);
+        float speed = (float) (double) call.getDouble("speed", 1.0d);
+        String key = call.getString("key", "");
+        if (text.trim().isEmpty() || key.isEmpty()) {
+            JSObject r = new JSObject();
+            r.put("ok", false);
+            r.put("error", "empty text or key");
+            call.resolve(r);
+            return;
+        }
+        synthPool.execute(() -> {
+            try {
+                Audio a = synthesize(text, sid, speed);
+                pcmCache.put(key, a.samples);
+                pcmRateCache.put(key, a.sampleRate);
+                JSObject r = new JSObject();
+                r.put("ok", true);
+                getActivity().runOnUiThread(() -> call.resolve(r));
+            } catch (Exception e) {
+                JSObject r = new JSObject();
+                r.put("ok", false);
+                r.put("error", e.getMessage() == null ? e.toString() : e.getMessage());
+                getActivity().runOnUiThread(() -> call.resolve(r));
+            }
+        });
+    }
+
+    /** 播放预合成结果：命中缓存直接播，未命中时现场合成（等价于 speak）。 */
+    @PluginMethod
+    public void play(PluginCall call) {
+        String key = call.getString("key", "");
+        String text = call.getString("text", "");
+        int sid = call.getInt("sid", 47);
+        float speed = (float) (double) call.getDouble("speed", 1.0d);
+        int requestId = call.getInt("requestId", -1);
+        worker.execute(() -> {
+            long start = System.currentTimeMillis();
+            try {
+                stopPlayback();
+                activeRequestId = requestId;
+                diagSeg++;
+                diagChars = text.length();
+                diagPlayMs = 0;
+                float[] cached = key.isEmpty() ? null : pcmCache.remove(key);
+                Integer cachedRate = key.isEmpty() ? null : pcmRateCache.remove(key);
+                float[] samples;
+                int sampleRate;
+                boolean prefetched = cached != null && cached.length > 0;
+                if (prefetched) {
+                    // 命中预合成：合成耗时已被上一段播放期吸收。
+                    diagGenMs = 0;
+                    diagResult = "预合成命中";
+                    samples = cached;
+                    sampleRate = cachedRate != null && cachedRate > 0 ? cachedRate : 24000;
+                } else {
+                    diagResult = "合成中";
+                    emitStatus();
+                    long genStart = System.currentTimeMillis();
+                    Audio a = synthesize(text, sid, speed);
+                    samples = a.samples;
+                    sampleRate = a.sampleRate;
+                    diagGenMs = (int) (System.currentTimeMillis() - genStart);
+                }
                 if (activeRequestId != requestId) {
                     diagResult = "已取消";
                     JSObject r = new JSObject();
@@ -385,6 +572,7 @@ public class NeuralTtsPlugin extends Plugin {
                 JSObject r = new JSObject();
                 r.put("ok", true);
                 r.put("durationMs", ms);
+                r.put("prefetched", prefetched);
                 emitStatus();
                 getActivity().runOnUiThread(() -> call.resolve(r));
             } catch (Exception e) {
@@ -433,11 +621,11 @@ public class NeuralTtsPlugin extends Plugin {
                 break;
             }
         }
-        stopPlayback();
+        // 段间衔接只释放 track，不清预合成缓存（下一段 play 还要取用）。
+        releaseTrack();
     }
 
-    private void stopPlayback() {
-        activeRequestId = -1;
+    private void releaseTrack() {
         AudioTrack t = audioTrack;
         audioTrack = null;
         if (t != null) {
@@ -447,6 +635,14 @@ public class NeuralTtsPlugin extends Plugin {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    private void stopPlayback() {
+        activeRequestId = -1;
+        releaseTrack();
+        // 真正停止时丢弃预合成结果，避免切换音色/倍速后播到旧音频。
+        pcmCache.clear();
+        pcmRateCache.clear();
     }
 
     @PluginMethod
