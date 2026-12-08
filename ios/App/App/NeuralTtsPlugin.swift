@@ -214,7 +214,14 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
         )
         var modelConfig = sherpaOnnxOfflineTtsModelConfig(kokoro: kokoro)
         var config = sherpaOnnxOfflineTtsConfig(model: modelConfig)
-        tts = SherpaOnnxOfflineTtsWrapper(config: &config)
+        let wrapper = SherpaOnnxOfflineTtsWrapper(config: &config)
+        // C 层创建失败时 Swift wrapper 对象仍非 nil，但内部指针为空；
+        // 此时必须显式报错，否则合成只会得到 0 samples（表面看是 synthesis failed Code=4）。
+        guard wrapper.tts != nil else {
+            throw NSError(domain: "model init failed", code: 10,
+                          userInfo: [NSLocalizedDescriptionKey: "语音模型加载失败，请重新下载模型"])
+        }
+        tts = wrapper
         ready = true
     }
 
@@ -243,13 +250,21 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
                 self.stopPlayback()
                 self.activeRequestId = requestId
                 if self.tts == nil { try self.initTts() }
-                guard let tts = self.tts else { throw NSError(domain: "model not ready", code: 3) }
+                guard let tts = self.tts, tts.tts != nil else {
+                    throw NSError(domain: "model not ready", code: 3,
+                                  userInfo: [NSLocalizedDescriptionKey: "语音模型未加载，请重新下载模型"])
+                }
                 var gen = SherpaOnnxGenerationConfigSwift()
                 gen.sid = sid
                 gen.speed = speed
                 gen.silenceScale = 0.2
                 let audio = tts.generateWithConfig(text: text, config: gen, callback: nil, arg: nil)
-                guard audio.n > 0 else { throw NSError(domain: "synthesis failed", code: 4) }
+                // 纯标点段落 tokenize 后无 token，引擎返回空音频；此处给出可诊断提示，
+                // Web 层识别后跳过该段继续朗读，不再整体中断。
+                guard audio.n > 0 else {
+                    throw NSError(domain: "empty audio", code: 4,
+                                  userInfo: [NSLocalizedDescriptionKey: "该段没有可朗读的文字，已跳过"])
+                }
                 if self.activeRequestId != requestId {
                     DispatchQueue.main.async { call.resolve(["ok": false]) }
                     return

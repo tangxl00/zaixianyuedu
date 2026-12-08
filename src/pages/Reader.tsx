@@ -42,6 +42,20 @@ function parseLocalChapters(text: string, base: string): LocalChapter[] {
   return chapters
 }
 
+// 书源正文常在章节开头带一个孤立标点段落（如单独的引号、破折号），
+// 排版上多占一行，端侧 Kokoro 又会因 OOV 无 token 返回空音频导致听书中断。
+// 在正文渲染前统一剔除这类无发音内容的 <p>，显示与朗读同时干净。
+function stripPunctuationOnlyParagraphs(html: string): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const speakable = /[\u3400-\u9fffA-Za-z0-9\u3040-\u30ff\uac00-\ud7af]/
+  let changed = false
+  Array.from(doc.body.querySelectorAll('p')).forEach(p => {
+    const text = (p.textContent || '').replace(/\s+/g, '').trim()
+    if (text && !speakable.test(text)) { p.remove(); changed = true }
+  })
+  return changed ? doc.body.innerHTML : html
+}
+
 // 爱阅记 12 套主题配色，bg/fg 直取 IPA themes.ict 的 101/100 色号，sub 取 102。
 // 旧 key（paper/sepia/pink）保留为同色别名，兼容历史存档。
 const THEMES: { key: ThemeName; label: string; bg: string; fg: string; sub: string }[] = [
@@ -346,7 +360,7 @@ export default function Reader() {
   // 笔记高亮在此处注入统一正文：分页测量与最终渲染都基于 highlightedContent，
   // <mark> 仅改变背景色不改变行高，正文不越界红线不受影响。
   const highlightedContent = useMemo(
-    () => (data ? decorateContent(data.content, notes) : ''),
+    () => (data ? decorateContent(stripPunctuationOnlyParagraphs(data.content), notes) : ''),
     [data, notes]
   )
 
@@ -510,7 +524,10 @@ export default function Reader() {
       const ps = Array.from(doc.body.querySelectorAll('p'))
       ps.forEach((p, idx) => {
         const text = (p.textContent || '').replace(/\s+/g, ' ').trim()
-        if (text) q.push({ text, page: pi, idx })
+        // Kokoro 词表不含纯标点/破折号/孤立引号：这类段落 tokenize 后为空，
+        // 引擎返回 0 samples（iOS 报 synthesis failed Code=4），会让朗读在第 0 段直接中断。
+        // 只把含实际可发音字符的段落入队，避免"点开始朗读没反应"。
+        if (text && /[\u3400-\u9fffA-Za-z0-9\u3040-\u30ff\uac00-\ud7af]/.test(text)) q.push({ text, page: pi, idx })
       })
     }
     return q
@@ -541,7 +558,13 @@ export default function Reader() {
     if (token !== ttsTokenRef.current) return
     if (!res.ok) {
       const st = getNeuralStatus()
-      showToast(st.error ? `朗读失败：${st.error.slice(0, 40)}` : '朗读失败，请检查模型是否已下载')
+      const err = res.error || st.error || ''
+      // 引擎对不可发音段落会返回空音频；直接跳过该段继续朗读，不再整体中断。
+      if (/empty audio|no speakable|无可朗读|空的音频/i.test(err)) {
+        speakAt(pos + 1, token)
+        return
+      }
+      showToast(err ? `朗读失败：${err.slice(0, 40)}` : '朗读失败，请检查模型是否已下载')
       stopTts()
       return
     }

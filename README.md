@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v1.9.4** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.9.4/zaixianyuedu-v1.9.4.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.9.4/zaixianyuedu-v1.9.4.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v1.9.5** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.9.5/zaixianyuedu-v1.9.5.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v1.9.5/zaixianyuedu-v1.9.5.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -94,6 +94,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v1.9.5 | 2026-12-08 | 修复端侧听书点击开始朗读无反应：章节开头孤立标点段落从排版中剔除，空音频段落自动跳过并给出可诊断提示 |
 | v1.9.4 | 2026-12-07 | 修复端侧神经 TTS 模型下载完成后提示失败：int8 包内模型文件名为 model.int8.onnx，两端改为兼容并正确加载 |
 | v1.9.3 | 2026-12-07 | 修复 iOS 端语音模型下载进度一直显示 0%：改为逐包上报下载进度 |
 | v1.9.2 | 2026-12-07 | 修复 iOS 端侧神经 TTS 插件未注册导致的「设备不支持」误报；双端听书恢复正常 |
