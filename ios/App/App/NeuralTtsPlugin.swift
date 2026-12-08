@@ -286,9 +286,9 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
         let modelPath = d.appendingPathComponent(modelFileName()).path
         let tokensPath = d.appendingPathComponent("tokens.txt").path
 
-        // 按引擎构造模型配置。注意：Swift 侧是工厂函数而非类型名，
-        // 故直接内联构造，不声明 SherpaOnnxOfflineTtsModelConfig 类型变量。
-        var config: SherpaOnnxOfflineTtsConfig
+        // 按引擎构造模型配置。Swift 侧只暴露工厂函数，C 结构体类型名不可直接引用，
+        // 故每个分支各自构造 wrapper（类型由 sherpaOnnxOfflineTtsConfig 返回值隐式推断）。
+        let wrapper: SherpaOnnxOfflineTtsWrapper
         switch engine {
         case .kokoro:
             let espeak = d.appendingPathComponent("espeak-ng-data").path
@@ -300,10 +300,11 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
                 dataDir: dataDir,
                 lexicon: lexiconString(d)
             )
-            config = sherpaOnnxOfflineTtsConfig(
+            var config = sherpaOnnxOfflineTtsConfig(
                 model: sherpaOnnxOfflineTtsModelConfig(kokoro: kokoro),
                 maxNumSentences: 2
             )
+            wrapper = SherpaOnnxOfflineTtsWrapper(config: &config)
         case .vits:
             // VITS 中文模型：model + lexicon + tokens，dictDir 指向 jieba 分词词典。
             let dictPath = d.appendingPathComponent("dict").path
@@ -314,14 +315,13 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
                 tokens: tokensPath,
                 dictDir: dictDir
             )
-            config = sherpaOnnxOfflineTtsConfig(
+            var config = sherpaOnnxOfflineTtsConfig(
                 model: sherpaOnnxOfflineTtsModelConfig(vits: vits),
                 ruleFsts: ruleFsts(),
                 maxNumSentences: 2
             )
+            wrapper = SherpaOnnxOfflineTtsWrapper(config: &config)
         }
-
-        let wrapper = SherpaOnnxOfflineTtsWrapper(config: &config)
         // C 层创建失败时 Swift wrapper 对象仍非 nil，但内部指针为空；
         // 此时必须显式报错，否则合成只会得到 0 samples（表面看是 synthesis failed Code=4）。
         guard wrapper.tts != nil else {
