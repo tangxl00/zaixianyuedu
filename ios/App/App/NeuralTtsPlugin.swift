@@ -213,7 +213,8 @@ public class NeuralTtsPlugin: CAPPlugin, CAPBridgedPlugin {
             lexicon: lexiconString(d)
         )
         var modelConfig = sherpaOnnxOfflineTtsModelConfig(kokoro: kokoro)
-        var config = sherpaOnnxOfflineTtsConfig(model: modelConfig)
+        // maxNumSentences=2：让 Kokoro 在相邻句之间建模韵律，避免逐句机械感。
+        var config = sherpaOnnxOfflineTtsConfig(model: modelConfig, maxNumSentences: 2)
         let wrapper = SherpaOnnxOfflineTtsWrapper(config: &config)
         // C 层创建失败时 Swift wrapper 对象仍非 nil，但内部指针为空；
         // 此时必须显式报错，否则合成只会得到 0 samples（表面看是 synthesis failed Code=4）。

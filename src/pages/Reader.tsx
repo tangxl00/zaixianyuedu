@@ -515,7 +515,37 @@ export default function Reader() {
   }, [])
 
   // ===== TTS 听书 =====
-  // 朗读单元 = 分页后的每个 <p>。逐段朗读才能把高亮精确落到"听到的段落"。
+  // 按句读把长段落切成短句：本地 int8 Kokoro 合成耗时随字数线性增长，
+  // 实测 76 字 ~50 秒。整段送入会逼近原生 180 秒超时并让韵律变机械。
+  // 切分只在中文句末标点处断开；超长句再按逗号/分号细分；保留标点以维持语调。
+  const TTS_CHUNK_MAX = 120
+  function splitTtsText(text: string): string[] {
+    const speakable = /[\u3400-\u9fffA-Za-z0-9\u3040-\u30ff\uac00-\ud7af]/
+    const sentences = text.match(/[^。！？!?；;]+[。！？!?；;]?/g) || [text]
+    const out: string[] = []
+    let buf = ''
+    const flush = () => { if (buf.trim() && speakable.test(buf)) { out.push(buf.trim()); buf = '' } }
+    for (const s of sentences) {
+      if (buf.length + s.length <= TTS_CHUNK_MAX) { buf += s; continue }
+      flush()
+      if (s.length <= TTS_CHUNK_MAX) { buf = s; continue }
+      // 单句超长：按更细的逗号切开，仍超限则硬切。
+      const clauses = s.match(/[^，,、：:]+[，,、：:]?/g) || [s]
+      for (const c of clauses) {
+        if (buf.length + c.length > TTS_CHUNK_MAX) flush()
+        if (c.length > TTS_CHUNK_MAX) {
+          for (let i = 0; i < c.length; i += TTS_CHUNK_MAX) {
+            const part = c.slice(i, i + TTS_CHUNK_MAX)
+            if (speakable.test(part)) out.push(part.trim())
+          }
+        } else buf += c
+      }
+    }
+    flush()
+    return out
+  }
+
+  // 朗读单元 = 分页后的每个 <p> 内的短句。逐句朗读才能把高亮精确落到"听到的段落"。
   function buildTtsQueue(scope: 'chapter' | 'page') {
     const q: { text: string; page: number; idx: number }[] = []
     const from = scope === 'page' ? pageRef.current : 0
@@ -527,7 +557,13 @@ export default function Reader() {
         // Kokoro 词表不含纯标点/破折号/孤立引号：这类段落 tokenize 后为空，
         // 引擎返回 0 samples（iOS 报 synthesis failed Code=4），会让朗读在第 0 段直接中断。
         // 只把含实际可发音字符的段落入队，避免"点开始朗读没反应"。
-        if (text && /[\u3400-\u9fffA-Za-z0-9\u3040-\u30ff\uac00-\ud7af]/.test(text)) q.push({ text, page: pi, idx })
+        if (!text || !/[\u3400-\u9fffA-Za-z0-9\u3040-\u30ff\uac00-\ud7af]/.test(text)) return
+        // 句读切分：本地 int8 引擎合成 76 字需 ~50 秒，整段 500 字会逼近 90 秒超时。
+        // 按中文句读切成短句逐句合成，既压低单次耗时，也让 Kokoro 在句边界正确停顿，
+        // 避免长段落一次生成导致的机械感。每段上限 120 字，超长句再按逗号细分。
+        for (const piece of splitTtsText(text)) {
+          q.push({ text: piece, page: pi, idx })
+        }
       })
     }
     return q
@@ -554,13 +590,15 @@ export default function Reader() {
       if (bookUrl && chapters[idx]) updateProgress(bookUrl, chapters[idx], chapterPercent(idx), item.page)
     }
     setTtsActiveIdx(pos)
-    const res = await speakNeural(item.text.slice(0, 500), ttsVoiceRef.current, ttsRateRef.current, token)
+    const res = await speakNeural(item.text, ttsVoiceRef.current, ttsRateRef.current, token)
     if (token !== ttsTokenRef.current) return
     if (!res.ok) {
       const st = getNeuralStatus()
       const err = res.error || st.error || ''
-      // 引擎对不可发音段落会返回空音频；直接跳过该段继续朗读，不再整体中断。
-      if (/empty audio|no speakable|无可朗读|空的音频/i.test(err)) {
+      // 单段失败（空音频/超时/合成异常）只跳过该句继续，不能终止整章。
+      // 实测逐句合成偶发超时会中断整章，是"只读一段就停"的直接原因。
+      if (!/model not ready|model.*failed|模型.*失败|模型未加载/i.test(err)) {
+        if (err) showToast(`跳过一句：${err.slice(0, 30)}`)
         speakAt(pos + 1, token)
         return
       }

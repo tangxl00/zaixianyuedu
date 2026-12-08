@@ -131,11 +131,13 @@ export async function speakNeural(
   requestId: number
 ): Promise<SpeakResult> {
   try {
-    // 单次合成+播放上限 90 秒；超时后返回错误，Web 层会给出可见提示而非静默卡死。
+    // 单次合成+播放上限 180 秒：本地 int8 Kokoro 合成 76 字实测 ~50 秒，
+    // 切分后单句 <=120 字仍有较长耗时，90 秒上限会误杀慢设备上的正常段落。
+    // 超时后 Web 层跳过该句继续，不会终止整章。
     return await withTimeout(
       NeuralTts.speak({ text, sid, speed, requestId }),
-      90000,
-      { ok: false, error: '朗读超时，已停止该段' }
+      180000,
+      { ok: false, error: '本句朗读超时，已跳过' }
     )
   } catch (e) {
     return { ok: false, error: String(e) }
