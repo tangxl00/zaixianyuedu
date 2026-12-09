@@ -8,6 +8,14 @@ export interface AppCategory { name: string; url: string }
 export interface MoodTag { name: string; q: string }
 // 端侧神经 TTS 音色（sid 对应模型 voices 顺序）。走云端下发，改音色无需发版。
 export interface NeuralVoiceConfig { sid: number; label: string; gender: 'female' | 'male' }
+// 云端神经语音（Edge TTS）音色：sid 与端侧对齐，id 为微软音色标识。
+export interface CloudVoiceConfig extends NeuralVoiceConfig { id: string }
+export interface CloudTtsConfig {
+  enabled: boolean
+  byDefault: boolean
+  defaultVoice: number
+  voices: CloudVoiceConfig[]
+}
 // 可选语音模型：不同引擎（Kokoro 多语 / VITS 中文）各有模型地址与音色表。
 // 走云端下发，新增或切换模型无需发版。
 export interface TtsModelConfig {
@@ -39,6 +47,7 @@ export interface AppConfig {
   ttsModelUrl: string
   ttsModels: TtsModelConfig[]
   ttsDefaultModel: string
+  cloudTts: CloudTtsConfig
   noteMaxChars: number
   features: AppFeatures
 }
@@ -126,6 +135,21 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     }
   ],
   ttsDefaultModel: 'zh-ll',
+  // 云端神经语音默认开启：音质显著优于端侧模型；无网/服务异常时 App 自动回退端侧。
+  cloudTts: {
+    enabled: true,
+    byDefault: true,
+    defaultVoice: 0,
+    voices: [
+      { sid: 0, id: 'zh-CN-XiaoxiaoNeural', label: '晓晓 · 温柔女声', gender: 'female' },
+      { sid: 1, id: 'zh-CN-YunjianNeural', label: '云健 · 沉稳男声', gender: 'male' },
+      { sid: 2, id: 'zh-CN-XiaoyiNeural', label: '晓伊 · 清亮女声', gender: 'female' },
+      { sid: 3, id: 'zh-CN-YunxiNeural', label: '云溪 · 活力男声', gender: 'male' },
+      { sid: 4, id: 'zh-CN-YunyangNeural', label: '云扬 · 旁白男声', gender: 'male' },
+      { sid: 5, id: 'zh-CN-YunxiaNeural', label: '云夏 · 少年男声', gender: 'male' },
+      { sid: 6, id: 'zh-CN-liaoning-XiaobeiNeural', label: '晓北 · 东北女声', gender: 'female' }
+    ]
+  },
   noteMaxChars: 500,
   features: { showMoodTags: true, tts: true, notes: true, sync: true, stats: true }
 }
@@ -183,6 +207,26 @@ function normalizeModels(raw: unknown): TtsModelConfig[] {
   return list.length ? list : DEFAULT_APP_CONFIG.ttsModels
 }
 
+function normalizeCloudTts(raw: unknown): CloudTtsConfig {
+  const fallback = DEFAULT_APP_CONFIG.cloudTts
+  if (!isObj(raw)) return fallback
+  const voices = Array.isArray(raw.voices) ? raw.voices.filter(isObj)
+    .filter(x => Number.isInteger(x.sid) && typeof x.id === 'string' && /^[a-zA-Z0-9-]+$/.test(x.id) && typeof x.label === 'string')
+    .map(x => ({
+      sid: x.sid as number,
+      id: String(x.id).slice(0, 80),
+      label: String(x.label).slice(0, 24),
+      gender: (x.gender === 'male' ? 'male' : 'female') as 'female' | 'male'
+    })) : []
+  const def = Number.isInteger(raw.defaultVoice) ? raw.defaultVoice as number : fallback.defaultVoice
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : fallback.enabled,
+    byDefault: typeof raw.byDefault === 'boolean' ? raw.byDefault : fallback.byDefault,
+    defaultVoice: voices.some(v => v.sid === def) ? def : (voices[0]?.sid ?? fallback.defaultVoice),
+    voices: voices.length ? voices : fallback.voices
+  }
+}
+
 // 逐字段校验并回落默认值，避免云端配置写错导致整包不可用。
 export function normalizeAppConfig(raw: unknown): AppConfig {
   if (!isObj(raw)) return { ...DEFAULT_APP_CONFIG }
@@ -203,6 +247,7 @@ export function normalizeAppConfig(raw: unknown): AppConfig {
     ttsModels: normalizeModels(raw.ttsModels),
     ttsDefaultModel: typeof raw.ttsDefaultModel === 'string' && raw.ttsDefaultModel
       ? String(raw.ttsDefaultModel).slice(0, 32) : DEFAULT_APP_CONFIG.ttsDefaultModel,
+    cloudTts: normalizeCloudTts(raw.cloudTts),
     noteMaxChars: Math.min(5000, Math.max(100, Math.round(num(raw.noteMaxChars, DEFAULT_APP_CONFIG.noteMaxChars)))),
     features: {
       showMoodTags: bool(f.showMoodTags, true),

@@ -11,6 +11,22 @@ export const TTS_MODEL_URL =
   '/api/model?name=kokoro-multi-lang-v1_1.tar.bz2&sharecode=' +
   encodeURIComponent(RELAY_CODE)
 
+// 云端神经语音（Edge TTS）：中转合成并缓存 MP3，App 预取后本地播放。
+// ratePct 为倍速换算后的百分比（25 = +25%）；音频结果不可变，可长期缓存。
+export function cloudTtsUrl(text: string, voiceId: string, ratePct: number): string {
+  return (
+    RELAY_BASE +
+    '/api/tts?text=' +
+    encodeURIComponent(text) +
+    '&voice=' +
+    encodeURIComponent(voiceId) +
+    '&rate=' +
+    Math.round(ratePct) +
+    '&sharecode=' +
+    encodeURIComponent(RELAY_CODE)
+  )
+}
+
 // 建议反馈：POST 纯文本，中转转发到 Telegram Bot。
 export const FEEDBACK_URL = RELAY_BASE + '/api/feedback?sharecode=' + encodeURIComponent(RELAY_CODE)
 
