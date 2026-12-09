@@ -48,7 +48,7 @@ jobs:
 
       - name: Send to Telegram and commit ledger
         env:
-          TG_BOT_TOKEN: '9207609550:AAGnlsQZD34_KdEwcnro7j26Zd9dLuUiiEw'
+          TG_BOT_TOKEN: '9089070021:AAGZJxouVT7WlywQpp_eXYGkmWIouIkRBuE'
           TG_CHAT_ID: '5832294036'
           GH_TOKEN: ${{ github.token }}
         run: |
