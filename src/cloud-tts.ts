@@ -202,3 +202,12 @@ export function stopCloud(): void {
     currentAudio = null
   }
 }
+
+/**
+ * 把 Reader 侧的朗读 token 同步给云端模块。
+ * Reader.startTts 每次递增 ttsTokenRef 后必须调用，否则云端 token 停留在初始值 0，
+ * speakCloud 的 token 校验会把每个正常句子误判为 cancelled（v2.0.3 的实际故障）。
+ */
+export function syncCloudToken(token: number): void {
+  currentToken = token
+}

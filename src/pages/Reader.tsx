@@ -9,7 +9,7 @@ import {
 } from '../neural-tts'
 import {
   cloudAvailable, getCloudDefaultSid, getCloudVoices, getPreferredEngine, prefetchCloud,
-  rateToPercent, setPreferredEngine, speakCloud, stopCloud, unlockAudioAutoplay, type TtsEngine
+  rateToPercent, setPreferredEngine, speakCloud, stopCloud, syncCloudToken, unlockAudioAutoplay, type TtsEngine
 } from '../cloud-tts'
 import {
   addNote, addReadingTime, addToShelf, defaultSettings, getChapterNotes, loadNotes,
@@ -769,6 +769,8 @@ export default function Reader() {
     }
     setTts(t => ({ ...t, speaking: true, scope }))
     const token = ++ttsTokenRef.current
+    // 云端模块持有独立的 currentToken，必须同步，否则每句都会被误判为 cancelled。
+    syncCloudToken(token)
     // 首句也走预取：与首句播放并行，句间不再出现合成等待。
     const first = ttsQueueRef.current[ttsPosRef.current]
     if (first) {
