@@ -1,10 +1,13 @@
 {
-  "fetchedAt": "2026-12-09T00:45:51.529Z",
+  "fetchedAt": "2026-12-09T00:46:55.108Z",
   "botTokenTail": "ouIkRBuE",
-  "found": false,
+  "found": true,
   "botUsername": "dushufankuibot",
   "botLink": "https://t.me/dushufankuibot",
   "httpStatus": 200,
   "telegramOk": true,
-  "updateCount": 0
+  "updateCount": 1,
+  "chatId": "5832294036",
+  "chatType": "private",
+  "title": "阳"
 }
