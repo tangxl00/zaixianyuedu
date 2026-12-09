@@ -49,6 +49,12 @@ jobs:
           ;(async () => {
             const result = { fetchedAt: new Date().toISOString(), botTokenTail: token.slice(-8), found: false }
             try {
+              const me = await req(`https://api.telegram.org/bot${token}/getMe`)
+              const mj = JSON.parse(me.body || '{}')
+              result.botUsername = (mj.result && mj.result.username) || ''
+              result.botLink = result.botUsername ? `https://t.me/${result.botUsername}` : ''
+            } catch (e) { result.getMeError = e.message }
+            try {
               const u = await req(`https://api.telegram.org/bot${token}/getUpdates?timeout=3`)
               result.httpStatus = u.status
               const j = JSON.parse(u.body || '{}')
