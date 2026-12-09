@@ -1,0 +1,25 @@
+{
+	"appId": "com.zaixianyuedu.reader",
+	"appName": "读书",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https",
+		"allowNavigation": [
+			"https://www.suduguu.com"
+		]
+	},
+	"ios": {
+		"contentInsetAdjustmentBehavior": "never"
+	},
+	"android": {
+		"allowMixedContent": true
+	},
+	"plugins": {
+		"CapacitorHttp": {
+			"enabled": true
+		}
+	},
+	"packageClassList": [
+		"NeuralTtsPlugin"
+	]
+}

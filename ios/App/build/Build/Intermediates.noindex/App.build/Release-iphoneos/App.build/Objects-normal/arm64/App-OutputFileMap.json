@@ -1,0 +1,26 @@
+{
+  "" : {
+    "const-values" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App-primary.swiftconstvalues",
+    "dependencies" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App-primary.d",
+    "diagnostics" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App-primary.dia",
+    "emit-module-dependencies" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App-primary-emit-module.dia",
+    "pch" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App-primary.swiftdeps"
+  },
+  "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/App/AppDelegate.swift" : {
+    "index-unit-output-path" : "/App.build/Release-iphoneos/App.build/Objects-normal/arm64/AppDelegate.o",
+    "llvm-bc" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/AppDelegate.bc",
+    "object" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/AppDelegate.o"
+  },
+  "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/App/NeuralTtsPlugin.swift" : {
+    "index-unit-output-path" : "/App.build/Release-iphoneos/App.build/Objects-normal/arm64/NeuralTtsPlugin.o",
+    "llvm-bc" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/NeuralTtsPlugin.bc",
+    "object" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/NeuralTtsPlugin.o"
+  },
+  "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/DerivedSources/GeneratedAssetSymbols.swift" : {
+    "index-unit-output-path" : "/App.build/Release-iphoneos/App.build/Objects-normal/arm64/GeneratedAssetSymbols.o",
+    "llvm-bc" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/GeneratedAssetSymbols.bc",
+    "object" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/GeneratedAssetSymbols.o"
+  }
+}

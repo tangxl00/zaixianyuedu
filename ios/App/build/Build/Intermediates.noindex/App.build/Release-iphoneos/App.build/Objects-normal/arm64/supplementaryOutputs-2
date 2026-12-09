@@ -1,0 +1,12 @@
+{
+  "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/App/AppDelegate.swift" : {
+    "abi-baseline-json" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App.abi.json",
+    "const-values" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App-primary.swiftconstvalues",
+    "dependencies" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App-primary.d",
+    "diagnostics" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App-primary.dia",
+    "objc-header" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App-Swift.h",
+    "swiftdoc" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App.swiftdoc",
+    "swiftmodule" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App.swiftmodule",
+    "swiftsourceinfo" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/App.build/Release-iphoneos/App.build/Objects-normal/arm64/App.swiftsourceinfo"
+  }
+}
