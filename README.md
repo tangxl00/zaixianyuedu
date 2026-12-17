@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v2.0.6** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.0.6/zaixianyuedu-v2.0.6.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.0.6/zaixianyuedu-v2.0.6.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v2.0.7** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.0.7/zaixianyuedu-v2.0.7.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.0.7/zaixianyuedu-v2.0.7.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈
@@ -94,6 +94,7 @@ git tag ios-1.5.5-xxx && git push origin ios-1.5.5-xxx
 <!-- CHANGELOG:BEGIN -->
 | 版本 | 日期 | 主要变更 |
 | --- | --- | --- |
+| v2.0.7 | 2026-12-17 | 正文加载提速（首屏先出+直连超时回退中转）、朗读高亮精确跟随、角色音色全书稳定、预加载后三章、语速记忆、仅保留云端朗读、底部留白收紧、开屏动态封面预热。 |
 | v2.0.6 | 2026-12-17 | 阅读器排版优化：正文默认左对齐并可选两端对齐、续段取消首行缩进、标点不落行首、段距随字号联动、首行缩进可切换、章节标题识别扩展、标点挤压与中英混排留白。 |
 | v2.0.5 | 2026-12-09 | 修复云端朗读长句截断与分角色音色跳变：中转按 SSML 字节切段并拼接、朗读段落补终止标点、角色名提取归一化与别名归并。 |
 | v2.0.4 | 2026-12-09 | 修复云端朗读 token 不同步导致的每句 cancelled；云端语音恢复正常连续播放 |

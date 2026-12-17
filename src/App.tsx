@@ -15,6 +15,7 @@ import SourceManage from './pages/SourceManage'
 import Stats from './pages/Stats'
 import Notes from './pages/Notes'
 import Sync from './pages/Sync'
+import Splash from './components/Splash'
 
 function TabBar({ hasUpdate }: { hasUpdate: boolean }) {
   return (
@@ -53,6 +54,7 @@ function BackArrow() {
 export default function App() {
   const location = useLocation()
   const [night, setNight] = useState(() => loadSettings().globalNight)
+  const [showSplash, setShowSplash] = useState(true)
   const updateState = useUpdateState()
 
   useEffect(() => {
@@ -104,6 +106,7 @@ export default function App() {
 
   return (
     <div className={shellClass}>
+      {showSplash && <Splash onDone={() => setShowSplash(false)} />}
       <BackArrow />
       <main className={'main' + (fullscreen ? ' main-full' : '')}>
         <Routes>

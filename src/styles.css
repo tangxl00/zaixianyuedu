@@ -403,7 +403,8 @@ button { cursor: pointer; }
 :root {
   --reader-pad-x: 20px;
   --reader-pad-top: calc(46px + var(--safe-top));
-  --reader-pad-bottom: calc(66px + var(--safe-bottom));
+  /* 底部仅避让页码栏按钮行（约 24px）+ 少量呼吸位，不再预留大块空白。 */
+  --reader-pad-bottom: calc(34px + var(--safe-bottom));
 }
 /* 正文字体：切换黑体/宋体/楷体/仿宋时真正改变 article 字形。
    字体族名经 --reader-font 变量（JS 字符串，引号保留）注入，
@@ -853,4 +854,49 @@ button { cursor: pointer; }
   .main { max-width: 720px; margin: 0 auto; }
   .tabbar { max-width: 720px; left: 50%; transform: translateX(-50%); border-radius: 14px 14px 0 0; }
   .sm-toolbar .btn { font-size: 13px; }
+}
+
+/* ===== 开屏动态封面：3.5s 书本展开动画 + 呼吸光晕，期间并行预热书籍内容 ===== */
+.splash {
+  position: fixed; inset: 0; z-index: 9999;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 38%, #fbf3e2 0%, #f3e7cd 46%, #e9d9b8 100%);
+  color: #4a3b25; overflow: hidden;
+  animation: splashIn .5s ease both;
+}
+.app-night .splash {
+  background: radial-gradient(circle at 50% 38%, #2c2a26 0%, #22201d 48%, #171614 100%);
+  color: #e8dcc4;
+}
+.splash-leave { animation: splashOut .42s ease both; }
+@keyframes splashIn { from { opacity: 0 } to { opacity: 1 } }
+@keyframes splashOut { from { opacity: 1; transform: scale(1) } to { opacity: 0; transform: scale(1.06) } }
+.splash-glow {
+  position: absolute; width: 260px; height: 260px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(214,168,86,.28) 0%, rgba(214,168,86,0) 70%);
+  animation: splashGlow 2.4s ease-in-out infinite alternate;
+}
+@keyframes splashGlow { from { transform: scale(.85); opacity: .6 } to { transform: scale(1.18); opacity: 1 } }
+.splash-emblem { position: relative; width: 120px; height: 92px; perspective: 600px; }
+.splash-book { position: absolute; inset: 0; transform-style: preserve-3d; animation: splashBook 1.6s cubic-bezier(.2,.8,.25,1) both; }
+.splash-page {
+  position: absolute; top: 6px; width: 56px; height: 80px;
+  background: linear-gradient(160deg,#fffdf7,#efe3c9);
+  border: 2px solid #c9a86a; border-radius: 3px 8px 8px 3px;
+  box-shadow: 0 8px 22px rgba(90,66,30,.22);
+}
+.splash-page-l { left: 4px; transform-origin: right center; animation: pageLeft 1.6s cubic-bezier(.2,.8,.25,1) both; }
+.splash-page-r { right: 4px; transform-origin: left center; animation: pageRight 1.6s cubic-bezier(.2,.8,.25,1) both; }
+.app-night .splash-page { background: linear-gradient(160deg,#3a352c,#2a261f); border-color: #8a7248; }
+@keyframes splashBook { from { transform: rotateX(18deg) translateY(10px); opacity: 0 } to { transform: rotateX(0) translateY(0); opacity: 1 } }
+@keyframes pageLeft { from { transform: rotateY(-70deg) } to { transform: rotateY(-12deg) } }
+@keyframes pageRight { from { transform: rotateY(70deg) } to { transform: rotateY(12deg) } }
+.splash-title { margin-top: 26px; font-size: 30px; font-weight: 800; letter-spacing: .32em; text-indent: .32em; animation: splashRise .7s .5s ease both; }
+.splash-sub { margin-top: 8px; font-size: 12px; letter-spacing: .18em; opacity: .72; animation: splashRise .7s .7s ease both; }
+@keyframes splashRise { from { opacity: 0; transform: translateY(12px) } to { opacity: 1; transform: translateY(0) } }
+.splash-progress { position: absolute; bottom: 16%; width: 132px; height: 3px; border-radius: 3px; background: rgba(120,96,56,.18); overflow: hidden; }
+.splash-progress i { display: block; height: 100%; width: 0; background: linear-gradient(90deg,#c9a86a,#8a6a34); animation: splashProgress 3.08s ease both; }
+@keyframes splashProgress { from { width: 0 } to { width: 100% } }
+@media (prefers-reduced-motion: reduce) {
+  .splash *, .splash { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }

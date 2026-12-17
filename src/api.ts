@@ -197,19 +197,38 @@ function looksLikeHtml(text: string): boolean {
   return /<html|<body|<div|<ul|<li|<table|<article|<section/i.test(text)
 }
 
+// 直连超时：慢站/被拦截站点不能把正文卡在「加载正文…」，超时即回退中转。
+// 用 AbortController 同时覆盖 CapacitorHttp（原生层仍可能继续，但上层已切换）与 WebView fetch。
+const DIRECT_TIMEOUT_MS = 5000
+
+function withTimeout<T>(task: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(label + ' timeout')), ms)
+    task.then(
+      v => { clearTimeout(timer); resolve(v) },
+      e => { clearTimeout(timer); reject(e) }
+    )
+  })
+}
+
 async function requestDirect(url: string, charset: string, referer: string): Promise<string> {
   if (isNative) {
-    const resp = await CapacitorHttp.get({
+    const resp = await withTimeout(CapacitorHttp.get({
       url,
       headers: { 'User-Agent': UA, Referer: referer },
-      responseType: 'arraybuffer'
-    } as Parameters<typeof CapacitorHttp.get>[0])
+      responseType: 'arraybuffer',
+      timeout: DIRECT_TIMEOUT_MS
+    } as Parameters<typeof CapacitorHttp.get>[0]), DIRECT_TIMEOUT_MS, 'direct')
     if (resp.status < 200 || resp.status >= 300) throw new Error('HTTP ' + resp.status)
     const text = decodeNativeData(resp.data, charset)
     if (!looksLikeHtml(text)) throw new Error('直连响应无效')
     return text
   }
-  const resp = await fetch('/api/raw?url=' + encodeURIComponent(url) + '&charset=' + encodeURIComponent(charset))
+  const ctrl = new AbortController()
+  const resp = await withTimeout(fetch(
+    '/api/raw?url=' + encodeURIComponent(url) + '&charset=' + encodeURIComponent(charset),
+    { signal: ctrl.signal }
+  ), DIRECT_TIMEOUT_MS, 'direct')
   if (!resp.ok) throw new Error('HTTP ' + resp.status)
   const text = await resp.text()
   if (!looksLikeHtml(text)) throw new Error('代理返回无效内容')
@@ -682,7 +701,12 @@ function chapterNumber(text: string): string {
   return m ? m[1] : ''
 }
 
-export async function getContentChain(firstUrl: string, maxPages = 5, sourceId?: string): Promise<ContentResult> {
+export async function getContentChain(
+  firstUrl: string,
+  maxPages = 5,
+  sourceId?: string,
+  onFirstPage?: (r: ContentResult) => void
+): Promise<ContentResult> {
   const cached = contentCache.get(firstUrl)
   if (cached) return cached
   let url = firstUrl
@@ -695,6 +719,9 @@ export async function getContentChain(firstUrl: string, maxPages = 5, sourceId?:
     seen.add(url)
     const r = await getContent(url, sourceId)
     title = title || r.title
+    // 第一页到达即刻回调：Reader 先渲染首屏、关闭「加载正文…」，后续分页后台补全。
+    // 不写入 contentCache（内容未完整），避免翻章时拿到半章。
+    if (i === 0 && onFirstPage) onFirstPage({ title: r.title, content: r.content, nextUrl: '' })
     const inlineTitle = chapterTitleFromHtml(r.content)
     const pageNo = chapterNumber(inlineTitle || r.title)
     if (i === 0) baseNo = pageNo

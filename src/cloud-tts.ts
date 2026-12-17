@@ -11,7 +11,8 @@ export interface CloudSpeakResult {
 }
 
 const ENGINE_KEY = 'zyyue.ttsEngine.v1'
-const MAX_CACHE = 120
+// 预加载三章：每章约 120 句，缓存上限放大到 480 让三章音频常驻，避免预取被立即淘汰。
+const MAX_CACHE = 480
 const FAILURE_LIMIT = 4
 
 // key -> blob URL。预合成的音频常驻内存，播放时零网络往返。
@@ -36,14 +37,9 @@ export function getCloudTtsConfig(): CloudTtsConfig {
   return getAppConfig().cloudTts
 }
 
-/** 用户显式选择优先；否则跟随云端下发的 byDefault（当前默认云端）。 */
+/** 云端唯一引擎：端侧离线已从 UI 移除，朗读始终走云端神经语音。 */
 export function getPreferredEngine(): TtsEngine {
-  try {
-    const v = localStorage.getItem(ENGINE_KEY)
-    if (v === 'cloud' || v === 'local') return v
-  } catch { /* ignore */ }
-  const c = getCloudTtsConfig()
-  return c.enabled && c.byDefault ? 'cloud' : 'local'
+  return 'cloud'
 }
 
 export function setPreferredEngine(engine: TtsEngine): void {
@@ -84,16 +80,26 @@ function revokeLater(url: string): void {
   }, 10000)
 }
 
-/** 合成并缓存音频，返回可播放的 blob URL。重复 key 复用同一请求。 */
+/**
+ * 合成并缓存音频，返回可播放的 blob URL。
+ * 缓存键改为「内容寻址」：text + voice + rate，不再含 token/pos。
+ * 这样预合成的音频在跨章、重新点朗读、翻页时都能命中，预加载三章才有意义。
+ * 传入的 key 仅作兼容占位，不参与缓存判定。
+ */
+function contentKey(text: string, voiceId: string, ratePct: number): string {
+  return voiceId + '|' + ratePct + '|' + text
+}
+
 export async function synthCloud(
   text: string,
   voiceId: string,
   ratePct: number,
-  key: string
+  _key: string
 ): Promise<string> {
-  const hit = audioCache.get(key)
-  if (hit) { audioCache.delete(key); audioCache.set(key, hit); return hit }
-  const running = pending.get(key)
+  const ck = contentKey(text, voiceId, ratePct)
+  const hit = audioCache.get(ck)
+  if (hit) { audioCache.delete(ck); audioCache.set(ck, hit); return hit }
+  const running = pending.get(ck)
   if (running) return running
 
   const task = (async () => {
@@ -119,7 +125,7 @@ export async function synthCloud(
       // 退化为直接播放远端 URL（中转返回 immutable 缓存头，二次命中仍为毫秒级）。
       url = cloudTtsUrl(text, voiceId, ratePct)
     }
-    audioCache.set(key, url)
+    audioCache.set(ck, url)
     if (audioCache.size > MAX_CACHE) {
       const oldest = audioCache.keys().next().value
       if (oldest) {
@@ -132,14 +138,14 @@ export async function synthCloud(
     return url
   })()
 
-  pending.set(key, task)
+  pending.set(ck, task)
   try {
     return await task
   } catch (e) {
     consecutiveFailures++
     throw e
   } finally {
-    pending.delete(key)
+    pending.delete(ck)
   }
 }
 
@@ -192,6 +198,24 @@ export async function speakCloud(
 export function prefetchCloud(text: string, sid: number, ratePct: number, key: string): void {
   if (!cloudAvailable()) return
   void synthCloud(text, cloudVoiceIdOf(sid), ratePct, key).catch(() => { /* 静默 */ })
+}
+
+// 跨章预取：并发上限 3，避免一次性几十句打满中转限流。
+let prefetchRunning = 0
+const PREFETCH_CONCURRENCY = 3
+export function prefetchChapterBatch(items: { text: string; sid: number; ratePct: number }[]): void {
+  if (!cloudAvailable()) return
+  let cursor = 0
+  const pump = () => {
+    while (prefetchRunning < PREFETCH_CONCURRENCY && cursor < items.length) {
+      const it = items[cursor++]
+      prefetchRunning++
+      void synthCloud(it.text, cloudVoiceIdOf(it.sid), it.ratePct, '')
+        .catch(() => { /* 静默：单句失败不影响其余预取 */ })
+        .finally(() => { prefetchRunning--; pump() })
+    }
+  }
+  pump()
 }
 
 /** 停止播放并令所有在途请求失效；不清理音频缓存，便于续播命中。 */

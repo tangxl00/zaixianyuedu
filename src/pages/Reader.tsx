@@ -8,7 +8,7 @@ import {
   type NeuralTtsStatus, type NeuralVoice
 } from '../neural-tts'
 import {
-  cloudAvailable, getCloudDefaultSid, getCloudVoices, getPreferredEngine, prefetchCloud,
+  cloudAvailable, getCloudDefaultSid, getCloudVoices, getPreferredEngine, prefetchCloud, prefetchChapterBatch,
   rateToPercent, setPreferredEngine, speakCloud, stopCloud, syncCloudToken, unlockAudioAutoplay, type TtsEngine
 } from '../cloud-tts'
 import {
@@ -203,10 +203,15 @@ export default function Reader() {
       const saved = Number(localStorage.getItem('zyyue.ttsSid.v1'))
       if (Number.isInteger(saved) && saved >= 0 && saved <= 102) voice = saved
     } catch { /* ignore */ }
-    // 默认倍速走云端配置（用户进入阅读器时配置通常已拉取完成）；不响应式覆盖用户实时调整。
+    // 倍速优先取用户上次设置，未设置时走云端默认值。
+    let rate = getAppConfig().ttsDefaultRate
+    try {
+      const savedRate = Number(localStorage.getItem('zyyue.ttsRate.v1'))
+      if ([0.75, 1, 1.25, 1.5, 2].includes(savedRate)) rate = savedRate
+    } catch { /* ignore */ }
     let roleRead = true
     try { roleRead = localStorage.getItem('zyyue.ttsRoleRead.v1') !== '0' } catch { /* ignore */ }
-    return { speaking: false, rate: getAppConfig().ttsDefaultRate, minutes: 0, scope: 'chapter', voice, roleRead }
+    return { speaking: false, rate, minutes: 0, scope: 'chapter', voice, roleRead }
   })
   const appConfig = useAppConfig()
   // 朗读引擎：云端神经语音默认，可手动切端侧；引擎决定音色表与播放链路。
@@ -223,11 +228,38 @@ export default function Reader() {
   const [ttsActiveIdx, setTtsActiveIdx] = useState(-1)
   const sleepTimerRef = useRef<number | null>(null)
   // sid = 该句朗读使用的音色；分角色朗读时对话句用角色音色，旁白用默认音色。
-  const ttsQueueRef = useRef<{ text: string; page: number; idx: number; sent: number; sid: number }[]>([])
+  const ttsQueueRef = useRef<{ text: string; page: number; idx: number; sent: number; sid: number; sentText: string }[]>([])
+  // 高亮定位：朗读队列的句文本已剥离引号/空白，渲染段落仍带引号。
+  // 用「忽略引号与所有空白」的字符映射定位区间，避免句索引与原文切分不一致导致只高亮半句。
+  const QUOTE_CHARS_RE = /[""“”‘’「」『』'']/
+  function locateSentRange(raw: string, sentText: string): { from: number; to: number } | null {
+    if (!sentText) return null
+    const norm = (s: string) => Array.from(s).filter(c => !/\s/.test(c) && !QUOTE_CHARS_RE.test(c))
+    const rc: string[] = []
+    const idxMap: number[] = []
+    for (let i = 0; i < raw.length; i++) {
+      const c = raw[i]
+      if (/\s/.test(c) || QUOTE_CHARS_RE.test(c)) continue
+      rc.push(c); idxMap.push(i)
+    }
+    const needle = norm(sentText)
+    if (!needle.length || needle.length > rc.length) return null
+    let start = -1
+    outer: for (let i = 0; i + needle.length <= rc.length; i++) {
+      for (let j = 0; j < needle.length; j++) if (rc[i + j] !== needle[j]) continue outer
+      start = i; break
+    }
+    if (start < 0) return null
+    const from = idxMap[start]
+    const to = idxMap[start + needle.length - 1] + 1
+    return { from, to }
+  }
   const ttsPosRef = useRef(0)
   const ttsTokenRef = useRef(0)
   const ttsRateRef = useRef(tts.rate)
   const ttsVoiceRef = useRef(tts.voice)
+  const ttsSpeakRef = useRef(false)
+  useEffect(() => { ttsSpeakRef.current = tts.speaking }, [tts.speaking])
   // 划线笔记：本章笔记随章节切换刷新；选区浮条在用户长按/选中文字后出现。
   const [notes, setNotes] = useState<Note[]>([])
   const [pendingText, setPendingText] = useState('')
@@ -328,7 +360,13 @@ export default function Reader() {
       setLoading(false)
       return
     }
-    void getContentChain(targetUrl, 5, sourceId)
+    // 两段式加载：第一页到达即渲染并关闭「加载正文…」，后续分页后台补全。
+    // 慢章不再让用户对着空白页等待全部 5 页串行拉完。
+    void getContentChain(targetUrl, 5, sourceId, first => {
+      if (!alive) return
+      setData(first)
+      setLoading(false)
+    })
       .then(d => {
         if (!alive) return
         contentCache.set(targetUrl, d)
@@ -340,19 +378,41 @@ export default function Reader() {
     return () => { alive = false }
   }, [targetUrl, bookUrl, current, chapters.length, idx, isLocal, sourceId])
 
-  // 预缓存当前章之后的 5 章，延迟发起以免与当前章抢占网络。
+  // 预缓存当前章之后的 3 章（朗读连续性的关键），延迟发起以免与当前章抢占网络。
+  // 内容到达后：若正在云端朗读，立即把这章的句子批量预合成到音频缓存，翻章即可无缝续读。
   useEffect(() => {
     if (isLocal || chapters.length === 0) return
     let alive = true
-    const targets = chapters.slice(idx + 1, idx + 6).filter(c => !contentCache.has(c.chapterUrl))
-    if (!targets.length) return
+    const targets = chapters.slice(idx + 1, idx + 4).filter(c => !contentCache.has(c.chapterUrl))
+    const applyChapterAudio = (d: ContentResult) => {
+      if (!ttsSpeakRef.current || ttsEngineRef.current !== 'cloud' || !cloudAvailable()) return
+      const doc = new DOMParser().parseFromString(d.content, 'text/html')
+      const items: { text: string; sid: number; ratePct: number }[] = []
+      const baseSid = ttsVoiceRef.current
+      const ratePct = rateToPercent(ttsRateRef.current)
+      Array.from(doc.body.querySelectorAll('p')).forEach(p => {
+        const text = terminateTtsText((p.textContent || '').replace(/\s+/g, ' ').trim())
+        if (!text || !/[\u3400-\u9fffA-Za-z0-9]/.test(text)) return
+        splitTtsText(text).forEach(t => items.push({ text: t, sid: baseSid, ratePct }))
+      })
+      if (items.length) prefetchChapterBatch(items)
+    }
+    // 已在缓存的后 3 章也要补一次音频预合成（内容先于朗读到达的情况）。
+    const cachedTargets = chapters.slice(idx + 1, idx + 4).filter(c => contentCache.has(c.chapterUrl))
     const timer = window.setTimeout(() => {
       void (async () => {
+        for (const c of cachedTargets) {
+          if (!alive) break
+          const d = contentCache.get(c.chapterUrl)
+          if (d) applyChapterAudio(d)
+        }
         for (const c of targets) {
           if (!alive) break
           try {
             const d = await getContentChain(c.chapterUrl, 5, sourceId)
-            if (alive) contentCache.set(c.chapterUrl, d)
+            if (!alive) return
+            contentCache.set(c.chapterUrl, d)
+            applyChapterAudio(d)
           } catch {
             // 预取失败不影响当前阅读，翻章时会重新请求。
           }
@@ -600,7 +660,9 @@ export default function Reader() {
   // 副词/虚词前缀：以这些词开头的候选不是人名，剥离后再校验。
   const ROLE_NAME_PREFIX_RE = /^(?:只见得|只见|却见|但见|随即|随后|于是|然后|接着|忽然|突然|连忙|急忙|悄悄|缓缓|慢慢|淡淡|冷冷|微微|低声|大声|轻声|喃喃|嘟囔|冷笑|微笑|一面|一边|因为|因|便|就|遂|乃|又|却|即|方|才|忙|急|那|这)/
   // 候选名尾部粘连的副词：如「宝玉便问道」回溯到「宝玉便」。
-  const ROLE_NAME_SUFFIX_RE = /(?:便|就|遂|乃|又|却|即|方|才|忙|急|也|都|还|已|正)$/
+  // 同时覆盖动作单字结尾（「李景隆压低声音」回溯到「李景隆压」→ 剥离「压」），
+  // 这些字几乎不会出现在中文人名末字，避免同一人物被拆成多个角色而换音色。
+  const ROLE_NAME_SUFFIX_RE = /(?:便|就|遂|乃|又|却|即|方|才|忙|急|也|都|还|已|正|压|看|望|盯|瞧|瞥|指|拍|摇|点|皱|咬|哼|笑|喊|叫|问|答|说|道|嘟|囔|愣|挑|眉|转|抬|低|着|了)$/
   // 主语后常跟动作尾巴，如「宝玉看罢，因笑道」，剥离后得到「宝玉」。
   const ROLE_ACTION_TAIL_RE = /(?:看罢|听了|说完|走后|回来|进去|出来|起身|点头|摇头|叹道|回道|答道|喝道|喊道|叫道|问道|说道)$/
   function normalizeRoleName(raw: string): string {
@@ -633,9 +695,31 @@ export default function Reader() {
     const pairs: Record<string, string> = { '"': '"', '“': '”', '‘': '’', '「': '」', '『': '』' }
     return c === (pairs[open] || open)
   }
-  type RoleState = { map: Map<string, number>; cursor: number; lastSid: number }
+  type RoleState = { map: Map<string, number>; cursor: number; lastSid: number; key: string }
 
-  /** 同一角色的长短称呼（凤姐/凤姐儿）共用音色，避免变声。 */
+  // 角色→音色映射按书持久化：跨章、重新进入阅读器、重新点朗读都复用同一分配，
+  // 从根本上消除「同一人物忽男忽女」。key 含书 URL 与音色表指纹，音色表变化时自然作废。
+  const ROLE_MAP_KEY = 'zyyue.ttsRoleMap.v1'
+  function roleMapStorageKey(): string {
+    const sig = getCloudVoices().map(v => v.sid + ':' + v.gender).join('|')
+    return bookUrl + '::' + sig
+  }
+  function loadRoleMap(key: string): Map<string, number> {
+    try {
+      const all = JSON.parse(localStorage.getItem(ROLE_MAP_KEY) || '{}') as Record<string, Record<string, number>>
+      const m = all[key]
+      return m && typeof m === 'object' ? new Map(Object.entries(m)) : new Map()
+    } catch { return new Map() }
+  }
+  function saveRoleMap(key: string, map: Map<string, number>): void {
+    try {
+      const all = JSON.parse(localStorage.getItem(ROLE_MAP_KEY) || '{}') as Record<string, Record<string, number>>
+      all[key] = Object.fromEntries(map)
+      localStorage.setItem(ROLE_MAP_KEY, JSON.stringify(all))
+    } catch { /* ignore */ }
+  }
+
+  /** 同一角色的长短称呼（凤姐/凤姐儿）共用音色，避免变声。映射持久化到本机。 */
   function findRoleSid(name: string, voicePool: number[], st: RoleState): number {
     const hit = st.map.get(name)
     if (hit !== undefined) return hit
@@ -643,12 +727,14 @@ export default function Reader() {
       if (existing === name || Math.abs(existing.length - name.length) > 2) continue
       if (name.startsWith(existing) || existing.startsWith(name)) {
         st.map.set(name, sid)
+        saveRoleMap(st.key, st.map)
         return sid
       }
     }
     const assigned = voicePool[st.cursor % voicePool.length]
     st.cursor++
     st.map.set(name, assigned)
+    saveRoleMap(st.key, st.map)
     return assigned
   }
 
@@ -712,15 +798,22 @@ export default function Reader() {
 
   // 朗读单元 = 分页后的每个 <p> 内的短句。逐句朗读才能把高亮精确落到"听到的句子"。
   function buildTtsQueue(scope: 'chapter' | 'page', engine: TtsEngine = ttsEngineRef.current) {
-    const q: { text: string; page: number; idx: number; sent: number; sid: number }[] = []
+    const q: { text: string; page: number; idx: number; sent: number; sid: number; sentText: string }[] = []
     const from = scope === 'page' ? pageRef.current : 0
     // 分角色音色池：按引擎直接取音色表，避免 setTtsEngine 异步更新导致用错音色。
     const narratorSid = ttsVoiceRef.current
     const list = engine === 'cloud'
       ? getCloudVoices()
       : (appConfig.ttsModels.find(x => x.id === ttsModel)?.voices || appConfig.ttsVoices)
-    const voicePool = list.map(v => v.sid).filter(s => s !== narratorSid)
-    const roleState: RoleState = { map: new Map(), cursor: 0, lastSid: narratorSid }
+    // 性别一致池：角色音色全部取与旁白相反性别（不足时回退全池），
+    // 避免「忽男忽女」——同一角色即使被识别成多个称呼，也只会落在同性别音色之间。
+    const narratorGender = list.find(v => v.sid === narratorSid)?.gender
+    const opposite = list.filter(v => v.sid !== narratorSid && narratorGender && v.gender && v.gender !== narratorGender).map(v => v.sid)
+    const voicePool = opposite.length ? opposite : list.map(v => v.sid).filter(s => s !== narratorSid)
+    const rkey = roleMapStorageKey()
+    const roleState: RoleState = { map: loadRoleMap(rkey), cursor: 0, lastSid: narratorSid, key: rkey }
+    // cursor 从已分配数量继续，避免新角色与历史映射撞到同一个音色。
+    roleState.cursor = roleState.map.size
     for (let pi = from; pi < pages.length; pi++) {
       const doc = new DOMParser().parseFromString(pages[pi] || '', 'text/html')
       const ps = Array.from(doc.body.querySelectorAll('p'))
@@ -735,7 +828,7 @@ export default function Reader() {
         // 每段上限 120 字，超长句再按逗号细分。sent 记录句序号供逐句高亮定位。
         const pieces = splitTtsTextWithRoles(text, narratorSid, voicePool, roleState)
         pieces.forEach((piece, sent) => {
-          q.push({ text: piece.text, page: pi, idx, sent, sid: piece.sid })
+          q.push({ text: piece.text, page: pi, idx, sent, sid: piece.sid, sentText: piece.text })
         })
       })
     }
@@ -765,44 +858,23 @@ export default function Reader() {
       if (bookUrl && chapters[idx]) updateProgress(bookUrl, chapters[idx], chapterPercent(idx), item.page)
     }
     setTtsActiveIdx(pos)
-    const cloud = ttsEngineRef.current === 'cloud' && cloudAvailable()
     const ratePct = rateToPercent(ttsRateRef.current)
-    // 预取窗口 = 后 5 句（不 await），与本句播放并行。
-    // 云端 5 句并发由中转限流到 6 路，约 1 秒填满；端侧原生 synthQueue 串行，多排几句吸收抖动。
+    // 预取窗口 = 后 5 句（不 await），与本句播放并行；内容寻址缓存让后三章预合成也可命中。
     for (let k = 1; k <= 5; k++) {
       const n = q[pos + k]
-      if (!n) continue
-      if (cloud) prefetchCloud(n.text, n.sid, ratePct, `${token}:${pos + k}`)
-      else void synthNeural(n.text, n.sid, ttsRateRef.current, `${token}:${pos + k}`)
+      if (n) prefetchCloud(n.text, n.sid, ratePct, `${token}:${pos + k}`)
     }
-    const res = cloud
-      ? await speakCloud(item.text, item.sid, ratePct, `${token}:${pos}`, token)
-      : await playNeural(item.text, item.sid, ttsRateRef.current, token, `${token}:${pos}`)
+    const res = await speakCloud(item.text, item.sid, ratePct, `${token}:${pos}`, token)
     if (token !== ttsTokenRef.current) return
     if (!res.ok) {
-      const err = res.error || (cloud ? '' : getNeuralStatus().error) || ''
-      // 云端连续失败已熔断：就地切端侧重播当前句，避免整章因网络中断而停。
-      if (cloud && !cloudAvailable()) {
-        showToast('云端语音暂不可用，已切回端侧')
-        ttsEngineRef.current = 'local'
-        setTtsEngine('local')
-        const local = await playNeural(item.text, item.sid, ttsRateRef.current, token, `${token}:${pos}`)
-        if (token !== ttsTokenRef.current) return
-        if (!local.ok) {
-          showToast('端侧语音也未就绪，请在听书面板下载语音模型')
-          stopTts()
-          return
-        }
-        speakAt(pos + 1, token)
-        return
-      }
-      // 单句失败（空音频/超时/合成异常）只跳过该句继续，不能终止整章。
-      if (!cloud && /model not ready|model.*failed|模型.*失败|模型未加载/i.test(err)) {
-        showToast(err ? `朗读失败：${err.slice(0, 40)}` : '朗读失败，请检查模型是否已下载')
+      // 云端连续失败已熔断：提示网络问题并停止（端侧离线已移除，无降级链路）。
+      if (!cloudAvailable()) {
+        showToast('云端语音暂不可用，请检查网络后重试')
         stopTts()
         return
       }
-      if (err) showToast(`跳过一句：${err.slice(0, 30)}`)
+      // 单句失败（空音频/超时/合成异常）只跳过该句继续，不能终止整章。
+      if (res.error) showToast(`跳过一句：${res.error.slice(0, 30)}`)
       speakAt(pos + 1, token)
       return
     }
@@ -814,24 +886,11 @@ export default function Reader() {
     showToast('正在准备朗读…')
     // 用户手势内解锁 WebView 音频自动播放；后续异步 fetch 完成的播放不再被系统拦截。
     unlockAudioAutoplay()
-    // 引擎：用户偏好优先；云端连续失败熔断后自动降级到端侧。
-    let engine = getPreferredEngine()
-    if (engine === 'cloud' && !cloudAvailable()) engine = 'local'
+    // 云端唯一引擎：端侧离线已移除。云端不可用时给出提示，不再降级到端侧。
+    const engine: TtsEngine = 'cloud'
     ttsEngineRef.current = engine
     setTtsEngine(engine)
-    if (engine === 'local') {
-      // 端侧引擎：先确认模型就绪，未就绪时触发下载（Download 进度在面板展示）。
-      let st = await checkNeuralTts()
-      if (!st.available) { showToast(st.error ? `语音引擎不可用：${st.error.slice(0, 32)}` : '当前设备不支持端侧语音朗读'); return }
-      if (!st.modelReady && !st.downloading) {
-        const m = getAppConfig().ttsModels.find(x => x.id === getSelectedModelId())
-        showToast(`首次使用需下载语音模型（约 ${m?.sizeMB || 150}MB），请稍候`)
-        const prep = await prepareNeuralTts(getModelUrl())
-        if (!prep.ok) { showToast(prep.error ? `模型加载失败：${prep.error.slice(0, 40)}` : '模型下载失败，请检查网络后重试'); return }
-        st = await checkNeuralTts()
-        if (!st.modelReady) { showToast('模型尚未就绪，请稍后重试'); return }
-      }
-    }
+    if (!cloudAvailable()) { showToast('云端语音暂不可用，请检查网络后重试'); return }
     const scope = scopeArg || tts.scope
     if (scopeArg || !ttsQueueRef.current.length) {
       const q = buildTtsQueue(scope, engine)
@@ -846,8 +905,7 @@ export default function Reader() {
     // 首句也走预取：与首句播放并行，句间不再出现合成等待。
     const first = ttsQueueRef.current[ttsPosRef.current]
     if (first) {
-      if (engine === 'cloud') prefetchCloud(first.text, first.sid, rateToPercent(ttsRateRef.current), `${token}:${ttsPosRef.current}`)
-      else void synthNeural(first.text, first.sid, ttsRateRef.current, `${token}:${ttsPosRef.current}`)
+      prefetchCloud(first.text, first.sid, rateToPercent(ttsRateRef.current), `${token}:${ttsPosRef.current}`)
     }
     void speakAt(ttsPosRef.current, token)
     if (tts.minutes > 0) {
@@ -865,50 +923,39 @@ export default function Reader() {
     const p = doc.body.querySelectorAll('p')[item.idx]
     if (!p) return html
     p.classList.add('tts-active')
-    // 句级高亮：把段落按同一套切分规则拆开，仅给当前句加 tts-active-sent。
-    // 用 textContent 重建可避免破坏原始行内标签结构外的文本节点。
-    const raw = (p.textContent || '').replace(/\s+/g, ' ').trim()
-    const pieces = splitTtsText(raw)
-    if (pieces.length > 1 && pieces[item.sent] !== undefined) {
-      const doc2 = new DOMParser().parseFromString(html, 'text/html')
-      const p2 = doc2.body.querySelectorAll('p')[item.idx]
-      if (p2) {
-        p2.classList.add('tts-active')
-        // 逐文本节点累加字符偏移，命中当前句区间时包 span。
-        const walker = doc2.createTreeWalker(p2, NodeFilter.SHOW_TEXT)
-        const target = pieces[item.sent]
-        let consumed = 0
-        let placed = false
-        const nodes: { node: Text; start: number; end: number }[] = []
-        let n: Node | null = walker.nextNode()
-        while (n) {
-          const t = n as Text
-          const len = t.data.length
-          nodes.push({ node: t, start: consumed, end: consumed + len })
-          consumed += len
-          n = walker.nextNode()
-        }
-        // 在原始文本中定位当前句（允许首尾空白差异）。
-        const at = raw.indexOf(target)
-        if (at >= 0) {
-          const from = at
-          const to = at + target.length
-          for (const { node, start, end } of nodes) {
-            if (end <= from || start >= to) continue
-            const s = Math.max(0, from - start)
-            const e = Math.min(node.data.length, to - start)
-            if (s >= e) continue
-            const mid = node.splitText(s)
-            if (e - s < mid.data.length) mid.splitText(e - s)
-            const span = doc2.createElement('span')
-            span.className = 'tts-active-sent'
-            mid.parentNode?.insertBefore(span, mid)
-            span.appendChild(mid)
-            placed = true
-          }
-        }
-        if (placed) return doc2.body.innerHTML
+    // 句级高亮：用朗读队列实际播放的句文本（已剥离引号）在段落原文里做「忽略引号/空白」匹配，
+    // 得到字符区间后跨文本节点精确包 span。旧实现用 splitTtsText 重切并按 sent 索引取句，
+    // 与分角色切分结果不一致，导致定位失败、只高亮段落或半句。
+    const raw = p.textContent || ''
+    const range = locateSentRange(raw, item.sentText || item.text)
+    if (range) {
+      const walker = p.ownerDocument.createTreeWalker(p, NodeFilter.SHOW_TEXT)
+      let consumed = 0
+      let placed = false
+      const nodes: { node: Text; start: number; end: number }[] = []
+      let n: Node | null = walker.nextNode()
+      while (n) {
+        const t = n as Text
+        const len = t.data.length
+        nodes.push({ node: t, start: consumed, end: consumed + len })
+        consumed += len
+        n = walker.nextNode()
       }
+      const { from, to } = range
+      for (const { node, start, end } of nodes) {
+        if (end <= from || start >= to) continue
+        const s = Math.max(0, from - start)
+        const e = Math.min(node.data.length, to - start)
+        if (s >= e) continue
+        const mid = node.splitText(s)
+        if (e - s < mid.data.length) mid.splitText(e - s)
+        const span = p.ownerDocument.createElement('span')
+        span.className = 'tts-active-sent'
+        mid.parentNode?.insertBefore(span, mid)
+        span.appendChild(mid)
+        placed = true
+      }
+      if (placed) return doc.body.innerHTML
     }
     return doc.body.innerHTML
   }
@@ -1701,78 +1748,15 @@ export default function Reader() {
 
           {panel === 'tts' && (
             <div className="reader-panel settings-panel tts-panel">
-              <div className="panel-head">听书 <span className="muted">{ttsEngine === 'cloud' ? '云端神经音色 · 预取 5 句，跨页不间断' : '端侧神经音色 · 逐段朗读，当前段落高亮'}</span></div>
-              <div className="set-line">
-                <span>引擎</span>
-                <div className="preset-row">
-                  {([['cloud', '云端（推荐）'], ['local', '端侧离线']] as const).map(([val, label]) => (
-                    <button key={val} className={ttsEngine === val ? 'on' : ''} onClick={() => {
-                      stopTts()
-                      setPreferredEngine(val)
-                      ttsEngineRef.current = val
-                      setTtsEngine(val)
-                      const sid = val === 'cloud' ? getCloudDefaultSid() : getSelectedModelId() === 'zh-ll' ? 0 : getDefaultVoiceSid()
-                      ttsVoiceRef.current = sid
-                      setTts(t => ({ ...t, voice: sid }))
-                      try { localStorage.setItem('zyyue.ttsSid.v1', String(sid)) } catch { /* ignore */ }
-                      showToast(val === 'cloud' ? '已切到云端神经语音（无需下载模型）' : '已切到端侧语音（首次使用需下载模型）')
-                    }}>{label}</button>
-                  ))}
-                </div>
-              </div>
-              {ttsEngine === 'local' && <div className="set-line">
-                <span>模型</span>
-                <div className="preset-row voice-row">
-                  {appConfig.ttsModels.map(m => (
-                    <button key={m.id} className={ttsModel === m.id ? 'on' : ''} title={m.desc} onClick={() => {
-                      if (m.id === ttsModel) return
-                      setSelectedModelId(m.id)
-                      setTtsModel(m.id)
-                      // 切换模型后音色表不同，回到该模型默认音色。
-                      ttsVoiceRef.current = m.defaultVoice
-                      setTts(t => ({ ...t, voice: m.defaultVoice }))
-                      try { localStorage.setItem('zyyue.ttsSid.v1', String(m.defaultVoice)) } catch { /* ignore */ }
-                      stopTts()
-                      showToast(`已切到「${m.label}」，点「下载语音模型」后再朗读`)
-                    }}>{m.label}{m.sizeMB ? ` · ${m.sizeMB}MB` : ''}</button>
-                  ))}
-                </div>
-              </div>}
-              {ttsEngine === 'local' && neural.downloading && (
-                <div className="set-line">
-                  <span>模型</span>
-                  <span className="small muted">下载中 {Math.round(neural.progress * 100)}%</span>
-                </div>
-              )}
-              {ttsEngine === 'local' && !neural.available && <div className="font-source-note">当前环境不支持端侧语音朗读（需在 App 内使用）。</div>}
-              {ttsEngine === 'local' && neural.available && !neural.modelReady && !neural.downloading && (
-                <div className="set-line">
-                  <span>模型</span>
-                  <button className="btn" onClick={() => void prepareNeuralTts(getModelUrl()).then(() => checkNeuralTts()).then(setNeural)}>下载语音模型</button>
-                </div>
-              )}
+              <div className="panel-head">听书 <span className="muted">云端神经音色 · 预取后三章，跨章不间断</span></div>
               <div className="set-line">
                 <span>播放</span>
-                <button className="btn primary" disabled={ttsEngine === 'local' && neural.downloading} onClick={() => tts.speaking ? stopTts() : void startTts()}>{ttsEngine === 'local' && neural.downloading ? '模型下载中…' : tts.speaking ? '暂停' : '开始朗读'}</button>
+                <button className="btn primary" onClick={() => tts.speaking ? stopTts() : void startTts()}>{tts.speaking ? '暂停' : '开始朗读'}</button>
               </div>
-              {tts.speaking && ttsEngine === 'cloud' && (
+              {tts.speaking && (
                 <div className="set-line">
                   <span>状态</span>
-                  <span className="small muted">云端神经语音 · 已预取后 5 句，跨页无等待</span>
-                </div>
-              )}
-              {tts.speaking && ttsEngine === 'local' && (
-                <div className="set-line">
-                  <span>诊断</span>
-                  <span className="small muted">
-                    第 {neural.diagSeg || 0} 段 · {neural.diagChars || 0} 字 · 生成 {neural.diagGenMs ? (neural.diagGenMs / 1000).toFixed(1) : '0'}s · 播放 {neural.diagPlayMs ? (neural.diagPlayMs / 1000).toFixed(1) : '0'}s · {neural.diagResult || '准备中'}
-                  </span>
-                </div>
-              )}
-              {!!neural.error && ttsEngine === 'local' && (
-                <div className="set-line">
-                  <span>引擎错误</span>
-                  <span className="small muted">{neural.error.slice(0, 60)}</span>
+                  <span className="small muted">云端神经语音 · 后 5 句 + 后三章已预合成，跨页跨章无等待</span>
                 </div>
               )}
               <div className="set-line">
@@ -1823,6 +1807,7 @@ export default function Reader() {
                   {[0.75, 1, 1.25, 1.5, 2].map(r => (
                     <button key={r} className={tts.rate === r ? 'on' : ''} onClick={() => {
                       ttsRateRef.current = r
+                      try { localStorage.setItem('zyyue.ttsRate.v1', String(r)) } catch { /* ignore */ }
                       if (tts.speaking) { stopTts(true); setTts(t => ({ ...t, rate: r })); window.setTimeout(() => startTts(), 60) }
                       else setTts(t => ({ ...t, rate: r }))
                     }}>{r}×</button>
@@ -1841,7 +1826,7 @@ export default function Reader() {
                   ))}
                 </div>
               </div>
-              <div className="font-source-note">端侧神经模型离线合成，首次需下载模型。开启"分角色"后，"某某说/道/问"引导的对话自动用独立音色、同一角色全章不变声，旁白用所选音色（需模型有 2 个以上音色）。逐句高亮跟随，切章自动停止。</div>
+              <div className="font-source-note">云端神经语音在线合成，无需下载模型。开启"分角色"后，"某某说/道/问"引导的对话按角色分配同性别音色、同一角色全书稳定不跳变，旁白用所选音色。逐句高亮跟随，朗读时预合成后三章，翻章无等待。</div>
             </div>
           )}
 
