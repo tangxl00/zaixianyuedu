@@ -1,0 +1,4 @@
+module SherpaOnnx {
+header "SherpaOnnx-Swift.h"
+export *
+}

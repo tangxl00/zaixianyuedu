@@ -1,0 +1,109 @@
+7ecc7cf209f46c1c714aad8b6227bb356016aff5	not-for-merge	branch 'fix-1.28.2' of https://github.com/csukuangfj/onnxruntime-libs
+57cb9bb021139f9239c7119042b21e97a75e62cd	not-for-merge	branch 'fix-arm' of https://github.com/csukuangfj/onnxruntime-libs
+b96c12fe654cd22202334cc129907a4d24ad6ed6	not-for-merge	branch 'fix-for-arm32' of https://github.com/csukuangfj/onnxruntime-libs
+dfca6a74cde83d8273268396039068c1142b271b	not-for-merge	branch 'fix-v1.28.2' of https://github.com/csukuangfj/onnxruntime-libs
+40b6dff4002d2a8fab554b40c1125acbb1e60837	not-for-merge	branch 'fix-vision-os' of https://github.com/csukuangfj/onnxruntime-libs
+e62a43053c22ee063b92ad779bd7614a3238bda5	not-for-merge	branch 'harmony-os' of https://github.com/csukuangfj/onnxruntime-libs
+15e8d0622775e42c45809a890123568b3267b8f3	not-for-merge	branch 'ios-shared' of https://github.com/csukuangfj/onnxruntime-libs
+bae1313acef164c37e124e2cbbdcad4d01a712db	not-for-merge	branch 'master' of https://github.com/csukuangfj/onnxruntime-libs
+a33cf56c5e6d9eaa69fdbb4426115665024612dd	not-for-merge	branch 'onnxruntime-1.13.1' of https://github.com/csukuangfj/onnxruntime-libs
+3e99d49e3b0e302922441ea73dabb8121fcc960b	not-for-merge	branch 'onnxruntime-1.27.0' of https://github.com/csukuangfj/onnxruntime-libs
+c566e860e4c8fcfb9e5a74ef1ac62ba74125f072	not-for-merge	branch 'open-harmony' of https://github.com/csukuangfj/onnxruntime-libs
+1eae4036146cac2d0ff6ccf03666c44b4fa06728	not-for-merge	branch 'release-v1.27.1' of https://github.com/csukuangfj/onnxruntime-libs
+a5c049b88d433603817277afa156a6188655da57	not-for-merge	branch 'release-v1.31.0' of https://github.com/csukuangfj/onnxruntime-libs
+0f084db44ad5abd8dc7a9391ba91a641000fb59e	not-for-merge	branch 'release-v1.31.0-2' of https://github.com/csukuangfj/onnxruntime-libs
+1732b1b9202359e69f2e17619af65bf97ecf7007	not-for-merge	branch 'risc-v' of https://github.com/csukuangfj/onnxruntime-libs
+b9854b1526ac95161338fdc9e6274cac884f8722	not-for-merge	branch 'rocm' of https://github.com/csukuangfj/onnxruntime-libs
+3737ca2d5ddd3cbffd496dd072205bff7d1b0f65	not-for-merge	branch 'sdk-4.0' of https://github.com/csukuangfj/onnxruntime-libs
+0c4495aad6bb558175a05b22befbfe4aa0955130	not-for-merge	branch 'shl' of https://github.com/csukuangfj/onnxruntime-libs
+9573dc4a9afbff6a655720853f674d15639cdeab	not-for-merge	branch 'small-fixes' of https://github.com/csukuangfj/onnxruntime-libs
+e25cda5609b0cabbc3ee76c776fbab6cab8d84e7	not-for-merge	branch 'small-fixes-2' of https://github.com/csukuangfj/onnxruntime-libs
+da3dee7a592e39d1c5452111c86ef88a9805de67	not-for-merge	branch 'update-1.28.2' of https://github.com/csukuangfj/onnxruntime-libs
+721ab509142ddae98f34ff9b17142d5ce471bd61	not-for-merge	branch 'v1.22.0' of https://github.com/csukuangfj/onnxruntime-libs
+869ed85d3012705098d6a1307c29d6934596c954	not-for-merge	branch 'win-crt' of https://github.com/csukuangfj/onnxruntime-libs
+97fe9293484185229f07671cd0f9428fc720038f	not-for-merge	'refs/pull/1/head' of https://github.com/csukuangfj/onnxruntime-libs
+602b5d844f82304f1bd297544058796b7831fb6a	not-for-merge	'refs/pull/10/head' of https://github.com/csukuangfj/onnxruntime-libs
+d3513d0039dc90b117eb7fd21175de9b38e90205	not-for-merge	'refs/pull/12/head' of https://github.com/csukuangfj/onnxruntime-libs
+5bde04141d64c98e72fc4b59b317dd7c53f1add9	not-for-merge	'refs/pull/13/head' of https://github.com/csukuangfj/onnxruntime-libs
+c7d135cbfd76b095ad3fa075689685c17cf17cd0	not-for-merge	'refs/pull/17/head' of https://github.com/csukuangfj/onnxruntime-libs
+b2460a1f8c676fcf6b1a8ec82f12fcc2033c6989	not-for-merge	'refs/pull/18/head' of https://github.com/csukuangfj/onnxruntime-libs
+d526523a3e86418880019003b4f302b72d45510b	not-for-merge	'refs/pull/2/head' of https://github.com/csukuangfj/onnxruntime-libs
+703944f76c43767219633b9eb75d36b46ad13cf4	not-for-merge	'refs/pull/22/head' of https://github.com/csukuangfj/onnxruntime-libs
+e81c4e4865412a3360d2d024a1a4d9861df3ba7a	not-for-merge	'refs/pull/23/head' of https://github.com/csukuangfj/onnxruntime-libs
+72fe52ed448a006d08ece42fd299badcd76ec2b1	not-for-merge	'refs/pull/26/head' of https://github.com/csukuangfj/onnxruntime-libs
+ff98449b4916d56b7153d85ddd1cace1357801a0	not-for-merge	'refs/pull/27/head' of https://github.com/csukuangfj/onnxruntime-libs
+3a2b48a325899fb0320b8d63c792a1d619955bbe	not-for-merge	'refs/pull/29/head' of https://github.com/csukuangfj/onnxruntime-libs
+ddc4d62470b2a240e93fa2debc66750cdc697690	not-for-merge	'refs/pull/3/head' of https://github.com/csukuangfj/onnxruntime-libs
+ac7941b20e56ad346f9bac305ccdd0bef0264cbd	not-for-merge	'refs/pull/30/head' of https://github.com/csukuangfj/onnxruntime-libs
+dad4264b7728dc395843ffb5c92ddfc9c9268dc0	not-for-merge	'refs/pull/32/head' of https://github.com/csukuangfj/onnxruntime-libs
+e39b2c667483ef13eafd8fa76d32f35c4321b3c5	not-for-merge	'refs/pull/38/head' of https://github.com/csukuangfj/onnxruntime-libs
+0c8811da4f52a429a19c989ca9fc3875249791fa	not-for-merge	'refs/pull/39/head' of https://github.com/csukuangfj/onnxruntime-libs
+7380c86799c13ee13b3b76578003a9db0c48f77b	not-for-merge	'refs/pull/4/head' of https://github.com/csukuangfj/onnxruntime-libs
+721ab509142ddae98f34ff9b17142d5ce471bd61	not-for-merge	'refs/pull/42/head' of https://github.com/csukuangfj/onnxruntime-libs
+d63a43c3980825cda7828f42d4490eafc32dbbbf	not-for-merge	'refs/pull/45/head' of https://github.com/csukuangfj/onnxruntime-libs
+41f6fa8833eaccf5a6f72ee4412558042862a467	not-for-merge	'refs/pull/46/head' of https://github.com/csukuangfj/onnxruntime-libs
+c39f692c32f76d649123b9216d8718848fe2baf8	not-for-merge	'refs/pull/49/head' of https://github.com/csukuangfj/onnxruntime-libs
+bb24f9cf6a4bc314cd3e85bc87f4d665b733c6a0	not-for-merge	'refs/pull/5/head' of https://github.com/csukuangfj/onnxruntime-libs
+08fcd0caab16d3e387049623e4cdf41fc7320cb4	not-for-merge	'refs/pull/50/head' of https://github.com/csukuangfj/onnxruntime-libs
+0739c2cbed83de241706a05d52f7ff432dbf3f8f	not-for-merge	'refs/pull/52/head' of https://github.com/csukuangfj/onnxruntime-libs
+c9d9e83d831cddd6ce3bd86969f6ac81dcdaaff4	not-for-merge	'refs/pull/53/head' of https://github.com/csukuangfj/onnxruntime-libs
+62579b777de0181faf3e398c4c3a70a8447f3191	not-for-merge	'refs/pull/57/head' of https://github.com/csukuangfj/onnxruntime-libs
+28f57b67ab63f1b23ac79f97e24ce234ea92d623	not-for-merge	'refs/pull/58/head' of https://github.com/csukuangfj/onnxruntime-libs
+f6bce90b21e70df5b7f649fbc2aae1dbf81a0cbd	not-for-merge	'refs/pull/59/head' of https://github.com/csukuangfj/onnxruntime-libs
+496189af00f3bd269c117f6abc3151c15a815195	not-for-merge	'refs/pull/6/head' of https://github.com/csukuangfj/onnxruntime-libs
+698c75374ac11cf782fc6fad7f20ce2a7f82bb05	not-for-merge	'refs/pull/60/head' of https://github.com/csukuangfj/onnxruntime-libs
+c60f94f4a2e871683a85e62e5b8f2005ac1e8fd1	not-for-merge	'refs/pull/61/head' of https://github.com/csukuangfj/onnxruntime-libs
+f2534bd4d1b087356e857c87d51abdbbbc36d374	not-for-merge	'refs/pull/63/head' of https://github.com/csukuangfj/onnxruntime-libs
+9573dc4a9afbff6a655720853f674d15639cdeab	not-for-merge	'refs/pull/64/head' of https://github.com/csukuangfj/onnxruntime-libs
+0bc36996aa3b80b98ba9d657b4432db20f559a8e	not-for-merge	'refs/pull/66/head' of https://github.com/csukuangfj/onnxruntime-libs
+fb4d9548a7b266252051055ccf5d2108196d257b	not-for-merge	'refs/pull/67/head' of https://github.com/csukuangfj/onnxruntime-libs
+dfca6a74cde83d8273268396039068c1142b271b	not-for-merge	'refs/pull/68/head' of https://github.com/csukuangfj/onnxruntime-libs
+41a25e12339f7a66f90828170bc678d796a24153	not-for-merge	'refs/pull/69/head' of https://github.com/csukuangfj/onnxruntime-libs
+4226174c0a77f09753586843077926229c06f846	not-for-merge	'refs/pull/7/head' of https://github.com/csukuangfj/onnxruntime-libs
+950581ab329d3c811ed517e4c03cfe633f516e93	not-for-merge	'refs/pull/8/head' of https://github.com/csukuangfj/onnxruntime-libs
+1fbef5f2a1b5c2691fe9411243f3a8afe9a0b169	not-for-merge	tag '1.27.1' of https://github.com/csukuangfj/onnxruntime-libs
+5cc3d2e84d9eade2562cf29a93fa3a520a75ca57	not-for-merge	tag '1.28.1' of https://github.com/csukuangfj/onnxruntime-libs
+8ebc5ebf92190903c274a7621ba4c96a732335ec	not-for-merge	tag '1.28.2' of https://github.com/csukuangfj/onnxruntime-libs
+09ac2e282fa1b2fb8afa108ff75ea884009c91d8	not-for-merge	tag 'v1.11.0' of https://github.com/csukuangfj/onnxruntime-libs
+4df77010bca5247565864b0017f4eb6c60e662cf	not-for-merge	tag 'v1.12.0' of https://github.com/csukuangfj/onnxruntime-libs
+4df77010bca5247565864b0017f4eb6c60e662cf	not-for-merge	tag 'v1.12.1' of https://github.com/csukuangfj/onnxruntime-libs
+c4c95a57383020d03af7ed7ff8013d91a3ebeb2a	not-for-merge	tag 'v1.14.0' of https://github.com/csukuangfj/onnxruntime-libs
+067e50a187992178764cf66faa38b79bdb92c71b	not-for-merge	tag 'v1.14.1' of https://github.com/csukuangfj/onnxruntime-libs
+c4c95a57383020d03af7ed7ff8013d91a3ebeb2a	not-for-merge	tag 'v1.15.0' of https://github.com/csukuangfj/onnxruntime-libs
+c4c95a57383020d03af7ed7ff8013d91a3ebeb2a	not-for-merge	tag 'v1.15.1' of https://github.com/csukuangfj/onnxruntime-libs
+e1772397ddc3aee1e88194ee7dc52c1d584ece1e	not-for-merge	tag 'v1.16.0' of https://github.com/csukuangfj/onnxruntime-libs
+e1772397ddc3aee1e88194ee7dc52c1d584ece1e	not-for-merge	tag 'v1.16.1' of https://github.com/csukuangfj/onnxruntime-libs
+e1772397ddc3aee1e88194ee7dc52c1d584ece1e	not-for-merge	tag 'v1.16.2' of https://github.com/csukuangfj/onnxruntime-libs
+e1772397ddc3aee1e88194ee7dc52c1d584ece1e	not-for-merge	tag 'v1.16.3' of https://github.com/csukuangfj/onnxruntime-libs
+c467b02ed88af9ab61b741db99919586a409b764	not-for-merge	tag 'v1.17.0' of https://github.com/csukuangfj/onnxruntime-libs
+067e50a187992178764cf66faa38b79bdb92c71b	not-for-merge	tag 'v1.17.1' of https://github.com/csukuangfj/onnxruntime-libs
+2c57288fe1e30e715d853ac365b974323d54b52d	not-for-merge	tag 'v1.17.3' of https://github.com/csukuangfj/onnxruntime-libs
+067e50a187992178764cf66faa38b79bdb92c71b	not-for-merge	tag 'v1.18.0' of https://github.com/csukuangfj/onnxruntime-libs
+b88e7c2b8d4098e6344c1bab247b2c228a8d8a49	not-for-merge	tag 'v1.18.1' of https://github.com/csukuangfj/onnxruntime-libs
+b88e7c2b8d4098e6344c1bab247b2c228a8d8a49	not-for-merge	tag 'v1.19.0' of https://github.com/csukuangfj/onnxruntime-libs
+7ac082a25a7208d37e8ea067f6c46e70eebff567	not-for-merge	tag 'v1.19.2' of https://github.com/csukuangfj/onnxruntime-libs
+09ac2e282fa1b2fb8afa108ff75ea884009c91d8	not-for-merge	tag 'v1.20.0' of https://github.com/csukuangfj/onnxruntime-libs
+8ebe9a3191b85543219f78f25fadd8d0cf8ac55c	not-for-merge	tag 'v1.20.1' of https://github.com/csukuangfj/onnxruntime-libs
+c4c95a57383020d03af7ed7ff8013d91a3ebeb2a	not-for-merge	tag 'v1.20.2' of https://github.com/csukuangfj/onnxruntime-libs
+e5808d78bbdc545538aa1c13beac20a75111fc37	not-for-merge	tag 'v1.21.0' of https://github.com/csukuangfj/onnxruntime-libs
+e5808d78bbdc545538aa1c13beac20a75111fc37	not-for-merge	tag 'v1.21.1' of https://github.com/csukuangfj/onnxruntime-libs
+d03c3bd8c914a4dbc84bb0af9bb942b8a274b0f6	not-for-merge	tag 'v1.22.0' of https://github.com/csukuangfj/onnxruntime-libs
+65302624ab72bf3a47df0036d8a4520963874a12	not-for-merge	tag 'v1.22.1' of https://github.com/csukuangfj/onnxruntime-libs
+65302624ab72bf3a47df0036d8a4520963874a12	not-for-merge	tag 'v1.22.2' of https://github.com/csukuangfj/onnxruntime-libs
+4df77010bca5247565864b0017f4eb6c60e662cf	not-for-merge	tag 'v1.23.1' of https://github.com/csukuangfj/onnxruntime-libs
+4df77010bca5247565864b0017f4eb6c60e662cf	not-for-merge	tag 'v1.23.2' of https://github.com/csukuangfj/onnxruntime-libs
+10958aa3eca271d2d83d17f87e14b98fec4b6d22	not-for-merge	tag 'v1.24.2' of https://github.com/csukuangfj/onnxruntime-libs
+10958aa3eca271d2d83d17f87e14b98fec4b6d22	not-for-merge	tag 'v1.24.3' of https://github.com/csukuangfj/onnxruntime-libs
+10958aa3eca271d2d83d17f87e14b98fec4b6d22	not-for-merge	tag 'v1.24.4' of https://github.com/csukuangfj/onnxruntime-libs
+10958aa3eca271d2d83d17f87e14b98fec4b6d22	not-for-merge	tag 'v1.25.0' of https://github.com/csukuangfj/onnxruntime-libs
+10958aa3eca271d2d83d17f87e14b98fec4b6d22	not-for-merge	tag 'v1.25.1' of https://github.com/csukuangfj/onnxruntime-libs
+10958aa3eca271d2d83d17f87e14b98fec4b6d22	not-for-merge	tag 'v1.26.0' of https://github.com/csukuangfj/onnxruntime-libs
+05ffc5a560d4e74cf6a80e86dfc5800a1474cce1	not-for-merge	tag 'v1.27.0' of https://github.com/csukuangfj/onnxruntime-libs
+4d863cd7e8ec81403e2900499e3804d68418a96c	not-for-merge	tag 'v1.27.1' of https://github.com/csukuangfj/onnxruntime-libs
+1fbef5f2a1b5c2691fe9411243f3a8afe9a0b169	not-for-merge	tag 'v1.28.0' of https://github.com/csukuangfj/onnxruntime-libs
+0b7a5932e2c94d4b2a90f6cebcc82d1d8e8b2f39	not-for-merge	tag 'v1.28.1' of https://github.com/csukuangfj/onnxruntime-libs
+5cc3d2e84d9eade2562cf29a93fa3a520a75ca57	not-for-merge	tag 'v1.28.2' of https://github.com/csukuangfj/onnxruntime-libs
+0b7a5932e2c94d4b2a90f6cebcc82d1d8e8b2f39	not-for-merge	tag 'v1.29.0' of https://github.com/csukuangfj/onnxruntime-libs
+c601c26c1a868101f77f70e8e9bb4f6e6a635eac	not-for-merge	tag 'v1.29.1' of https://github.com/csukuangfj/onnxruntime-libs
+8ebc5ebf92190903c274a7621ba4c96a732335ec	not-for-merge	tag 'v1.30.0' of https://github.com/csukuangfj/onnxruntime-libs
+bae1313acef164c37e124e2cbbdcad4d01a712db	not-for-merge	tag 'v1.31.0' of https://github.com/csukuangfj/onnxruntime-libs

@@ -1,0 +1,16 @@
+{
+  "" : {
+    "const-values" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/sherpa-onnx.build/Release-iphoneos/SherpaOnnx.build/Objects-normal/arm64/SherpaOnnx-primary.swiftconstvalues",
+    "dependencies" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/sherpa-onnx.build/Release-iphoneos/SherpaOnnx.build/Objects-normal/arm64/SherpaOnnx-primary.d",
+    "diagnostics" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/sherpa-onnx.build/Release-iphoneos/SherpaOnnx.build/Objects-normal/arm64/SherpaOnnx-primary.dia",
+    "emit-module-dependencies" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/sherpa-onnx.build/Release-iphoneos/SherpaOnnx.build/Objects-normal/arm64/SherpaOnnx-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/sherpa-onnx.build/Release-iphoneos/SherpaOnnx.build/Objects-normal/arm64/SherpaOnnx-primary-emit-module.dia",
+    "pch" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/sherpa-onnx.build/Release-iphoneos/SherpaOnnx.build/Objects-normal/arm64/SherpaOnnx-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/sherpa-onnx.build/Release-iphoneos/SherpaOnnx.build/Objects-normal/arm64/SherpaOnnx-primary.swiftdeps"
+  },
+  "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/SourcePackages/checkouts/sherpa-onnx/swift-api-examples/SherpaOnnx.swift" : {
+    "index-unit-output-path" : "/sherpa-onnx.build/Release-iphoneos/SherpaOnnx.build/Objects-normal/arm64/SherpaOnnx.o",
+    "llvm-bc" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/sherpa-onnx.build/Release-iphoneos/SherpaOnnx.build/Objects-normal/arm64/SherpaOnnx.bc",
+    "object" : "/Users/runner/work/zaixianyuedu/zaixianyuedu/ios/App/build/Build/Intermediates.noindex/sherpa-onnx.build/Release-iphoneos/SherpaOnnx.build/Objects-normal/arm64/SherpaOnnx.o"
+  }
+}

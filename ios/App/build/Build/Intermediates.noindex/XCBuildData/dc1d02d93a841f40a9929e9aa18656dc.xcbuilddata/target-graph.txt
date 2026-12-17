@@ -1,0 +1,18 @@
+Target dependency graph (7 targets)
+Target 'App' in project 'App'
+➜ Implicit dependency on target 'Pods-App' in project 'Pods' via file 'Pods_App.framework' in build phase 'Link Binary'
+➜ Implicit dependency on target 'Capacitor' in project 'Pods' via options '-framework Capacitor' in build setting 'OTHER_LDFLAGS'
+➜ Implicit dependency on target 'CapacitorCordova' in project 'Pods' via options '-framework Cordova' in build setting 'OTHER_LDFLAGS'
+➜ Explicit dependency on target 'sherpa-onnx' in project 'sherpa-onnx'
+Target 'sherpa-onnx' in project 'sherpa-onnx'
+➜ Explicit dependency on target 'SherpaOnnx' in project 'sherpa-onnx'
+➜ Explicit dependency on target 'onnxruntime-ios' in project 'onnxruntime-libs'
+Target 'SherpaOnnx' in project 'sherpa-onnx'
+➜ Explicit dependency on target 'onnxruntime-ios' in project 'onnxruntime-libs'
+Target 'onnxruntime-ios' in project 'onnxruntime-libs' (no dependencies)
+Target 'Pods-App' in project 'Pods'
+➜ Explicit dependency on target 'Capacitor' in project 'Pods'
+➜ Explicit dependency on target 'CapacitorCordova' in project 'Pods'
+Target 'Capacitor' in project 'Pods'
+➜ Explicit dependency on target 'CapacitorCordova' in project 'Pods'
+Target 'CapacitorCordova' in project 'Pods' (no dependencies)
