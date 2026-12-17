@@ -427,6 +427,14 @@ button { cursor: pointer; }
 /* 硬裁剪：正文容器高度封顶，多行/长段/超大字号都无法溢出到页码栏 */
 .article {
   word-break: break-word;
+  /* 中文断行约束：句读不得出现在行首（，。！？、）》」』等），避免标点孤立行首的怪异感。
+     WKWebView 与 Android WebView 均支持 line-break:strict。 */
+  line-break: strict;
+  /* 标点挤压：中文行尾标点占用半角，消除行末空隙忽大忽小。
+     halt（横向假名/中文标点挤压）由 @font-face 字体特性提供，缺失时浏览器自动忽略。 */
+  font-feature-settings: 'halt' 1;
+  /* CSS Text 4 标点修剪：Chrome 123+ / Safari 17.4+ 生效，不支持则回退到 halt。 */
+  text-spacing-trim: space-all;
   max-height: 100%;
   overflow: hidden;
   /* iOS WKWebView 长按正文弹出的「拷贝/查询/翻译」是原生菜单，JS 无法拦截。
@@ -435,9 +443,9 @@ button { cursor: pointer; }
   user-select: none;
   -webkit-touch-callout: none;
   touch-callout: none;
-  /* 爱阅记「常规」版式：标题居中加粗、正文两端对齐、段首缩进两字、段距 0.62em */
-  text-align: justify;
-  text-justify: inter-ideograph;
+  /* 正文对齐：默认左对齐（字距均匀、末行不被拉散）；两端对齐改为可选开关，
+     由 --reader-text-align 注入。text-justify 仅在 justify 时由浏览器启用。 */
+  text-align: var(--reader-text-align, left);
 }
 /* 听书高亮：当前朗读段落底部加深色块，随朗读进度逐段移动 */
 .article p.tts-active {
@@ -452,10 +460,18 @@ button { cursor: pointer; }
   box-shadow: 0 0 0 1px rgba(214, 132, 0, .45);
 }
 .article p {
-  margin: 0 0 var(--reader-para-gap, .62em); text-indent: 2em;
-  text-align: justify; text-justify: inter-ideograph;
+  /* 段距用 em 随字号联动：字号调大时段距同比放大，避免固定 px 在大字号下显得拥挤。 */
+  margin: 0 0 var(--reader-para-gap, .62em);
+  /* 首行缩进可切换 0/1/2 字，默认 2em。 */
+  text-indent: var(--reader-indent, 2em);
+  text-align: var(--reader-text-align, left);
   letter-spacing: var(--reader-letter, 0);
+  /* 中英/中数混排自动加约 1/4 em 空隙：纯渲染层，不改 DOM 文本，
+     因此不影响笔记定位、逐字选区索引与 TTS 取文。Chrome 125+/Safari 17.4+ 生效，不支持则安全忽略。 */
+  text-autospace: normal;
 }
+/* 超长段落被拆成多块时，除第一块外的续段取消首行缩进——视觉上仍是一个自然段。 */
+.article p.p-continuation { text-indent: 0 !important; }
 /* 自定义逐字选区：index 与选区高亮由 App 自绘，不触发 iOS 原生手柄与菜单 */
 .article .sel-char { background: transparent; position: relative; }
 .article .sel-char.sel-active {
@@ -605,6 +621,11 @@ button { cursor: pointer; }
 .layout-switch i { position: absolute; width: 18px; height: 18px; border-radius: 50%; background: #fff; top: 2px; left: 2px; transition: left .18s ease; }
 .layout-switch.on { background: #3b9cff; }
 .layout-switch.on i { left: 18px; }
+/* 首行缩进分段按钮：无 / 1字 / 2字 */
+.indent-seg { display: flex; gap: 4px; margin-left: auto; }
+.indent-seg button { border: 1px solid rgba(255,255,255,.22); background: transparent; color: inherit; border-radius: 12px; padding: 4px 10px; font-size: 11px; }
+.indent-seg button.on { background: #3b9cff; color: #12212c; border-color: #3b9cff; }
+.layout-panel .set-line small { opacity: .55; font-size: 10px; margin-left: 4px; }
 .layout-slider input[type=range] { flex: 1; min-width: 60px; accent-color: #3b9cff; }
 .layout-slider b { min-width: 26px; font-size: 11px; }
 .layout-actions { display: flex; gap: 10px; margin-top: 14px; }

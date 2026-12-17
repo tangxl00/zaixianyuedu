@@ -22,6 +22,10 @@ interface LocalChapter extends Chapter {
   content?: string
 }
 
+// 章节标题识别：除「第X章/回/卷/部」外，补充 楔子/序章/番外/尾声/纯数字编号。
+// 供本地书籍章节切分与正文标题样式共用，避免两处正则不一致。
+const CHAPTER_TITLE_RE = /^(?:第[零一二三四五六七八九十百千万两\d]+[章节回卷部][^。]{0,40}|楔子|序章|序[幕]|番外(?:篇)?[一二三四五六七八九十\d]*|尾声|终章|后记|前言|引子|\d+[.、．])/
+
 function parseLocalChapters(text: string, base: string): LocalChapter[] {
   const lines = text.replace(/\r/g, '').split('\n')
   const chapters: LocalChapter[] = []
@@ -33,10 +37,10 @@ function parseLocalChapters(text: string, base: string): LocalChapter[] {
     buf = []
   }
   for (const line of lines) {
-    const m = line.trim().match(/^(第[零一二三四五六七八九十百千万两\d]+[章节回卷部][^。]{0,40})$/)
+    const m = line.trim().match(CHAPTER_TITLE_RE)
     if (m) {
       flush()
-      title = m[1]
+      title = m[0]
     } else {
       buf.push(line)
     }
@@ -85,8 +89,8 @@ const THEMES: { key: ThemeName; label: string; bg: string; fg: string; sub: stri
 interface LayoutPreset { name: string; fontSize: number; lineHeight: number; paraGap: number; titleSize: number; letterSpacing: number; padTop: number }
 const LAYOUT_PRESETS: LayoutPreset[] = [
   { name: '超大', fontSize: 26, lineHeight: 1.75, paraGap: 14, titleSize: 30, letterSpacing: 1.2, padTop: 12 },
-  { name: '常规', fontSize: 18, lineHeight: 1.8, paraGap: 12, titleSize: 24, letterSpacing: 0.2, padTop: 10 },
-  { name: '简洁', fontSize: 16, lineHeight: 1.7, paraGap: 10, titleSize: 20, letterSpacing: 0.2, padTop: 8 },
+  { name: '常规', fontSize: 18, lineHeight: 1.7, paraGap: 12, titleSize: 24, letterSpacing: 0, padTop: 10 },
+  { name: '简洁', fontSize: 16, lineHeight: 1.7, paraGap: 10, titleSize: 20, letterSpacing: 0, padTop: 8 },
   { name: '超紧凑', fontSize: 14, lineHeight: 1.5, paraGap: 3, titleSize: 16, letterSpacing: 0, padTop: 4 },
   { name: '竖排', fontSize: 17, lineHeight: 1.8, paraGap: 18, titleSize: 22, letterSpacing: -2, padTop: 10 },
   { name: '无', fontSize: 15, lineHeight: 1.6, paraGap: 6, titleSize: 15, letterSpacing: 0, padTop: 6 }
@@ -130,15 +134,28 @@ function splitOversized(raw: string, box: HTMLElement, limit: number): string[] 
   const text = el.textContent || ''
   const sentences = text.match(/[^。！？!?；;\n]+[。！？!?；;]?/g) || [text]
   let buf = ''
+  // 保留原段落的 class（如 chapter-title），续段统一加 p-continuation 取消首行缩进，
+  // 避免同一自然段被拆成多块后每块都缩进两字、看起来像换了几个说话人。
+  const cls = (el.className || '').trim()
+  const attr = cls ? ' class="' + cls + '"' : ''
+  const contAttr = cls ? ' class="' + cls + ' p-continuation"' : ' class="p-continuation"'
+  let first = true
   const parts: string[] = []
   const pushChunk = (chunk: string) => {
     if (!chunk) return
+    const open = first ? '<p' + attr + '>' : '<p' + contAttr + '>'
+    first = false
     // 单句仍超高时按字符硬切，确保任何块都不越出内容区（正文不越界红线）。
     box.innerHTML = '<p>' + chunk + '</p>'
-    if (box.scrollHeight <= limit) { parts.push('<p>' + chunk + '</p>'); return }
+    if (box.scrollHeight <= limit) { parts.push(open + chunk + '</p>'); return }
     const chars = Array.from(chunk)
     const per = Math.max(1, Math.floor(chars.length / (Math.ceil(box.scrollHeight / limit) + 1)))
-    for (let i = 0; i < chars.length; i += per) parts.push('<p>' + chars.slice(i, i + per).join('') + '</p>')
+    // 硬切出的每一块都视作续段（取消缩进）；仅当此前尚无任何块时第一块保留原缩进。
+    let subFirst = parts.length === 0
+    for (let i = 0; i < chars.length; i += per) {
+      parts.push('<p' + (subFirst ? attr : contAttr) + '>' + chars.slice(i, i + per).join('') + '</p>')
+      subFirst = false
+    }
   }
   for (const s of sentences) {
     box.innerHTML = '<p>' + buf + s + '</p>'
@@ -398,7 +415,7 @@ export default function Reader() {
     const doc = new DOMParser().parseFromString(highlightedContent, 'text/html')
     const rawBlocks: string[] = []
     Array.from(doc.body.children).forEach((el, i) => {
-      const isTitle = /^第[0-9零一二三四五六七八九十百千万两]+[章节回卷部]/.test((el.textContent || '').trim())
+      const isTitle = CHAPTER_TITLE_RE.test((el.textContent || '').trim())
       if (isTitle) {
         // 爱阅记「首页显示标题」关闭时，去掉本章第一个标题段。
         if (!settings.showTitle && i === 0) return
@@ -436,7 +453,7 @@ export default function Reader() {
     } else {
       setPage(p => Math.min(p, result.length - 1))
     }
-  }, [highlightedContent, viewport.h, viewport.w, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, bookUrl, idx])
+  }, [highlightedContent, viewport.h, viewport.w, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing, bookUrl, idx])
 
   // 上下滑动(连续)：把下一章正文拼到当前章后面，滚动到底即可连续阅读。
   const [continuousHtml, setContinuousHtml] = useState('')
@@ -1472,7 +1489,10 @@ export default function Reader() {
   // 保证改字号/段距/字间距/上边距后测量与渲染仍完全同构（正文不越界红线）。
   const readerVars = {
     '--reader-pad-top': `calc(${36 + settings.padTop}px + ${settings.showStatusBar ? 'var(--safe-top)' : '0px'})`,
-    '--reader-para-gap': settings.paraGap + 'px',
+    // 段距按字号折算为 em：设定值以 18px 基准字号定义，字号变化时同比缩放。
+    '--reader-para-gap': (settings.paraGap / 18) + 'em',
+    '--reader-indent': (settings.firstLineIndent ?? 2) + 'em',
+    '--reader-text-align': settings.textAlign || 'left',
     '--reader-letter': settings.letterSpacing + 'px',
     '--reader-title-size': settings.titleSize + 'px',
     '--reader-title-weight': String(settings.titleBold >= 1.5 ? 700 : settings.titleBold >= 0.5 ? 600 : 400),
@@ -1993,6 +2013,18 @@ export default function Reader() {
                   <span>状态栏常显</span>
                   <button className={'layout-switch' + (settings.showStatusBar ? ' on' : '')} onClick={() => patch({ showStatusBar: !settings.showStatusBar })}><i /></button>
                 </div>
+                <div className="set-line">
+                  <span>两端对齐 <small>默认左对齐，字距更均匀</small></span>
+                  <button className={'layout-switch' + ((settings.textAlign || 'left') === 'justify' ? ' on' : '')} onClick={() => patch({ textAlign: (settings.textAlign || 'left') === 'justify' ? 'left' : 'justify' })}><i /></button>
+                </div>
+                <div className="set-line">
+                  <span>首行缩进</span>
+                  <div className="indent-seg">
+                    {[0, 1, 2].map(n => (
+                      <button key={n} className={(settings.firstLineIndent ?? 2) === n ? 'on' : ''} onClick={() => patch({ firstLineIndent: n })}>{n === 0 ? '无' : n + '字'}</button>
+                    ))}
+                  </div>
+                </div>
               </div>
               <div className="layout-group">大标题 <small>每章第一页最前面显示的标题</small></div>
               <div className="layout-card">
@@ -2024,7 +2056,8 @@ export default function Reader() {
                   titleSize: defaultSettings.titleSize, titleBold: defaultSettings.titleBold,
                   letterSpacing: defaultSettings.letterSpacing, padTop: defaultSettings.padTop,
                   paraGap: defaultSettings.paraGap, showTitle: defaultSettings.showTitle,
-                  showStatusBar: defaultSettings.showStatusBar
+                  showStatusBar: defaultSettings.showStatusBar,
+                  textAlign: defaultSettings.textAlign, firstLineIndent: defaultSettings.firstLineIndent
                 })}>还原</button>
                 <button className="btn primary" onClick={() => setPanel('none')}>完成</button>
               </div>

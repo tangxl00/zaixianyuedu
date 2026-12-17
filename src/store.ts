@@ -68,6 +68,8 @@ export interface Settings {
   letterSpacing: number    // 正文字间距（px）
   padTop: number           // 正文上边距（px，叠加在状态栏避让之上）
   paraGap: number          // 正文段间距（px）
+  textAlign: 'left' | 'justify'  // 正文对齐：左对齐（默认，字距均匀）/ 两端对齐（可选）
+  firstLineIndent: number  // 首行缩进字数：0 / 1 / 2
   showTitle: boolean       // 首页显示章节标题
   showStatusBar: boolean   // 状态栏常显（保留顶部安全区）
   // 爱阅记 6 套阅读布局预设：超大/常规/简洁/超紧凑/竖排/无
@@ -99,6 +101,8 @@ export const defaultSettings: Settings = {
   letterSpacing: 0,
   padTop: 10,
   paraGap: 20,
+  textAlign: 'left',
+  firstLineIndent: 2,
   showTitle: true,
   showStatusBar: true,
   layoutPreset: '常规',
