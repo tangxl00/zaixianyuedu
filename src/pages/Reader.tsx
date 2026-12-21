@@ -374,6 +374,8 @@ export default function Reader() {
     if (toastTimer.current) window.clearTimeout(toastTimer.current)
   }, [])
   const [viewport, setViewport] = useState({ w: 0, h: 0 })
+  // 字体就绪计数器：内置字体异步加载会改变段落折行与高度，必须作为分页依赖强制重排。
+  const [fontEpoch, setFontEpoch] = useState(0)
   const viewportRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
   const tocRef = useRef<HTMLDivElement>(null)
@@ -522,14 +524,22 @@ export default function Reader() {
       setViewport({ w: measureEl.clientWidth, h: innerH })
     }
     measure()
-    // 内置思源字体异步加载完成后会改变行高与折行，必须重新测量，
-    // 否则首次按回退字体分页，字体就绪后末行增多即被 overflow:hidden 裁切。
+    // 内置思源字体异步加载完成后会改变行高与折行，必须重新测量并重排。
+    // 关键：字体加载同时改变 article.scrollHeight（折行），viewport.h 不变，
+    // 若只 setViewport（数值相同）分页 effect 不会重跑，末行就被 overflow:hidden 裁切。
+    // 故字体就绪后额外递增 fontEpoch，强制分页 effect 用已加载字体重新计算。
     let alive = true
     if (typeof document !== 'undefined' && (document as Document & { fonts?: FontFaceSet }).fonts) {
-      void (document as Document & { fonts: FontFaceSet }).fonts.ready.then(() => { if (alive) measure() })
+      void (document as Document & { fonts: FontFaceSet }).fonts.ready.then(() => {
+        if (alive) { measure(); setFontEpoch(e => e + 1) }
+      })
     }
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
     ro?.observe(vp)
+    // 观察测量容器自身：iOS 的 --safe-top/--safe-bottom 异步注入会改变 page-measure
+    // 的 padding（可用高度随之变化），但父容器 vp 尺寸不变，只观察 vp 捕获不到。
+    // 这正是「首次打开铺满、翻章回来留白」的根因——分页按不同可用高度算了两次。
+    ro?.observe(measureEl)
     window.addEventListener('resize', measure)
     return () => { alive = false; ro?.disconnect(); window.removeEventListener('resize', measure) }
   }, [])
@@ -609,7 +619,7 @@ export default function Reader() {
     } else {
       setPage(p => Math.min(p, result.length - 1))
     }
-  }, [highlightedContent, viewport.h, viewport.w, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing, bookUrl, idx])
+  }, [highlightedContent, viewport.h, viewport.w, fontEpoch, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing, bookUrl, idx])
 
   // 上下滑动(连续)：把下一章正文拼到当前章后面，滚动到底即可连续阅读。
   const [continuousHtml, setContinuousHtml] = useState('')
