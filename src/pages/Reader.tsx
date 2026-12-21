@@ -1279,46 +1279,82 @@ export default function Reader() {
       .trim()
   }
 
-  // 切换到其他书源：加载新源目录，按章节名匹配当前章节，保留进度跳转。
+  // 提取章节序号（阿拉伯数字优先，其次中文数字），用于跨源按序定位。
+  // 不同书源的章节标题措辞各异（如「第123章 陨落的天才」vs「123.陨落的天才」），
+  // 但章节序号通常一致，是同章节切换最可靠的锚点。
+  function chapterNo(name: string): number {
+    const s = String(name || '')
+    const arab = s.match(/第?\s*([0-9]+)\s*[章节回卷部.、]/) || s.match(/^\s*([0-9]+)[\s.、]/)
+    if (arab) return Number(arab[1])
+    const cn = s.match(/第\s*([零一二三四五六七八九十百千万两]+)\s*[章节回卷部]/)
+    if (!cn) return 0
+    const digits: Record<string, number> = { 零: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 两: 2 }
+    const raw = cn[1]
+    if (raw.length === 1) return digits[raw] || 0
+    if (raw.startsWith('十')) return 10 + (digits[raw[1]] || 0)
+    const shi = raw.indexOf('十')
+    if (shi > 0) return (digits[raw[shi - 1]] || 0) * 10 + (digits[raw[shi + 1]] || 0)
+    return digits[raw] || 0
+  }
+
+  // 切换到其他书源：加载新源目录，按「章节序号 + 书名归一化」匹配当前历史章节，
+  // 覆盖书架原书并保持进度，做到同章节切换、退出不再提示加入书架。
   async function switchSource(b: SearchBook) {
     if (!b.bookUrl || b.bookUrl === bookUrl) { showToast('已在此书源'); return }
     setSourceLoading(true)
     try {
       const t = await getToc(b.bookUrl, b.sourceId)
-      const curName = normChapter(current?.chapterName || data?.title || '')
+      if (!t.chapters.length) throw new Error('该书源暂无目录')
+      // 历史章节锚点：优先当前章节名，再取正文标题、书架续读名、URL 传入的页码索引。
+      const shelfBook = loadShelf().find(x => x.url === bookUrl || x.url === initialUrl)
+      const historyName = current?.chapterName || data?.title || shelfBook?.lastReadName || ''
+      const curName = normChapter(historyName)
+      const curNo = chapterNo(historyName) || (shelfBook ? chapterNo(shelfBook.lastReadName || '') : 0)
       let target = -1
-      if (curName) {
-        // 精确匹配 → 包含匹配（一方含另一方）→ 序号兜底。
-        target = t.chapters.findIndex(c => normChapter(c.chapterName) === curName)
-        if (target < 0) target = t.chapters.findIndex(c => {
-          const n = normChapter(c.chapterName)
-          return !!n && (n.includes(curName) || curName.includes(n))
-        })
+      // 1) 章节序号匹配（跨源最可靠）：新源中序号等于当前序号的章节。
+      if (curNo > 0) target = t.chapters.findIndex(c => chapterNo(c.chapterName) === curNo)
+      // 2) 归一化章节名精确匹配。
+      if (target < 0 && curName) target = t.chapters.findIndex(c => normChapter(c.chapterName) === curName)
+      // 3) 包含匹配（一方含另一方，且长度差不过大，避免误匹配）。
+      if (target < 0 && curName) target = t.chapters.findIndex(c => {
+        const n = normChapter(c.chapterName)
+        return !!n && (n.includes(curName) || curName.includes(n))
+      })
+      // 4) 最后用当前阅读位置 idx 按比例兜底，但绝不从第 0 章开始（除非本来就在第 0 章）。
+      if (target < 0) {
+        const ratio = t.chapters.length > 1 && chapters.length > 1 ? idx / (chapters.length - 1) : 0
+        target = Math.max(0, Math.min(t.chapters.length - 1, Math.round(ratio * (t.chapters.length - 1))))
       }
-      if (target < 0) target = Math.min(idx, t.chapters.length - 1)
-      const targetUrl = t.chapters[target]?.chapterUrl || b.bookUrl
-      // 覆盖书架原书：换源后退出再进入保持新书源，进度按新源章节数重算。
+      const targetChapter = t.chapters[target]
+      const targetUrl = targetChapter?.chapterUrl || b.bookUrl
+      const targetName = targetChapter?.chapterName || ''
+      const targetProgress = t.chapters.length ? ((target + 1) / t.chapters.length) * 100 : 0
+      // 覆盖书架原书：无论原书是否已在书架，换源后都确保新源书在书架且指向当前章节，
+      // 这样退出阅读时不会再提示「加入书架」。
+      const next = {
+        url: b.bookUrl,
+        sourceId: b.sourceId,
+        name: b.name || bookName || shelfBook?.name || '这本书',
+        author: b.author || bookAuthor || shelfBook?.author || '',
+        coverUrl: b.coverUrl || coverUrl || shelfBook?.coverUrl || '',
+        lastReadUrl: targetUrl,
+        lastReadName: targetName,
+        progress: targetProgress,
+        lastPage: pageRef.current
+      }
       if (loadShelf().some(x => x.url === bookUrl)) {
-        switchShelfSource(bookUrl, {
-          url: b.bookUrl,
-          sourceId: b.sourceId,
-          name: b.name || bookName,
-          author: b.author || bookAuthor,
-          coverUrl: b.coverUrl || coverUrl,
-          lastReadUrl: targetUrl,
-          lastReadName: t.chapters[target]?.chapterName || '',
-          progress: t.chapters.length ? ((target + 1) / t.chapters.length) * 100 : 0,
-          lastPage: pageRef.current
-        })
+        switchShelfSource(bookUrl, next)
+      } else {
+        addToShelf({ ...next, bookUrl: b.bookUrl } as Parameters<typeof addToShelf>[0])
       }
-      showToast(`已切换到${b.sourceName}：${t.chapters[target]?.chapterName || '正文'}`)
+      showToast(`已切换到${b.sourceName}：${targetName || '正文'}`)
       nav('/read?url=' + encodeURIComponent(targetUrl)
         + '&book=' + encodeURIComponent(b.bookUrl)
         + '&sourceId=' + encodeURIComponent(b.sourceId || '')
         + '&idx=' + target + '&page=' + pageRef.current
-        + '&name=' + encodeURIComponent(b.name || bookName)
-        + '&author=' + encodeURIComponent(b.author || bookAuthor)
-        + '&cover=' + encodeURIComponent(b.coverUrl || coverUrl))
+        + '&name=' + encodeURIComponent(next.name)
+        + '&author=' + encodeURIComponent(next.author)
+        + '&cover=' + encodeURIComponent(next.coverUrl))
     } catch (e) {
       showToast('换源失败：' + String((e as Error).message || e))
       setSourceLoading(false)

@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v2.0.8** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.0.8/zaixianyuedu-v2.0.8.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.0.8/zaixianyuedu-v2.0.8.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v2.0.9** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.0.9/zaixianyuedu-v2.0.9.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.0.9/zaixianyuedu-v2.0.9.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 ## 技术栈

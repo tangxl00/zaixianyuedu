@@ -181,10 +181,11 @@ function looksLikeHtml(text: string): boolean {
   return /<html|<body|<div|<ul|<li|<table|<article|<section/i.test(text)
 }
 
-// 单条请求超时：直连、中转同时发起竞速，谁先拿到有效 HTML 用谁。
-// 取消速读谷独立通道后，速读谷也走这条共享链路，3s 足以覆盖正常 RTT，
-// 慢站不再把正文卡在「加载正文…」。CapacitorHttp 的 timeout 与上层 withTimeout 双保险。
+// 直连快速失败：直连是"更快"的通道，给 3s 抢速度；超时即让中转兜底胜出。
+// 中转是"更稳"的通道：回源站实测 1.5–1.8s，真机移动网络叠加 Cap 层握手会更久，
+// 必须给足超时，否则直连/中转同时 3s 超时会导致三条路全灭、误报「连接失败」。
 const DIRECT_TIMEOUT_MS = 3000
+const RELAY_TIMEOUT_MS = 12000
 const DESKTOP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 
 function withTimeout<T>(task: Promise<T>, ms: number, label: string): Promise<T> {
@@ -233,36 +234,25 @@ function sourceCharset(source: RuleSet): string {
   return 'utf-8'
 }
 
-// 竞速：先拿到有效结果者胜，全部失败才拒绝（tsconfig target 低于 ES2021，不用 Promise.any）。
-function firstSuccess(tasks: Promise<string>[]): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    let pending = tasks.length
-    let lastError: unknown
-    if (!pending) return reject(new Error('无可用请求通道'))
-    tasks.forEach(task => {
-      task.then(
-        v => resolve(v),
-        e => { lastError = e; if (--pending === 0) reject(lastError) }
-      )
-    })
-  })
-}
-
-// 共享请求链路：直连（移动 UA）与中转同时竞速，先拿到有效 HTML 者胜；
-// 两条都失败时再用桌面 UA 直连兜底一次（弥补取消速读谷独立通道后丢失的双 UA 抗封能力）。
-// 每条请求都有 3s 超时，最坏 ~6s（竞速 3s + 兜底 3s），不再出现单条直连挂死几十秒。
+// 共享请求链路（v2.0.8.1 修正）：直连快速失败 → 中转宽松兜底 → 桌面 UA 直连兜底。
+// 顺序尝试而非竞速：竞速会让直连抢先返回一个"看起来像 HTML"的错误页/拦截页，
+// 解析后得到空白详情与空目录（用户反馈的「点书空白、章节没了」根因）。
+// 直连 3s 抢速度；中转 12s 保证真机慢网络下能回源成功；最后桌面 UA 再 3s 直连兜底。
 async function requestHtml(url: string, charset: string, source: RuleSet): Promise<string> {
   const referer = source.bookSourceUrl + '/'
-  const mobile = requestDirect(url, charset, referer)
-  const relay = withTimeout(requestViaRelay(url, charset), DIRECT_TIMEOUT_MS, 'relay')
+  // 1) 直连（移动 UA），3s 快速失败
   try {
-    return await firstSuccess([mobile, relay])
+    return await requestDirect(url, charset, referer)
+  } catch { /* 直连失败，转中转 */ }
+  // 2) 中转兜底，12s 宽松超时（真机慢网络也能拿到回源结果）
+  try {
+    return await withTimeout(requestViaRelay(url, charset), RELAY_TIMEOUT_MS, 'relay')
+  } catch { /* 中转失败，最后桌面 UA 兜底 */ }
+  // 3) 桌面 UA 直连兜底，弥补取消速读谷独立通道后丢失的双 UA 抗封能力
+  try {
+    return await withTimeout(requestDirect(url, charset, referer, DESKTOP_UA), DIRECT_TIMEOUT_MS, 'desktop')
   } catch {
-    try {
-      return await requestDirect(url, charset, referer, DESKTOP_UA)
-    } catch {
-      throw new Error('连接书源失败，请检查网络后重试')
-    }
+    throw new Error('连接书源失败，请检查网络后重试')
   }
 }
 
@@ -602,14 +592,19 @@ export async function getBook(url: string, sourceId?: string): Promise<BookInfo>
     return final
   }
   const cached = bookCache.get(full)
-  if (cached) return cached
+  if (cached && cached.name && cached.name.trim()) return cached
+  if (cached) bookCache.delete(full)
   const disk = diskGet<BookInfo>('book', full)
-  if (disk) { bookCache.set(full, disk); return disk }
+  if (disk && disk.name && disk.name.trim()) { bookCache.set(full, disk); return disk }
+  if (disk) dropDisk('book', full)
   const html = await requestHtml(full, sourceCharset(source), source)
   const info = parseBookInfo(html, source, full) as unknown as BookInfo
   const final = withCleanCover(applyTraditional(info, !!source.traditional)) as BookInfo
-  bookCache.set(full, final)
-  diskSet('book', full, final)
+  // 空详情（书名为空）绝不落盘，避免错误页解析结果被缓存成「空白书籍」且无法自愈。
+  if (final.name && final.name.trim()) {
+    bookCache.set(full, final)
+    diskSet('book', full, final)
+  }
   return final
 }
 
@@ -627,17 +622,23 @@ export async function getToc(url: string, sourceId?: string): Promise<{ chapters
     return result
   }
   const cached = tocCache.get(full)
-  if (cached) return cached
+  if (cached && cached.chapters.length > 0) return cached
+  if (cached) tocCache.delete(full)
   const disk = diskGet<{ chapters: Chapter[]; nextUrl: string }>('toc', full)
-  if (disk) { tocCache.set(full, disk); return disk }
+  if (disk && disk.chapters.length > 0) { tocCache.set(full, disk); return disk }
+  if (disk) dropDisk('toc', full)
   const html = await requestHtml(full, sourceCharset(source), source)
   const r = parseToc(html, source, full)
   const result = {
     chapters: r.chapters.map(c => applyTraditional(c as unknown as Chapter, !!source.traditional)) as Chapter[],
     nextUrl: r.nextUrl
   }
-  tocCache.set(full, result)
-  diskSet('toc', full, result)
+  // 空目录绝不落盘：解析到错误页/拦截页时 chapters 为空，若写入缓存会导致
+  // 后续每次打开都命中空目录且无法自愈（用户反馈的「章节信息没有了」）。
+  if (result.chapters.length > 0) {
+    tocCache.set(full, result)
+    diskSet('toc', full, result)
+  }
   return result
 }
 

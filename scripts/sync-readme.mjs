@@ -34,8 +34,9 @@ const versionLine =
 if (!/<!-- VERSION:BEGIN -->[\s\S]*?<!-- VERSION:END -->/.test(readme)) {
   throw new Error('README 缺少 VERSION 标记块，请先恢复 <!-- VERSION:BEGIN --> / <!-- VERSION:END -->')
 }
+// 兼容 CRLF：标记块换行可能是 \r\n，用 \r?\n 匹配，避免同步脚本静默失效。
 readme = readme.replace(
-  /(<!-- VERSION:BEGIN -->\n)[\s\S]*?(\n<!-- VERSION:END -->)/,
+  /(<!-- VERSION:BEGIN -->\r?\n)[\s\S]*?(\r?\n<!-- VERSION:END -->)/,
   (_, a, b) => a + versionLine + b
 )
 
