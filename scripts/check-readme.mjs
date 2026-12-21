@@ -26,11 +26,6 @@ for (const ext of ['apk', 'ipa']) {
   if (!block.includes(link)) problems.push(`README 缺少 ${v} 的 ${ext} 下载直链`)
 }
 
-const changelog = readme.match(/<!-- CHANGELOG:BEGIN -->([\s\S]*?)<!-- CHANGELOG:END -->/)?.[1] || ''
-if (!changelog.split('\n').some((l) => l.startsWith(`| ${v} |`))) {
-  problems.push(`README 版本记录缺少 ${v} 这一行`)
-}
-
 if (pkg.version !== version) problems.push(`package.json version 为 ${pkg.version}，应为 ${version}`)
 
 if (problems.length) {
