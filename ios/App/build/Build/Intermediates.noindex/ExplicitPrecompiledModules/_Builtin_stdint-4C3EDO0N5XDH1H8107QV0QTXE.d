@@ -1,0 +1,2 @@
+moduledependenciestarget: \
+  /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.5.sdk/usr/include/DarwinFoundation2.modulemap
