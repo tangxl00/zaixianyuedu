@@ -9,6 +9,7 @@ import {
 import { syncAppConfig, useAppConfig } from '../app-config'
 import { FEEDBACK_URL } from '../config'
 import { idbClearContent, idbContentStats } from '../content-idb'
+import { diagEnabled, loadPageDiag, pageDiagText, setDiagEnabled } from '../pagination-log'
 import {
   clearCache, clearReadHistory, loadNotes, loadReadHistory, loadReadStats,
   loadSettings, saveSettings, type ReadRecord
@@ -28,12 +29,19 @@ export default function Mine() {
   const [feedbackKind, setFeedbackKind] = useState('建议')
   const [feedbackSending, setFeedbackSending] = useState(false)
   const [feedbackMsg, setFeedbackMsg] = useState('')
+  const [diagOn, setDiagOn] = useState(false)
+  const [diagCount, setDiagCount] = useState(0)
   const autoUpdate = useUpdateState()
   const appConfig = useAppConfig()
   const nav = useNavigate()
 
   useEffect(() => { setRecords(loadReadHistory()) }, [])
   useEffect(() => { void idbContentStats().then(s => setContentCacheCount(s.count)) }, [])
+  useEffect(() => {
+    const on = diagEnabled()
+    setDiagOn(on)
+    if (on) setDiagCount(loadPageDiag().length)
+  }, [])
 
   // 启动自动检测的结果直接展开更新面板；用户手动关闭后再检测到同一版本不重复弹出。
   useEffect(() => {
@@ -96,7 +104,10 @@ export default function Mine() {
         resp = await fetch(FEEDBACK_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, kind: feedbackKind, version: APP_VERSION }),
+          body: JSON.stringify({
+            text, kind: feedbackKind, version: APP_VERSION,
+            diag: diagOn ? pageDiagText() : ''
+          }),
           signal: controller.signal
         })
       } finally {
@@ -196,6 +207,16 @@ export default function Mine() {
         <div className="group-title">帮助</div>
         <button className="mine-row" onClick={() => { setFeedbackOpen(v => !v); setFeedbackMsg('') }}>
           <span className="row-ico">✉</span><span>建议反馈</span><span className="row-count">{feedbackOpen ? '收起' : '想法和问题直达开发者'}</span><span className="row-arrow">›</span>
+        </button>
+        <button className="mine-row" onClick={() => {
+          const next = !diagOn
+          setDiagEnabled(next)
+          setDiagOn(next)
+          setDiagCount(next ? loadPageDiag().length : 0)
+        }}>
+          <span className="row-ico">⚙</span><span>分页诊断日志</span>
+          <span className="row-count">{diagOn ? (diagCount ? `已开启 · ${diagCount} 条` : '已开启 · 阅读后记录') : '已关闭'}</span>
+          <span className="row-arrow">›</span>
         </button>
         {feedbackOpen && (
           <div className="feedback-panel">

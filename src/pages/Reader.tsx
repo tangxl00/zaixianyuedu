@@ -17,6 +17,7 @@ import {
   switchShelfSource, updateNote, updateProgress,
   type FontName, type Note, type NoteColor, type PageMode, type Settings, type ThemeName
 } from '../store'
+import { pushPageDiag } from '../pagination-log'
 
 interface LocalChapter extends Chapter {
   content?: string
@@ -596,8 +597,15 @@ export default function Reader() {
       settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing,
       settings.padTop, settings.showStatusBar
     ].join('\u0001')
+    const writeDiag = (pages: string[], hit: 0 | 1, split: number, nosplit: number) => {
+      pushPageDiag({
+        t: Date.now(), ch: chapters[idx]?.chapterName || '', vh: viewport.h, w: viewport.w,
+        fe: fontEpoch, hit, pages: pages.length,
+        sizes: pages.map(p => (p.match(/<p[ >]/g) || []).length), split, nosplit
+      })
+    }
     const hit = pagesCacheRef.current.get(cacheKey)
-    if (hit) { applyPages(hit); return }
+    if (hit) { writeDiag(hit, 1, 0, 0); applyPages(hit); return }
     // 在测量容器里放一个与正文完全一致的 article，保证 p 的缩进/段距/首行样式一致。
     let box = measure.querySelector('article')
     if (!box) { measure.innerHTML = '<article class="article"></article>'; box = measure.firstElementChild as HTMLElement }
@@ -618,18 +626,22 @@ export default function Reader() {
     article.innerHTML = ''
     const result: string[] = []
     let currentParts: string[] = []
+    let diagSplit = 0
+    let diagNoSplit = 0
     for (const block of blocks) {
       article.insertAdjacentHTML('beforeend', block)
       if (article.scrollHeight > viewport.h && currentParts.length) {
         // 先把放不下的段落拆到当前页剩余空间，能填则填，消除页底大片空白。
         const split = fillRemaining(block, article, viewport.h)
         if (split) {
+          diagSplit++
           currentParts.push(split.head)
           result.push(currentParts.join(''))
           currentParts = [split.tail]
           article.innerHTML = ''
           article.insertAdjacentHTML('beforeend', split.tail)
         } else {
+          diagNoSplit++
           result.push(currentParts.join(''))
           currentParts = [block]
           article.innerHTML = ''
@@ -643,6 +655,12 @@ export default function Reader() {
     if (!result.length) result.push(highlightedContent)
     article.innerHTML = ''
     pagesCacheRef.current.set(cacheKey, result)
+    // 缓存上限：长时间连读会累积每章一份，限制 60 章防止内存无界增长。
+    if (pagesCacheRef.current.size > 60) {
+      const oldest = pagesCacheRef.current.keys().next().value
+      if (oldest !== undefined) pagesCacheRef.current.delete(oldest)
+    }
+    writeDiag(result, 0, diagSplit, diagNoSplit)
     applyPages(result)
   }, [highlightedContent, viewport.h, viewport.w, fontEpoch, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing, settings.padTop, settings.showStatusBar, bookUrl, idx])
 
