@@ -170,6 +170,78 @@ function splitOversized(raw: string, box: HTMLElement, limit: number): string[] 
   return parts.length ? parts : [raw]
 }
 
+// 把「放不进当前页剩余空间」的段落按行拆开：前段填满当前页，后段作为续段进下一页。
+// 旧逻辑把整段挪到下一页，导致当前页底部出现大片空白（用户反馈的「布局不稳」）。
+function locateTextPoint(el: HTMLElement, k: number): { node: Node; offset: number } {
+  const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  let remaining = k
+  let last: { node: Node; offset: number } = { node: el, offset: 0 }
+  let n: Node | null = walker.nextNode()
+  while (n) {
+    const len = (n.nodeValue || '').length
+    if (remaining <= len) return { node: n, offset: remaining }
+    remaining -= len
+    last = { node: n, offset: len }
+    n = walker.nextNode()
+  }
+  return last
+}
+
+// 用 Range 切片，保留 <mark> 笔记高亮等内联结构；head=[0,k)，tail=[k,total)。
+function sliceParagraph(el: HTMLElement, from: number, to: number): DocumentFragment {
+  const a = locateTextPoint(el, from)
+  const b = locateTextPoint(el, to)
+  const range = el.ownerDocument.createRange()
+  range.setStart(a.node, a.offset)
+  range.setEnd(b.node, b.offset)
+  return range.cloneContents()
+}
+
+function fillRemaining(block: string, article: HTMLElement, limit: number): { head: string; tail: string } | null {
+  const wrap = document.createElement('div')
+  wrap.innerHTML = block
+  const el = wrap.firstElementChild as HTMLElement | null
+  if (!el || el.tagName !== 'P' || el.classList.contains('chapter-title')) return null
+  const total = (el.textContent || '').length
+  if (total < 4) return null
+  // article 末尾是刚插入的完整段落；先摘掉，读完当前页已用高度再放探针。
+  const mounted = article.lastElementChild as HTMLElement | null
+  if (!mounted) return null
+  mounted.remove()
+  const base = article.scrollHeight
+  const room = limit - base
+  if (room < 24) return null // 不足一行，拆了反而出现半行空白
+
+  const build = (k: number, tail: boolean, probe: boolean) => {
+    const out = el.cloneNode(false) as HTMLElement
+    if (tail) {
+      const cls = (out.className || '').split(/\s+/).filter(Boolean)
+      if (!cls.includes('p-continuation')) cls.push('p-continuation')
+      out.className = cls.join(' ')
+    } else if (probe) {
+      // 拆分头的段距交给下一页承担，避免多算一段空白把可容纳的行挤掉。
+      out.style.marginBottom = '0'
+    }
+    out.appendChild(sliceParagraph(el, tail ? k : 0, tail ? total : k))
+    return out
+  }
+  // 二分找「完整容纳的最大字符数」。前缀高度是行数阶梯函数，收敛即最后一行边界。
+  let lo = 0
+  let hi = total
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    const probe = build(mid, false, true)
+    article.appendChild(probe)
+    const fits = article.scrollHeight - base <= room
+    probe.remove()
+    if (fits) lo = mid
+    else hi = mid - 1
+  }
+  const k = lo
+  if (k < 4 || k >= total) return null // 拆不出有效头段，退回整段挪页
+  return { head: build(k, false, true).outerHTML, tail: build(k, true, false).outerHTML }
+}
+
 export default function Reader() {
   const [params] = useSearchParams()
   const nav = useNavigate()
@@ -504,12 +576,23 @@ export default function Reader() {
     for (const block of blocks) {
       article.insertAdjacentHTML('beforeend', block)
       if (article.scrollHeight > viewport.h && currentParts.length) {
-        result.push(currentParts.join(''))
-        currentParts = []
-        article.innerHTML = ''
-        article.insertAdjacentHTML('beforeend', block)
+        // 先把放不下的段落拆到当前页剩余空间，能填则填，消除页底大片空白。
+        const split = fillRemaining(block, article, viewport.h)
+        if (split) {
+          currentParts.push(split.head)
+          result.push(currentParts.join(''))
+          currentParts = [split.tail]
+          article.innerHTML = ''
+          article.insertAdjacentHTML('beforeend', split.tail)
+        } else {
+          result.push(currentParts.join(''))
+          currentParts = [block]
+          article.innerHTML = ''
+          article.insertAdjacentHTML('beforeend', block)
+        }
+      } else {
+        currentParts.push(block)
       }
-      currentParts.push(block)
     }
     if (currentParts.length) result.push(currentParts.join(''))
     if (!result.length) result.push(highlightedContent)
