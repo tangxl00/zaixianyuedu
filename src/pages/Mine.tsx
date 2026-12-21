@@ -8,6 +8,7 @@ import {
 } from '../update'
 import { syncAppConfig, useAppConfig } from '../app-config'
 import { FEEDBACK_URL } from '../config'
+import { idbClearContent, idbContentStats } from '../content-idb'
 import {
   clearCache, clearReadHistory, loadNotes, loadReadHistory, loadReadStats,
   loadSettings, saveSettings, type ReadRecord
@@ -17,6 +18,7 @@ export default function Mine() {
   const [records, setRecords] = useState<ReadRecord[]>([])
   const [night, setNight] = useState(() => loadSettings().globalNight)
   const [cacheMsg, setCacheMsg] = useState('')
+  const [contentCacheCount, setContentCacheCount] = useState(0)
   const [checking, setChecking] = useState(false)
   const [updateInfo, setUpdateInfo] = useState<{ hasUpdate: boolean; release: ReleaseInfo } | null>(null)
   const [updateMsg, setUpdateMsg] = useState('')
@@ -31,6 +33,7 @@ export default function Mine() {
   const nav = useNavigate()
 
   useEffect(() => { setRecords(loadReadHistory()) }, [])
+  useEffect(() => { void idbContentStats().then(s => setContentCacheCount(s.count)) }, [])
 
   // 启动自动检测的结果直接展开更新面板；用户手动关闭后再检测到同一版本不重复弹出。
   useEffect(() => {
@@ -129,6 +132,13 @@ export default function Mine() {
     window.setTimeout(() => setCacheMsg(''), 2000)
   }
 
+  async function doClearContent() {
+    const n = await idbClearContent()
+    setContentCacheCount(0)
+    setCacheMsg('已清理 ' + n + ' 章正文')
+    window.setTimeout(() => setCacheMsg(''), 2000)
+  }
+
   return (
     <section className="page mine-page">
       <div className="mobile-head">
@@ -176,6 +186,9 @@ export default function Mine() {
         </button>
         <button className="mine-row" onClick={doClear}>
           <span className="row-ico">♲</span><span>清理缓存</span><span className="row-count">{cacheMsg || '搜索与阅读记录'}</span><span className="row-arrow">›</span>
+        </button>
+        <button className="mine-row" onClick={() => void doClearContent()}>
+          <span className="row-ico">▤</span><span>清理正文缓存</span><span className="row-count">{contentCacheCount + ' 章 · ≤50MB'}</span><span className="row-arrow">›</span>
         </button>
       </div>
 

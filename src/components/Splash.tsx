@@ -17,30 +17,28 @@ export default function Splash({ onDone }: Props) {
 
   useEffect(() => {
     let alive = true
-    // 预热：最近加入/阅读的一本书，拉目录与续读章正文到缓存。
+    // 预热：最近阅读的一本书，拉目录与续读章正文到缓存。
+    // 与 Splash 生命周期解耦——预热任务在开屏卸载后继续跑完，不因 3.5 秒退出被中断。
     void (async () => {
       try {
         const books = loadShelf().filter(b => !b.local && b.url)
         if (!books.length) return
-        const recent = [...books].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0)).slice(0, 2)
-        for (const b of recent) {
-          if (!alive) break
-          try {
-            const { chapters } = await getToc(b.url, b.sourceId)
-            if (!alive || !chapters.length) continue
-            const start = b.lastReadUrl
-              ? Math.max(0, chapters.findIndex(c => c.chapterUrl === b.lastReadUrl))
-              : 0
-            // 预热续读章及下一章正文，写进全局 contentCache。
-            for (const c of chapters.slice(start, start + 2)) {
-              if (!alive) break
-              if (!contentCache.has(c.chapterUrl)) {
-                await getContentChain(c.chapterUrl, 3, b.sourceId).catch(() => null)
-              }
-            }
-          } catch { /* 预热失败静默 */ }
+        // 按最近阅读时间排序；旧存档无 lastReadAt 时回退 addedAt。
+        const recent = [...books].sort((a, b) =>
+          (b.lastReadAt || b.addedAt || 0) - (a.lastReadAt || a.addedAt || 0)
+        )[0]
+        if (!recent) return
+        const { chapters } = await getToc(recent.url, recent.sourceId)
+        if (!chapters.length) return
+        const start = recent.lastReadUrl
+          ? Math.max(0, chapters.findIndex(c => c.chapterUrl === recent.lastReadUrl))
+          : 0
+        // 只预热续读这一章，避免多章串行请求拖慢首屏。
+        const c = chapters[start]
+        if (c && !contentCache.has(c.chapterUrl)) {
+          await getContentChain(c.chapterUrl, 3, recent.sourceId).catch(() => null)
         }
-      } catch { /* ignore */ }
+      } catch { /* 预热失败静默 */ }
     })()
 
     const exit = window.setTimeout(() => {

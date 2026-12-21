@@ -5,16 +5,13 @@ import {
 } from './booksource/engine'
 import { ALL_SOURCES, sourceForUrl, type BookSource } from './booksource/registry'
 import {
-  guardSearch, guardExplore, guardBookAndToc, guardToc, guardContent,
-  type GuardBook, type GuardChapter, type GuardContent
-} from './booksource/suduguu-guard'
-import {
   isQimao, isQimaoUrl, qimaoSearch, qimaoBookInfo, qimaoToc, qimaoContent,
   parseQimaoBookUrl
 } from './booksource/qimao-adapter'
 import { toSimplified } from './booksource/zh'
 import { loadSourceEnabled } from './store'
 import { relayProbeUrl, relayRawUrl } from './config'
+import { idbGetContent, idbSetContent } from './content-idb'
 
 export interface SearchBook {
   name: string
@@ -55,19 +52,6 @@ export interface ContentResult {
 
 const UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36'
 const isNative = Capacitor.isNativePlatform()
-
-// 速读谷红线隔离：命中内置 id 或站点域名即走专用通道，
-// 绕过通用规则引擎、自定义源注册与共享请求链路，后续任何改动均不影响它。
-const SUDUGUU_HOST = 'sudugu520.com'
-function isSuduguuUrl(url: string): boolean {
-  try { return new URL(url).hostname.endsWith(SUDUGUU_HOST) } catch { return false }
-}
-function isSuduguu(source: RuleSet): boolean {
-  return (source as RuleSet & { id?: string }).id === 'suduguu' || isSuduguuUrl(source.bookSourceUrl)
-}
-function guardBook(b: GuardBook): SearchBook {
-  return { ...b, sourceId: 'suduguu', sourceName: '速读谷', traditional: false }
-}
 
 // 七猫按域名短路到专用 API 适配器：它的规则依赖 @js:，通用引擎无法执行。
 function qimaoBook(b: { name: string; author: string; kind: string; wordCount: string; intro: string; coverUrl: string; bookUrl: string }, source: BookSource): SearchBook {
@@ -197,9 +181,11 @@ function looksLikeHtml(text: string): boolean {
   return /<html|<body|<div|<ul|<li|<table|<article|<section/i.test(text)
 }
 
-// 直连超时：慢站/被拦截站点不能把正文卡在「加载正文…」，超时即回退中转。
-// 用 AbortController 同时覆盖 CapacitorHttp（原生层仍可能继续，但上层已切换）与 WebView fetch。
-const DIRECT_TIMEOUT_MS = 5000
+// 单条请求超时：直连、中转同时发起竞速，谁先拿到有效 HTML 用谁。
+// 取消速读谷独立通道后，速读谷也走这条共享链路，3s 足以覆盖正常 RTT，
+// 慢站不再把正文卡在「加载正文…」。CapacitorHttp 的 timeout 与上层 withTimeout 双保险。
+const DIRECT_TIMEOUT_MS = 3000
+const DESKTOP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 
 function withTimeout<T>(task: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -211,11 +197,11 @@ function withTimeout<T>(task: Promise<T>, ms: number, label: string): Promise<T>
   })
 }
 
-async function requestDirect(url: string, charset: string, referer: string): Promise<string> {
+async function requestDirect(url: string, charset: string, referer: string, ua: string = UA): Promise<string> {
   if (isNative) {
     const resp = await withTimeout(CapacitorHttp.get({
       url,
-      headers: { 'User-Agent': UA, Referer: referer },
+      headers: { 'User-Agent': ua, Referer: referer },
       responseType: 'arraybuffer',
       timeout: DIRECT_TIMEOUT_MS
     } as Parameters<typeof CapacitorHttp.get>[0]), DIRECT_TIMEOUT_MS, 'direct')
@@ -247,14 +233,34 @@ function sourceCharset(source: RuleSet): string {
   return 'utf-8'
 }
 
+// 竞速：先拿到有效结果者胜，全部失败才拒绝（tsconfig target 低于 ES2021，不用 Promise.any）。
+function firstSuccess(tasks: Promise<string>[]): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    let pending = tasks.length
+    let lastError: unknown
+    if (!pending) return reject(new Error('无可用请求通道'))
+    tasks.forEach(task => {
+      task.then(
+        v => resolve(v),
+        e => { lastError = e; if (--pending === 0) reject(lastError) }
+      )
+    })
+  })
+}
+
+// 共享请求链路：直连（移动 UA）与中转同时竞速，先拿到有效 HTML 者胜；
+// 两条都失败时再用桌面 UA 直连兜底一次（弥补取消速读谷独立通道后丢失的双 UA 抗封能力）。
+// 每条请求都有 3s 超时，最坏 ~6s（竞速 3s + 兜底 3s），不再出现单条直连挂死几十秒。
 async function requestHtml(url: string, charset: string, source: RuleSet): Promise<string> {
   const referer = source.bookSourceUrl + '/'
+  const mobile = requestDirect(url, charset, referer)
+  const relay = withTimeout(requestViaRelay(url, charset), DIRECT_TIMEOUT_MS, 'relay')
   try {
-    return await requestDirect(url, charset, referer)
-  } catch (directError) {
+    return await firstSuccess([mobile, relay])
+  } catch {
     try {
-      return await requestViaRelay(url, charset)
-    } catch (relayError) {
+      return await requestDirect(url, charset, referer, DESKTOP_UA)
+    } catch {
       throw new Error('连接书源失败，请检查网络后重试')
     }
   }
@@ -400,10 +406,7 @@ function withCleanCover<T extends object>(obj: T): T {
 }
 
 // 单个书源的搜索：带超时与重试。
-// 速读谷是兜底红线，额外给两次重试与更宽松的超时，确保任何情况下都能返回结果。
 async function searchOneSource(source: BookSource, key: string): Promise<SearchBook[]> {
-  // 速读谷独立通道：不经过共享引擎与请求链路，空结果会自动换通道重试。
-  if (isSuduguu(source)) return (await guardSearch(key)).map(guardBook)
   // 七猫专用通道：按域名识别，绕过通用规则引擎与 HTML 抓取。
   if (isQimao(source)) return (await qimaoSearch(key)).map(b => qimaoBook(b, source))
   const isFallback = false
@@ -486,13 +489,6 @@ export async function explore(groupUrl: string, sourceId?: string, fresh = false
   // 指定书源时只从该书源加载分类；否则并发加载全部启用书源。
   const sources = sourceId ? ALL_SOURCES.filter(s => s.id === sourceId) : getEnabledSources()
   const results = await Promise.allSettled(sources.map(async source => {
-    // 速读谷独立通道：分类页也走专用解析，杜绝共享链路污染。
-    if (isSuduguu(source)) {
-      const name = SOURCE_CATEGORY_NAME(groupUrl)
-      const group = source.exploreGroups?.find(g => g.name === name)
-      const path = group?.url || groupUrl
-      return (await guardExplore(path)).map(guardBook)
-    }
     // 七猫发现页：官方 API 没有对应分类页，用分类名走搜索通道。
     if (isQimao(source)) {
       const keyword = SOURCE_CATEGORY_NAME(groupUrl)
@@ -605,15 +601,6 @@ export async function getBook(url: string, sourceId?: string): Promise<BookInfo>
     bookCache.set(full, final)
     return final
   }
-  if (isSuduguu(source) || isSuduguuUrl(full)) {
-    const cached = bookCache.get(full)
-    if (cached) return cached
-    const guardCached = await guardBookAndToc(full)
-    const final = { ...guardCached.info, bookUrl: full } as BookInfo
-    bookCache.set(full, final)
-    diskSet('book', full, final)
-    return final
-  }
   const cached = bookCache.get(full)
   if (cached) return cached
   const disk = diskGet<BookInfo>('book', full)
@@ -637,15 +624,6 @@ export async function getToc(url: string, sourceId?: string): Promise<{ chapters
     const chapters = await qimaoToc(id)
     const result = { chapters, nextUrl: '' }
     tocCache.set(full, result)
-    return result
-  }
-  if (isSuduguu(source) || isSuduguuUrl(full)) {
-    const cached = tocCache.get(full)
-    if (cached) return cached
-    const chapters = await guardToc(full) as unknown as Chapter[]
-    const result = { chapters, nextUrl: '' }
-    tocCache.set(full, result)
-    diskSet('toc', full, result)
     return result
   }
   const cached = tocCache.get(full)
@@ -678,9 +656,6 @@ export async function getContent(url: string, sourceId?: string): Promise<Conten
   if (isQimao(source) || isQimaoUrl(full)) {
     return await qimaoContent(full) as unknown as ContentResult
   }
-  if (isSuduguu(source) || isSuduguuUrl(full)) {
-    return await guardContent(full) as unknown as ContentResult
-  }
   const html = await requestHtml(full, sourceCharset(source), source)
   const r = parseContent(html, source, full)
   return applyTraditional(r, !!source.traditional) as ContentResult
@@ -709,6 +684,13 @@ export async function getContentChain(
 ): Promise<ContentResult> {
   const cached = contentCache.get(firstUrl)
   if (cached) return cached
+  // 磁盘兜底：冷启动时内存缓存为空，先查 IndexedDB（已读章秒开，不再 100% 走网络）。
+  const disk = await idbGetContent(firstUrl)
+  if (disk) {
+    contentCache.set(firstUrl, disk)
+    if (onFirstPage) onFirstPage(disk)
+    return disk
+  }
   let url = firstUrl
   let title = ''
   let baseNo = ''
@@ -739,6 +721,7 @@ export async function getContentChain(
   }
   const result = { title, content: parts.join('<hr/>'), nextUrl: '' }
   contentCache.set(firstUrl, result)
+  void idbSetContent(firstUrl, result)
   return result
 }
 

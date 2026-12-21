@@ -1,5 +1,28 @@
 import type { RuleSet } from './engine'
 import { loadCustomSources, saveCustomSources } from './custom'
+import suduguuRules from './suduguu.json'
+
+// 速读谷规则单一来源：抓取规则、搜索/目录/正文选择器全部取自 suduguu.json，
+// proxy.cjs 也读同一份 JSON，杜绝「app 改一处、中转漏一处」。
+const SUDUGUU_JSON = (suduguuRules as unknown[])[0] as Record<string, unknown>
+function jsonRules(v: unknown): Record<string, string> {
+  if (!v || typeof v !== 'object') return {}
+  const out: Record<string, string> = {}
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    out[k] = typeof val === 'string' ? val : val == null ? '' : String(val)
+  }
+  return out
+}
+function suduguuExploreGroups(): { name: string; url: string }[] {
+  const raw = typeof SUDUGUU_JSON.exploreUrl === 'string' ? SUDUGUU_JSON.exploreUrl : ''
+  return raw.split('\n').map(line => {
+    const i = line.indexOf('::')
+    if (i <= 0) return null
+    const name = line.slice(0, i).trim()
+    const url = line.slice(i + 2).trim().replace(/\{\{[^}]*\}\}/g, '')
+    return name && url ? { name, url } : null
+  }).filter((g): g is { name: string; url: string } => !!g)
+}
 
 // 统一书源注册表：每个书源带稳定 id、繁体标记与Legado规则。
 // enabled 默认由 store 的 bookSourceEnabled 覆盖；这里给出出厂默认。
@@ -23,7 +46,7 @@ export interface BookSource extends RuleSet {
 
 const UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36'
 
-// 速读谷：当前主力源，UTF-8 搜索。
+// 速读谷：默认内置且锁定。所有抓取规则来自 suduguu.json（单一来源）。
 const suduguu: BookSource = {
   id: 'suduguu',
   bookSourceName: '速读谷',
@@ -33,42 +56,14 @@ const suduguu: BookSource = {
   enabledDefault: true,
   builtin: true,
   header: JSON.stringify({ 'User-Agent': UA, Referer: 'https://www.sudugu520.com/' }),
-  bookUrlPattern: 'www\\.sudugu520\\.com/[0-9]+/',
-  searchUrl: '/i/sor.aspx?key={{key}}',
-  exploreGroups: [
-    { name: '玄幻', url: '/xuanhuan/' }, { name: '仙侠', url: '/xianxia/' },
-    { name: '都市', url: '/dushi/' }, { name: '历史', url: '/lishi/' },
-    { name: '军事', url: '/junshi/' }, { name: '科幻', url: '/kehuan/' },
-    { name: '言情', url: '/yanqing/' }
-  ],
-  ruleSearch: {
-    bookList: '@css:div.container > div.item',
-    name: '@css:.itemtxt h3 a@text',
-    author: '@css:.itemtxt p a@text##作者[：:]?##',
-    kind: 'class.itemtxt@tag.span.1@text',
-    wordCount: '', lastChapter: 'class.itemtxt@tag.ul@tag.li.0@tag.a@text', intro: '',
-    coverUrl: '@css:div.item > a > img@src', bookUrl: '@css:.itemtxt h3 a@href'
-  },
-  ruleExplore: {
-    bookList: '@css:div.container > div.item',
-    name: '@css:.itemtxt h3 a@text',
-    author: '@css:.itemtxt p a@text##作者[：:]?##',
-    kind: 'class.itemtxt@tag.span.1@text',
-    wordCount: '', lastChapter: 'class.itemtxt@tag.ul@tag.li.0@tag.a@text', intro: '',
-    coverUrl: '@css:div.item > a > img@src', bookUrl: '@css:.itemtxt h3 a@href'
-  },
-  ruleBookInfo: {
-    init: '', name: '@css:.itemtxt h1 a@text',
-    author: '@css:.itemtxt p a@text##作者[：:]?##',
-    kind: 'class.itemtxt@tag.span.1@text', wordCount: '@css:.itemtxt h1 i@text',
-    lastChapter: 'class.itemtxt@tag.ul@tag.li.0@tag.a@text',
-    intro: '@css:div.des.bb > p@text', coverUrl: '@css:div.item > a > img@src', tocUrl: ''
-  },
-  ruleToc: { chapterList: '@css:#list li', chapterName: '@css:a@text', chapterUrl: '@css:a@href', nextTocUrl: '' },
-  ruleContent: {
-    content: '@css:div.con@html', title: '@css:div.submenu h1@text##.*?>\\s*##',
-    nextContentUrl: '@css:div.prenext > span:last-child > a@href', webJs: '', sourceRegex: '', replaceRegex: ''
-  }
+  bookUrlPattern: String(SUDUGUU_JSON.bookUrlPattern || ''),
+  searchUrl: String(SUDUGUU_JSON.searchUrl || ''),
+  exploreGroups: suduguuExploreGroups(),
+  ruleSearch: jsonRules(SUDUGUU_JSON.ruleSearch),
+  ruleExplore: jsonRules(SUDUGUU_JSON.ruleExplore),
+  ruleBookInfo: jsonRules(SUDUGUU_JSON.ruleBookInfo),
+  ruleToc: jsonRules(SUDUGUU_JSON.ruleToc),
+  ruleContent: jsonRules(SUDUGUU_JSON.ruleContent)
 }
 
 // 全本小说网：简体，结构与 suduguu 不同，使用 list2/list3 体系。

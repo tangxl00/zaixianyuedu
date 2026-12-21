@@ -23,6 +23,8 @@ export interface ShelfBook {
   hasUpdate?: boolean
   // 上次检测时间戳，用于节流。
   lastCheckAt?: number
+  // 最近一次阅读时间：开屏预热据此选中续读书，兼容旧存档时回退 addedAt。
+  lastReadAt?: number
   // 书架分组：追更 / 已完本 / 待读 / 自定义，缺省视为「未分组」。
   group?: string
 }
@@ -230,6 +232,7 @@ export function updateProgress(url: string, chapter: Chapter, progress: number, 
     books[idx].lastReadName = chapter.chapterName
     books[idx].lastPage = page
     books[idx].progress = progress
+    books[idx].lastReadAt = Date.now()
     saveShelf(books)
   }
   addReadHistory({

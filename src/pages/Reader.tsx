@@ -193,6 +193,9 @@ export default function Reader() {
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
   const toastTimer = useRef<number | null>(null)
+  // 后 3 章预取：每章只发起一次，且必须等当前章首屏渲染完成后才开始。
+  const prefetchedRef = useRef<string>('')
+  const prefetchTimerRef = useRef<number | null>(null)
   const [settings, setSettings] = useState<Settings>(() => loadSettings())
   const [chrome, setChrome] = useState(false)
   const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout' | 'flip' | 'brightness' | 'source' | 'tts' | 'notes'>('none')
@@ -380,8 +383,13 @@ export default function Reader() {
 
   // 预缓存当前章之后的 3 章（朗读连续性的关键），延迟发起以免与当前章抢占网络。
   // 内容到达后：若正在云端朗读，立即把这章的句子批量预合成到音频缓存，翻章即可无缝续读。
+  // 当前章首屏已渲染（不再 loading 且 data 到位）才允许预取；
+  // 依赖用布尔 ready 而非 data 对象身份，避免首屏→完整内容更新时重跑并清掉定时器。
+  const prefetchReady = !loading && !!data && !!targetUrl
   useEffect(() => {
-    if (isLocal || chapters.length === 0) return
+    if (isLocal || chapters.length === 0 || !prefetchReady) return
+    if (prefetchedRef.current === targetUrl) return
+    prefetchedRef.current = targetUrl
     let alive = true
     const targets = chapters.slice(idx + 1, idx + 4).filter(c => !contentCache.has(c.chapterUrl))
     const applyChapterAudio = (d: ContentResult) => {
@@ -399,28 +407,33 @@ export default function Reader() {
     }
     // 已在缓存的后 3 章也要补一次音频预合成（内容先于朗读到达的情况）。
     const cachedTargets = chapters.slice(idx + 1, idx + 4).filter(c => contentCache.has(c.chapterUrl))
-    const timer = window.setTimeout(() => {
+    if (prefetchTimerRef.current) window.clearTimeout(prefetchTimerRef.current)
+    prefetchTimerRef.current = window.setTimeout(() => {
       void (async () => {
         for (const c of cachedTargets) {
           if (!alive) break
           const d = contentCache.get(c.chapterUrl)
           if (d) applyChapterAudio(d)
         }
-        for (const c of targets) {
+        // 并发上限 2：既加快后 3 章到位，又不把当前章分页通道挤满。
+        for (let i = 0; i < targets.length; i += 2) {
           if (!alive) break
-          try {
-            const d = await getContentChain(c.chapterUrl, 5, sourceId)
-            if (!alive) return
-            contentCache.set(c.chapterUrl, d)
-            applyChapterAudio(d)
-          } catch {
-            // 预取失败不影响当前阅读，翻章时会重新请求。
-          }
+          const batch = targets.slice(i, i + 2)
+          await Promise.all(batch.map(async c => {
+            try {
+              const d = await getContentChain(c.chapterUrl, 5, sourceId)
+              if (!alive) return
+              contentCache.set(c.chapterUrl, d)
+              applyChapterAudio(d)
+            } catch {
+              // 预取失败不影响当前阅读，翻章时会重新请求。
+            }
+          }))
         }
       })()
     }, 350)
-    return () => { alive = false; window.clearTimeout(timer) }
-  }, [idx, chapters, isLocal])
+    return () => { alive = false }
+  }, [idx, chapters, isLocal, prefetchReady, targetUrl])
 
   // 追踪视口尺寸，屏幕旋转或窗口变化时重新分页。
   // 测量容器与 page-sheet 使用完全相同的 CSS 变量（--reader-pad-*），
