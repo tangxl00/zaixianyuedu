@@ -389,6 +389,11 @@ export default function Reader() {
   // 首次挂载时用续读页码初始化，分页结果就绪后由分页 effect 一次消费，
   // 避免正文 effect 因目录加载 / 章节切换重跑时把恢复的页码冲成 0。
   const pendingPageRef = useRef<number | 'end' | null>(savedPage)
+  // 分页结果缓存：同一章在「首次打开」与「翻章回来」两条路径下，DOM 测量状态
+  // （字体就绪、safe-area 注入、两段式 setData）可能不同，导致同一内容被分出
+  // 两种页面——首屏铺满、返回留白。缓存以「内容 + 版式 + 字体就绪轮次」为键，
+  // 命中即复用首次结果，保证同一章分页确定性；字体就绪后 fontEpoch 变化自然失效。
+  const pagesCacheRef = useRef<Map<string, string[]>>(new Map())
   const chapterPercent = (i: number) => chapters.length ? ((i + 1) / chapters.length) * 100 : 0
 
   useEffect(() => {
@@ -521,7 +526,11 @@ export default function Reader() {
       // 留 8px 安全余量：测量与渲染的亚像素取整、末段 margin 会让末行贴边，
       // 少排一行确保任何页的末行都完整落在页码栏上方，不被 overflow:hidden 裁切。
       const innerH = Math.max(120, measureEl.clientHeight - parseFloat(cs.paddingTop || '0') - parseFloat(cs.paddingBottom || '0') - 8)
-      setViewport({ w: measureEl.clientWidth, h: innerH })
+      const w = measureEl.clientWidth
+      // 数值相同就返回同一对象，避免 measure 抖动引起无意义的重渲染/重分页。
+      // 关键：分页缓存键含 w 不含 h——高度抖动（safe-area/字体）不清缓存，
+      // 才能真正消除「首次铺满、翻章回来按另一高度重算导致留白」；旋转屏改 w 自然失效。
+      setViewport(prev => (prev.w === w && prev.h === innerH) ? prev : { w, h: innerH })
     }
     measure()
     // 内置思源字体异步加载完成后会改变行高与折行，必须重新测量并重排。
@@ -563,6 +572,32 @@ export default function Reader() {
     if (isScrollMode) { setPages([highlightedContent]); return }
     const measure = measureRef.current
     if (!measure || !viewport.h) return
+    // 页码恢复统一入口：首次打开/翻章回来两条路径共用，避免缓存命中时漏掉续读定位。
+    const applyPages = (result: string[]) => {
+      setPages(result)
+      if (pendingPageRef.current !== null) {
+        const target = pendingPageRef.current === 'end' ? result.length - 1 : Math.min(pendingPageRef.current, result.length - 1)
+        pendingPageRef.current = null
+        pageRef.current = target
+        setPage(target)
+        if (bookUrl && chapters[idx]) {
+          updateProgress(bookUrl, chapters[idx], chapterPercent(idx), target)
+        }
+      } else {
+        setPage(p => Math.min(p, result.length - 1))
+      }
+    }
+    // 缓存键含宽度、不含高度：同一章首次打开与翻章回来时可用高度会差几十 px
+    // （字体/safe-area 注入时序），旧逻辑按两个高度各分一次 → 首屏铺满、返回留白。
+    // 内容/版式/字体状态一致就复用首次分页；真旋转屏改宽度，键变化自然重算。
+    const cacheKey = [
+      highlightedContent, fontEpoch, viewport.w,
+      settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle,
+      settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing,
+      settings.padTop, settings.showStatusBar
+    ].join('\u0001')
+    const hit = pagesCacheRef.current.get(cacheKey)
+    if (hit) { applyPages(hit); return }
     // 在测量容器里放一个与正文完全一致的 article，保证 p 的缩进/段距/首行样式一致。
     let box = measure.querySelector('article')
     if (!box) { measure.innerHTML = '<article class="article"></article>'; box = measure.firstElementChild as HTMLElement }
@@ -607,19 +642,9 @@ export default function Reader() {
     if (currentParts.length) result.push(currentParts.join(''))
     if (!result.length) result.push(highlightedContent)
     article.innerHTML = ''
-    setPages(result)
-    if (pendingPageRef.current !== null) {
-      const target = pendingPageRef.current === 'end' ? result.length - 1 : Math.min(pendingPageRef.current, result.length - 1)
-      pendingPageRef.current = null
-      pageRef.current = target
-      setPage(target)
-      if (bookUrl && chapters[idx]) {
-        updateProgress(bookUrl, chapters[idx], chapters.length ? ((idx + 1) / chapters.length) * 100 : 0, target)
-      }
-    } else {
-      setPage(p => Math.min(p, result.length - 1))
-    }
-  }, [highlightedContent, viewport.h, viewport.w, fontEpoch, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing, bookUrl, idx])
+    pagesCacheRef.current.set(cacheKey, result)
+    applyPages(result)
+  }, [highlightedContent, viewport.h, viewport.w, fontEpoch, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing, settings.padTop, settings.showStatusBar, bookUrl, idx])
 
   // 上下滑动(连续)：把下一章正文拼到当前章后面，滚动到底即可连续阅读。
   const [continuousHtml, setContinuousHtml] = useState('')
