@@ -773,7 +773,11 @@ async function readChain(
   for (let i = 0; i < 32 && url; i++) {
     if (seen.has(url)) throw new Error('书源分页循环，请尝试换源')
     seen.add(url)
-    const r = await getContent(url, sourceId)
+    let r = await getContent(url, sourceId)
+    if(!r.content?.replace(/<[^>]*>|&nbsp;|\s/g,'')){
+      await new Promise(resolve=>setTimeout(resolve,300))
+      r=await getContent(url,sourceId)
+    }
     if (!r.content?.replace(/<[^>]*>|&nbsp;|\s/g,'') || /�{4,}/.test(r.content)) throw new Error('章节内容为空，请尝试换源')
     title = title || r.title
     // 第一页到达即刻回调：Reader 先渲染首屏、关闭「加载正文…」，后续分页后台补全。

@@ -14,6 +14,10 @@ export function useMedia(title:string,chapter:string,active:boolean,playing:bool
       window.removeEventListener('reader-control',receive)
       window.removeEventListener('reader-interrupt',interrupt)
       navigator.mediaDevices?.removeEventListener('devicechange',interrupt)
+      if(Capacitor.getPlatform()==='ios'){
+        const ios=window as Window&{webkit?:{messageHandlers?:{readerMedia?:{postMessage:(o:object)=>void}}}}
+        ios.webkit?.messageHandlers?.readerMedia?.postMessage({active:false,volume:false})
+      }
       if(Capacitor.getPlatform()==='android')void controls.configure({title:'',chapter:'',active:false,playing:false,volume:false}).catch(()=>{})
     }
   },[])
@@ -23,7 +27,7 @@ export function useMedia(title:string,chapter:string,active:boolean,playing:bool
       const ios=window as Window&{webkit?:{messageHandlers?:{readerMedia?:{postMessage:(o:object)=>void}}}}
       const bridge=ios.webkit?.messageHandlers?.readerMedia
       bridge?.postMessage({title,chapter,active,playing,volume})
-      if(bridge)return()=>bridge.postMessage({active:false,volume:false})
+      if(bridge)return
     }
     const media=navigator.mediaSession
     if(!media||!active)return

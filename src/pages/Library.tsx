@@ -67,7 +67,7 @@ export default function Library() {
     setPrevious(!!(await library<string[]>('backup','getAllKeys')).length)
   }
   useEffect(()=>{void refresh().catch(e=>setMsg(String(e)));return()=>{stop.current=true}},[])
-  async function run(job:()=>Promise<void>,label='操作中'){
+  async function run(job:()=>Promise<unknown>,label='操作中'){
     setBusy(label);setMsg('');stop.current=false;setProgress(0)
     try{await job();await refresh()}catch(e){setMsg(String(e))}finally{setBusy('')}
   }
@@ -96,6 +96,7 @@ export default function Library() {
       setProgress((i+1)/list.length)
     }
     setMsg((stop.current?'已暂停':'本次下载结束')+'，已保存 '+item.completed.length+' 章。'+(failed?'有 '+failed+' 章失败，请重试。':''))
+    return failed
   }
   async function erase(item:Entry){
     if(!confirm('移除《'+item.name+'》已下载的章节？保留书架和阅读进度。'))return
@@ -154,7 +155,7 @@ export default function Library() {
           for(const b of books.filter(b=>!b.local&&urls.includes(b.url))){
             if(stop.current)break
             setBusy(b.name)
-            try{await download(b)}catch{failed++}
+            try{if(await download(b))failed++}catch{failed++}
           }
           if(failed)setMsg(failed+' 本未能下载，可重新尝试')
         },'批量下载')}>下载所选书籍</button>}

@@ -10,7 +10,7 @@ export const CHAPTER_TITLE_RE = /^(?:第[零一二三四五六七八九十百千
 
 export function parseLocalChapters(text: string, base: string, pattern=''): LocalChapter[] {
   // 自定义前缀中的 # 代表章节编号，不执行外部正则。
-  const custom=pattern.trim().slice(0,60).split('#').map(x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('[零一二三四五六七八九十百千万两0-9]+')
+  const custom=pattern.trim().slice(0,60).replace(/#+/g,'#').split('#').slice(0,4).map(x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('[零一二三四五六七八九十百千万两0-9]+')
   const titleRe=custom?new RegExp('^'+custom+'.{0,60}$'):CHAPTER_TITLE_RE
   const lines = text.replace(/\r/g, '').split('\n')
   const chapters: LocalChapter[] = []

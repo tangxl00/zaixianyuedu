@@ -17,7 +17,6 @@ export default function Detail() {
   const [book, setBook] = useState<BookInfo | null>(null)
   const [chapters, setChapters] = useState<Chapter[]>([])
   const [query,setQuery]=useState('')
-  const [limit,setLimit]=useState(100)
   const [tocError,setTocError]=useState('')
   const [retry,setRetry]=useState(0)
   const [error, setError] = useState('')
@@ -134,7 +133,7 @@ export default function Detail() {
       </div>
       {tocError && <div className="error">{tocError} <button className="btn" onClick={()=>setRetry(retry+1)}>重试</button></div>}
       {!tocError && !chapters.length && <div className="loading">正在加载目录…</div>}
-      <input type="search" className="r-input" placeholder="搜索章节名或序号" value={query} onChange={e=>{setQuery(e.target.value);setLimit(100)}}/>
+      <input type="search" className="r-input" placeholder="搜索章节名或序号" value={query} onChange={e=>{setQuery(e.target.value)}}/>
       <Catalog chapters={chapters} idx={chapters.findIndex(c=>c.chapterUrl===savedChapter)} book={url} invert={invert} query={query} jump={i=>{
         const c=chapters[i]
         prefetchContent(c.chapterUrl,sourceId)

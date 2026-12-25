@@ -288,6 +288,14 @@ function parseList(doc: Document, bookListRule: string, fields: Record<string, s
     for (const key of Object.keys(fields)) {
       item[key] = fields[key] ? applyRule(doc, el, fields[key], baseUrl) : ''
     }
+    if('bookUrl' in item){
+      const raw=el.textContent||''
+      item.status||=raw.match(/连载中|已完结|已完本|已完結|連載中/)?.[0]||''
+      item.updateTime||=el.querySelector('time')?.getAttribute('datetime')||raw.match(/(?:更新|最近)[：:\s]*(\d{4}[-年/]\d{1,2}[-月/]\d{1,2})/)?.[1]||''
+      item.published||=raw.match(/(?:首发|发布|上架)[：:\s]*(\d{4}[-年/]\d{1,2}[-月/]\d{1,2})/)?.[1]||''
+      item.wordCount||=raw.match(/[\d.]+万?字/)?.[0]||''
+      item.popularity||=raw.match(/(?:人气|热度|阅读量)[：:\s]*(\d+)/)?.[1]||''
+    }
     for (const k of ['bookUrl', 'chapterUrl', 'coverUrl']) {
       if (item[k]) item[k] = absoluteUrl(item[k], baseUrl)
     }

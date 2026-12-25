@@ -67,7 +67,7 @@ export default function Reader() {
   const [retry,setRetry] = useState(0)
   const [tocQuery,setTocQuery] = useState('')
   const [seek,setSeek] = useState<number|null>(null)
-  const [previous,setPrevious] = useState<{idx:number;page:number;offset?:number}|null>(null)
+  const [previous,setPrevious] = useState<{idx:number;page:number;offset?:number;ratio:number}|null>(null)
   const [marks,setMarks] = useState(()=>loadNotes().filter(n=>n.bookUrl===bookUrl && n.bookmark))
 
   const isLocal = bookUrl.startsWith('local://')
@@ -276,8 +276,15 @@ export default function Reader() {
       setLoading(false)
       return
     }
+    function checkChapter(d:ContentResult){
+      const expected=chapterNo(current?.chapterName||'')
+      const got=chapterNo(d.title)
+      const previous=contentCache.get(chapters[idx-1]?.chapterUrl)
+      if((got&&expected&&got!==expected)||(previous&&previous.content===d.content))showToast('疑似错章或重复章节，请检查目录或换源')
+    }
     const cached = contentCache.get(targetUrl)
     if (cached) {
+      checkChapter(cached)
       metric('内存命中')
       setData(cached)
 
@@ -295,16 +302,13 @@ export default function Reader() {
     })
       .then(d => {
         if (!alive) return
-        const expected=chapterNo(current?.chapterName||'')
-        const got=chapterNo(d.title)
-        const previous=contentCache.get(chapters[idx-1]?.chapterUrl)
-        if((got&&expected&&got!==expected)||(previous&&previous.content===d.content))showToast('疑似错章或重复章节，请检查目录或换源')
+        checkChapter(d)
         contentCache.set(targetUrl, d)
         setPartial(false)
         setData(d)
 
       })
-      .catch(e => { if (alive) setError(String((e as Error).message || e)) })
+      .catch(e => { if (alive) {autoListen.current=false;setError(String((e as Error).message || e))} })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
   }, [targetUrl, bookUrl, current, chapters.length, idx, isLocal, sourceId, retry])
@@ -333,7 +337,7 @@ export default function Reader() {
         if (!text || !/[\u3400-\u9fffA-Za-z0-9]/.test(text)) return
         splitTtsText(text).forEach(t => items.push({ text: t, sid: baseSid, ratePct }))
       })
-      if (items.length) prefetchChapterBatch(items)
+      if (items.length) prefetchChapterBatch(items.slice(0,4).map(i=>({...i,text:replaceText(i.text,settings.dictionary)})))
     }
     // 已在缓存的后 3 章也要补一次音频预合成（内容先于朗读到达的情况）。
     const cachedTargets = chapters.slice(idx + 1, idx + 4).filter(c => contentCache.has(c.chapterUrl))
@@ -562,8 +566,8 @@ export default function Reader() {
   }, [isContinuous, data, idx, chapters, isLocal, sourceId])
 
   const displayPages = useMemo(
-    () => (isScrollMode ? (highlightedContent ? [highlightedContent + (isContinuous && continuousHtml ? '<div class="next-section">'+continuousHtml+'</div>' : '')] : []) : pages),
-    [isScrollMode, isContinuous, continuousHtml, highlightedContent, pages]
+    () => (isScrollMode ? (highlightedContent ? [highlightedContent + (isContinuous && continuousHtml ? '<div class="next-section">'+formatBody(continuousHtml,settings)+'</div>' : '')] : []) : pages),
+    [isScrollMode, isContinuous, continuousHtml, highlightedContent, pages,settings.replaceRules,settings.scriptMode]
   )
   const pageCount = displayPages.length
 
@@ -579,6 +583,8 @@ export default function Reader() {
     pendingPageRef.current = atEnd ? 'end' : 0
     setIdx(next)
     setData(null)
+    setPages([])
+    setAnim(a=>({...a,origin:-1}))
     setPanel('none')
     pageRef.current = 0
     setPage(0)
@@ -586,7 +592,7 @@ export default function Reader() {
 
   function jump(next:number) {
     if(next===idx) {setPanel('none');setSeek(null);return}
-    setPrevious({idx,page,offset:anchor.current})
+    setPrevious({idx,page,offset:anchor.current,ratio:ratio.current})
     go(next)
   }
 
@@ -768,6 +774,7 @@ export default function Reader() {
       articleRef.current?.querySelector('.tts-active')?.scrollIntoView({block:'center',behavior:'smooth'})
   },[ttsActiveIdx,isScrollMode])
   function stopTts(keepQueue = false) {
+    autoListen.current=false
     ttsTokenRef.current += 1
     void stopNeuralTts(); stopCloud()
     if (sleepTimerRef.current) { window.clearTimeout(sleepTimerRef.current); sleepTimerRef.current = null }
@@ -1301,12 +1308,12 @@ export default function Reader() {
     const animateTo = (p: number) => {
       // 无动画/上下滚动：直接切换。
       if (settings.pageMode === 'none' || isScrollMode) { commit(p); return }
-      // 先渲染动画起点（旧页在原位），下一帧再改 page 让 transform 产生过渡。
+      // 相邻页已挂载，直接提交避免快速连点留下过期回调。
       // dir 一并写入动画状态，保证「回上一页」播放反向动画。
       setAnim({ origin: page, dir, seq: Date.now() })
       if (animTimer.current) window.clearTimeout(animTimer.current)
       animTimer.current = window.setTimeout(() => setAnim(a => ({ ...a, origin: -1 })), settings.flipMs+64)
-      window.requestAnimationFrame(() => window.requestAnimationFrame(() => commit(p)))
+      commit(p)
     }
     if (dir === 1) {
       if (page < pageCount - 1) animateTo(page + 1)
@@ -1319,9 +1326,9 @@ export default function Reader() {
     }
   }, [page, pageCount,partial, idx, go, bookUrl, chapters, chapterPercent,settings.flipMs,settings.pageMode, isScrollMode])
 
-  useMedia(bookName,current?.chapterName||'',tts.speaking||ttsActiveIdx>=0,tts.speaking,settings.volumeKeyFlip&&panel==='none'&&!tts.speaking,action=>{
+  useMedia(bookName,current?.chapterName||'',autoListen.current||tts.speaking||ttsActiveIdx>=0,autoListen.current||tts.speaking,settings.volumeKeyFlip&&panel==='none'&&!tts.speaking,action=>{
     if(action==='volumeup'||action==='volumedown'){turn(action==='volumeup'?1:-1);return}
-    if(action==='pause'&&tts.speaking)stopTts(true)
+    if(action==='pause'&&(tts.speaking||autoListen.current))stopTts(true)
     if(action==='stop')stopTts()
     if(action==='play'&&!tts.speaking)void startTts()
     if(action==='nexttrack'||action==='previoustrack')skipAudio(action==='nexttrack'?1:-1)
@@ -1722,7 +1729,7 @@ export default function Reader() {
             </div>
             <label className="quick-light"><Icon name="sun"/><input type="range" min=".25" max="1.25" step=".05" value={settings.brightness} aria-label="快捷亮度" onChange={e=>patch({brightness:+e.target.value})}/></label>
             {seek!==null && <div className="mini-row"><button onClick={()=>jump(seek)}>跳到 {chapters[seek]?.chapterName}</button><button onClick={()=>setSeek(null)}>取消</button></div>}
-            {previous && <button className="link" onClick={()=>{go(previous.idx);anchor.current=previous.offset;pendingPageRef.current=previous.page;setPrevious(null)}}>返回上次位置</button>}
+            {previous && <button className="link" onClick={()=>{go(previous.idx);anchor.current=previous.offset;ratio.current=previous.ratio;pendingPageRef.current=previous.page;setPrevious(null)}}>返回上次位置</button>}
           </>}
           <div className="chrome-grid reader-five">
             {([['toc','目录'],['tts','听书'],['notes','笔记'],['settings','排版']] as const).map(([key,label])=>

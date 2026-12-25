@@ -51,7 +51,7 @@ export default function Shelf() {
   }
   const held = useRef(false)
   const start = useRef(0)
-  function change(list: ShelfBook[]) { saveShelf(list); setBooks(list) }
+  function change(list: ShelfBook[]) { try{saveShelf(list);setBooks(list)}catch(e){setNotice(String(e))} }
   function remove(urls:string[]) {
     const list = loadShelf()
     setUndo(list.filter(b=>urls.includes(b.url)))
@@ -178,7 +178,7 @@ export default function Shelf() {
   }, [])
 
   function patch(p: Partial<Settings>) {
-    const next = { ...settings, ...p }
+    const next = { ...loadSettings(), ...p }
     setSettings(next)
     saveSettings(next)
     window.dispatchEvent(new Event('zyyue-settings'))
@@ -215,7 +215,7 @@ export default function Shelf() {
     .sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(
       settings.sortBy==='manual'?(a.order??1e8)-(b.order??1e8):settings.sortBy==='name'?a.name.localeCompare(b.name,'zh-CN'):
       settings.sortBy==='added'?b.addedAt-a.addedAt:
-      settings.sortBy==='updated'?Number(!!b.hasUpdate)-Number(!!a.hasUpdate)||(b.updatedAt||0)-(a.updatedAt||0):
+      settings.sortBy==='updated'?(b.updatedAt||0)-(a.updatedAt||0):
       (b.lastReadAt||0)-(a.lastReadAt||0)||b.addedAt-a.addedAt))
   const gestures = (b:ShelfBook) => ({
     onPointerDown: () => {

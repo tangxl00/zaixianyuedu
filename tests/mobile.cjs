@@ -23,12 +23,16 @@ async function run(){
    if(u.origin+'/'===host && (/^\/(assets|fonts)\//.test(u.pathname)||u.pathname==='/')){
      return route.fulfill({path:path.join('dist',u.pathname==='/'?'index.html':u.pathname)})
    }
+   if(u.pathname==='/api/tts')return route.fulfill({body:Buffer.alloc(256),contentType:'audio/mpeg',headers:{'access-control-allow-origin':'*'}})
    if(u.hostname==='www.sudugu520.com' || u.pathname==='/api/raw'){
      const dest=new URL(u.searchParams.get('url')||u)
      const file=dest.pathname
      const n=parseInt(file.split('/').pop())||0
      pages.push(file)
-     const html=n?'<div class="con"><p>第一章 来信</p><p>测试正文第'+n+'页</p></div>'+(n<6?'<div class="prenext"><span><a href="/123/'+(n+1)+'.html">下一页</a></span></div>':''):
+     const html=file.includes('/i/sor.aspx')?'<div class="container"><div class="item"><div class="itemtxt"><h3><a href="/789/">测试</a></h3><p><a>甲</a></p></div></div></div>':
+       file==='/789/'?'<ul id="list"><li><a href="/789/8.html">序章</a></li><li><a href="/789/7.html">第1章 来信</a></li></ul>':
+       file==='/789/7.html'?'<div class="con"><p>第1章 来信</p><p>换源后的第一章</p></div>':
+       n?'<div class="con"><p>第一章 来信</p><p>测试正文第'+n+'页</p></div>'+(n<6?'<div class="prenext"><span><a href="/123/'+(n+1)+'.html">下一页</a></span></div>':''):
        '<ul id="list"><li><a href="/123/1.html">第一章 来信</a></li></ul>'
      return route.fulfill({body:'<!doctype html><meta charset="utf-8">'+html,contentType:'text/html;charset=utf-8',headers:{'access-control-allow-origin':'*'}})
    }
@@ -177,6 +181,80 @@ async function run(){
    await page.locator('.pg .article').getByText('测试正文第6页').waitFor()
    assert.equal(pages.filter(x=>x==='/123/1.html').length,1)
    console.log('PASS pinned offline content survives cache clearing')
+   await page.context().setOffline(false)
+   await btn('书签').click()
+   await page.locator('.pg .page-sheet').first().tap()
+   await btn('排版').click()
+   await btn('换源').click()
+   await btn('切换').first().click()
+   await text('换源后的第一章').first().waitFor()
+   assert.match((await shelf())[0].lastReadUrl,/789\/7\.html$/)
+   const notes=await page.evaluate(()=>JSON.parse(localStorage.getItem('zyyue.notes.v1')))
+   assert.ok(notes.some(n=>n.bookmark&&n.bookUrl.endsWith('/789/')&&n.chapterUrl.endsWith('/789/7.html')))
+   console.log('PASS source switch maps chapter number, progress and bookmark')
+   await btn('返回').click()
+   await page.goto(host+'#/mine')
+   await page.getByText('自动切换、夜间配色与触感').click()
+   await page.emulateMedia({colorScheme:'dark'})
+   await page.locator('.advanced select').first().selectOption('system')
+   await page.locator('.app-night').waitFor()
+   await page.emulateMedia({colorScheme:'light'})
+   await page.locator('.app-night').waitFor({state:'detached'})
+   await page.goto(host+'#/stats')
+   await page.locator('.calendar').waitFor()
+   assert.ok(await page.locator('.calendar span').count()>=35)
+   await page.goto(host+'#/notes')
+   const png=page.waitForEvent('download')
+   await btn('摘抄卡').first().click()
+   assert.match((await png).suggestedFilename(),/\.png$/)
+   console.log('PASS system dark mode, calendar and quote PNG')
+   await page.goto(host+'#/')
+   await page.evaluate(()=>{
+     const prefs=JSON.parse(localStorage.getItem('zyyue.settings.v4'))
+     localStorage.setItem('zyyue.settings.v4',JSON.stringify({...prefs,txtTitle:'卷#',replaceRules:'原句=替换',pageMode:'simulate',spread:true,autoResume:false}))
+   })
+   await page.reload()
+   await ready()
+   const chapters=Array.from({length:1200},(_,i)=>'卷'+(i+1)+' 标题\n原句'+(i+1)+'行\n').join('')
+   await page.locator('input[type=file]').setInputFiles({name:'千卷.txt',mimeType:'text/plain',buffer:Buffer.from(chapters+'长段。'.repeat(1600))})
+   await text('已导入 1 本').waitFor()
+   await page.locator('.book-open').filter({hasText:'千卷'}).click()
+   await text('替换1行').first().waitFor()
+   await page.evaluate(()=>{
+     window.audioUrls=[]
+     window.Audio=class {
+       async play(){if(this.src){window.audioUrls.push(this.src);window.mockAudio=this}}
+       pause(){}
+     }
+   })
+   await page.locator('.page-tap-center').tap()
+   await btn('听书').click()
+   await btn('开始朗读').click()
+   await page.waitForFunction(()=>window.audioUrls.length===1)
+   await btn('暂停').click()
+   await btn('开始朗读').click()
+   await page.waitForFunction(()=>window.audioUrls.length===2)
+   assert.equal(await page.evaluate(()=>window.audioUrls[0]===window.audioUrls[1]),true)
+   await page.evaluate(()=>window.mockAudio.onended())
+   await page.waitForFunction(()=>window.audioUrls.length===3)
+   await page.waitForFunction(()=>document.querySelector('.reader-top-title')?.textContent.includes('卷2 标题'))
+   await page.evaluate(()=>window.dispatchEvent(new Event('reader-interrupt')))
+   await page.waitForTimeout(200)
+   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('reader-control',{detail:'stop'})))
+   console.log('PASS simulated speech resume, next chapter and interruption')
+   await btn('目录').click()
+   await page.locator('.virtual-toc').waitFor()
+   assert.ok(await page.locator('.virtual-toc button').count()<=32)
+   await page.getByPlaceholder('章节名或序号').fill('1200')
+   await page.locator('.virtual-toc button').click()
+   await text('替换1200行').first().waitFor()
+   await page.setViewportSize({width:1180,height:820})
+   await page.waitForFunction(()=>document.querySelector('.spread .pg .article section:nth-child(2)')?.textContent?.length>0)
+   await page.waitForTimeout(400)
+   const bounds=await page.locator('.spread .pg .article section').first().evaluate(el=>el.getBoundingClientRect().width)
+   assert.equal(bounds,590)
+   await capture('tablet')
+   console.log('PASS TXT chapter prefix, cleanup, virtual 1200 chapter TOC and landscape spread')
    assert.deepEqual(errors,[])
  } catch(e) {
    await capture('failure')

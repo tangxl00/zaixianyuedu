@@ -15,7 +15,8 @@ export function rank(books:SearchBook[],mode:string){
   const history=loadReadHistory().map(r=>r.bookName)
   const authors=new Set(shelf.map(b=>b.author).filter(Boolean))
   const score=(b:SearchBook)=>Number(authors.has(b.author))*10+history.filter(n=>n&&Array.from(n).some(c=>b.name.includes(c)&&!('的了一之'.includes(c)))).length
-  const list=books.filter(b=>visible(b,blocked()))
+  const muted=blocked()
+  const list=books.filter(b=>visible(b,muted))
   if(mode==='完结专区')return list.filter(b=>status(b)==='完结')
   if(mode==='新书榜')return list.filter(b=>timestamp(b.published)>0).sort((a,b)=>timestamp(b.published)-timestamp(a.published))
   if(mode==='最近更新')return list.filter(b=>timestamp(b.updateTime)>0).sort((a,b)=>timestamp(b.updateTime)-timestamp(a.updateTime))
