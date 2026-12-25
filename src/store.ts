@@ -14,7 +14,11 @@ export interface ShelfBook {
   progress: number
   addedAt: number
   local?: boolean
-  content?: string
+  content?: string // 旧版正文，迁移成功后移除
+  bodyId?: string
+  pinned?: boolean
+  offset?: number
+  scrollRatio?: number
   // 更新检测：加入书架时记录的目录章节总数（用于判断非完本是否有新章）。
   totalChapters?: number
   // 上次检测到的最新章节名，供「有更新」提示对比。
@@ -63,7 +67,11 @@ export interface Settings {
   globalNight: boolean
   shelfMode: 'grid' | 'list'
   columns: number
-  sortBy: 'added' | 'name'
+  sortBy: 'added' | 'name' | 'recent' | 'updated'
+  immersive: boolean
+  padX: number
+  fontWeight: number
+  autoResume: boolean
   // 爱阅记「修改阅读布局配置」参数
   titleSize: number        // 大标题字号
   titleBold: number        // 大标题加粗档位（0 / 1 / 2）
@@ -88,7 +96,7 @@ export interface Settings {
 
 export const defaultSettings: Settings = {
   fontSize: 18,
-  lineHeight: 1.8,
+  lineHeight: 1.7,
   fontName: 'serif',
   theme: 'sepia',
   invertChapter: false,
@@ -97,12 +105,13 @@ export const defaultSettings: Settings = {
   globalNight: false,
   shelfMode: 'grid',
   columns: 3,
-  sortBy: 'added',
+  sortBy: 'recent',
+  immersive: false, padX: 22, fontWeight: 400, autoResume: false,
   titleSize: 24,
   titleBold: 1,
   letterSpacing: 0,
   padTop: 10,
-  paraGap: 20,
+  paraGap: 12,
   textAlign: 'left',
   firstLineIndent: 2,
   showTitle: true,
@@ -147,12 +156,14 @@ export function loadShelf(): ShelfBook[] {
 }
 
 export function saveShelf(books: ShelfBook[]): void {
-  try {
-    localStorage.setItem(SHELF_KEY, JSON.stringify(books))
-  } catch (e) {
-    // 超出配额时尝试去掉本地正文保留书目
-    const lite = books.map(b => b.local ? { ...b, content: undefined } : b)
-    localStorage.setItem(SHELF_KEY, JSON.stringify(lite))
+  // 写入失败时保留原值。仅允许回收可重新获取的目录和搜索快照。
+  const raw = JSON.stringify(books)
+  try { localStorage.setItem(SHELF_KEY, raw) }
+  catch {
+    localStorage.removeItem('zyyue.diskCache.v1')
+    localStorage.removeItem('zyyue.discoverSearch.v1')
+    try { localStorage.setItem(SHELF_KEY, raw) }
+    catch { throw new Error('书架保存失败，原数据已保留。请释放存储空间后重试。') }
   }
 }
 
@@ -221,21 +232,27 @@ export function switchShelfSource(oldUrl: string, next: {
   if (target < 0) return
   books[target] = merged
   saveShelf(books)
+  saveNotes(loadNotes().map(n => n.bookUrl === oldUrl ? {
+    ...n, bookUrl: next.url,
+    chapterUrl: n.chapterUrl === origin.lastReadUrl ? next.lastReadUrl : n.chapterUrl
+  } : n))
 }
 
-export function updateProgress(url: string, chapter: Chapter, progress: number, page = 0): void {
+export function updateProgress(url: string, chapter: Chapter, progress: number, page = 0, offset?: number, scrollRatio?: number): void {
   const books = loadShelf()
   const idx = books.findIndex(b => b.url === url)
   const name = books[idx]?.name || ''
   if (idx >= 0) {
+    books[idx].offset = offset
+    books[idx].scrollRatio = scrollRatio
     books[idx].lastReadUrl = chapter.chapterUrl
     books[idx].lastReadName = chapter.chapterName
     books[idx].lastPage = page
     books[idx].progress = progress
     books[idx].lastReadAt = Date.now()
-    saveShelf(books)
+    try { saveShelf(books) } catch { window.dispatchEvent(new Event('storage-full')); return }
   }
-  addReadHistory({
+  try { addReadHistory({
     bookUrl: url,
     bookName: name,
     chapterUrl: chapter.chapterUrl,
@@ -243,7 +260,7 @@ export function updateProgress(url: string, chapter: Chapter, progress: number, 
     time: Date.now(),
     progress,
     page
-  })
+  }) } catch { window.dispatchEvent(new Event("storage-full")) }
 }
 
 // 记录书架书籍的章节快照（加入书架 / 打开详情时调用），作为更新检测基线。
@@ -290,7 +307,7 @@ export function saveSourceEnabled(map: Record<string, boolean>): void {
 }
 
 export function loadSettings(): Settings {
-  const current = readJSON<Settings>(SETTINGS_KEY, defaultSettings)
+  const current = readJSON<Settings>(SETTINGS_KEY, { ...defaultSettings })
   // 从 v2 迁移：保留阅读偏好，书架强制回到宫格三列（列数由布局固定，不再读旧 columns）
   if (!localStorage.getItem(SETTINGS_KEY)) {
     const legacyRaw = localStorage.getItem(LEGACY_SETTINGS_KEY)
@@ -300,13 +317,14 @@ export function loadSettings(): Settings {
         Object.assign(current, { ...legacy, shelfMode: 'grid', columns: 3, sortBy: legacy.sortBy || 'added' })
       } catch (e) { /* ignore */ }
     }
-    saveSettings(current)
+    try { saveSettings(current) } catch { /* 旧数据迁移前可能没有空间 */ }
   }
   return current
 }
 
 export function saveSettings(s: Settings): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(s))
+  window.dispatchEvent(new Event('zyyue-settings'))
 }
 
 // 发现页选中的书源：跨界面持久化。点书籍进详情再返回时保持用户选择，不回退默认源。
@@ -427,6 +445,7 @@ export function clearReadStats(): void {
 export type NoteColor = 'yellow' | 'green' | 'blue' | 'pink'
 
 export interface Note {
+  bookmark?: {page:number;offset?:number;ratio?:number}
   id: string
   bookUrl: string
   bookName: string
@@ -445,7 +464,7 @@ export function loadNotes(): Note[] {
 }
 
 export function saveNotes(notes: Note[]): void {
-  try { localStorage.setItem(NOTES_KEY, JSON.stringify(notes.slice(0, 500))) } catch { /* ignore */ }
+  localStorage.setItem(NOTES_KEY, JSON.stringify(notes))
 }
 
 export function addNote(note: Omit<Note, 'id' | 'createdAt'>): Note[] {
@@ -471,7 +490,7 @@ export function removeNote(id: string): Note[] {
 }
 
 export function getChapterNotes(bookUrl: string, chapterUrl: string): Note[] {
-  return loadNotes().filter(n => n.bookUrl === bookUrl && n.chapterUrl === chapterUrl)
+  return loadNotes().filter(n => n.bookUrl === bookUrl && n.chapterUrl === chapterUrl && !n.bookmark)
 }
 
 // ===== 书架分组 =====
@@ -497,7 +516,7 @@ export function buildSyncSnapshot(): SyncSnapshot {
   return {
     v: 1,
     at: Date.now(),
-    shelf: loadShelf(),
+    shelf: loadShelf().map(({ bodyId, content, ...book }) => book),
     history: loadReadHistory(),
     stats: loadReadStats(),
     notes: loadNotes()
@@ -513,18 +532,23 @@ export function applySyncSnapshot(s: SyncSnapshot): void {
   for (const b of loadShelf()) shelfMap.set(b.url, b)
   for (const b of (s.shelf || [])) {
     const cur = shelfMap.get(b.url)
-    if (!cur || (b.addedAt || 0) > (cur.addedAt || 0)) shelfMap.set(b.url, b)
+    if (!cur || (b.lastReadAt || b.addedAt || 0) > (cur.lastReadAt || cur.addedAt || 0)) {
+      shelfMap.set(b.url, { ...b, bodyId: b.bodyId || cur?.bodyId, content: cur?.content || b.content })
+    } else if (cur.local && b.bodyId) {
+      // 恢复原文不应回退已同步的较新进度。
+      shelfMap.set(b.url, { ...cur, bodyId: b.bodyId })
+    }
   }
   saveShelf([...shelfMap.values()])
   // 阅读记录：按 bookUrl+chapterUrl 合并，取较新
   const hMap = new Map<string, ReadRecord>()
-  for (const r of loadReadHistory()) hMap.set(r.bookUrl + '|' + r.chapterUrl, r)
+  for (const r of loadReadHistory()) hMap.set(r.bookUrl, r)
   for (const r of (s.history || [])) {
-    const k = r.bookUrl + '|' + r.chapterUrl
+    const k = r.bookUrl
     const cur = hMap.get(k)
     if (!cur || (r.time || 0) > (cur.time || 0)) hMap.set(k, r)
   }
-  localStorage.setItem(READ_HISTORY_KEY, JSON.stringify([...hMap.values()].slice(0, 500)))
+  localStorage.setItem(READ_HISTORY_KEY, JSON.stringify([...hMap.values()].sort((a,b) => b.time - a.time).slice(0, 100)))
   // 阅读统计：按天/按书取较大值，避免重复计时
   const local = loadReadStats()
   const remote = s.stats || { days: {}, books: {}, bookNames: {}, totalSeconds: 0, updatedAt: 0 }

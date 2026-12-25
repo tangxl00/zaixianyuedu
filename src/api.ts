@@ -11,6 +11,7 @@ import {
 import { toSimplified } from './booksource/zh'
 import { loadSourceEnabled } from './store'
 import { relayProbeUrl, relayRawUrl } from './config'
+import { library } from './library'
 import { idbGetContent, idbSetContent } from './content-idb'
 
 export interface SearchBook {
@@ -64,7 +65,28 @@ function qimaoBook(b: { name: string; author: string; kind: string; wordCount: s
 // 轻量内存缓存：详情页与阅读器共享，避免重复网络往返。
 const bookCache = new Map<string, BookInfo>()
 const tocCache = new Map<string, { chapters: Chapter[]; nextUrl: string }>()
-export const contentCache = new Map<string, ContentResult>()
+class RecentContent extends Map<string, ContentResult> {
+  set(key: string, value: ContentResult) {
+    this.delete(key)
+    super.set(key,value)
+    if (this.size > 40) this.delete(this.keys().next().value!)
+    return this
+  }
+}
+export const contentCache = new RecentContent()
+type Toc = { chapters: Chapter[]; nextUrl: string }
+const tocJobs = new Map<string, Promise<Toc>>()
+const jobs = new Map<string, {
+  promise: Promise<ContentResult>
+  first?: ContentResult
+  listeners: Set<(value: ContentResult) => void>
+}>()
+export function clearMetadata() {
+  diskCache = {}
+  localStorage.removeItem(DISK_CACHE_KEY)
+  bookCache.clear()
+  tocCache.clear()
+}
 
 // 持久化缓存：书籍详情与目录跨会话复用，显著降低书架/详情首屏等待。
 // 仅缓存体积小的元数据，正文仍走内存缓存 + 预取，避免撑爆 localStorage 配额。
@@ -608,7 +630,21 @@ export async function getBook(url: string, sourceId?: string): Promise<BookInfo>
   return final
 }
 
-export async function getToc(url: string, sourceId?: string): Promise<{ chapters: Chapter[]; nextUrl: string }> {
+export function getToc(url: string, sourceId?: string): Promise<Toc> {
+  const key = absoluteUrl(url,sourceOf(url,sourceId).bookSourceUrl)
+  if(!navigator.onLine) return library<Toc>('downloads','get','toc:'+url).then(t=>t || loadToc(url,sourceId))
+  const existing = tocJobs.get(key)
+  if (existing) return existing
+  const job = loadToc(url,sourceId).catch(async error=>{
+    const saved = await library<Toc>('downloads','get','toc:'+url).catch(()=>null)
+    if(saved?.chapters.length) return saved
+    throw error
+  }).finally(() => tocJobs.delete(key))
+  tocJobs.set(key,job)
+  return job
+}
+
+async function loadToc(url: string, sourceId?: string): Promise<{ chapters: Chapter[]; nextUrl: string }> {
   const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
   if (isQimao(source) || isQimaoUrl(full)) {
@@ -677,16 +713,38 @@ function chapterNumber(text: string): string {
   return m ? m[1] : ''
 }
 
-export async function getContentChain(
+export function getContentChain(firstUrl: string, sourceId?: string, listener?: (r: ContentResult) => void) {
+  const cached = contentCache.get(firstUrl)
+  if (cached) return Promise.resolve(cached)
+  let job = jobs.get(firstUrl)
+  if (!job) {
+    const listeners = new Set<(value: ContentResult) => void>()
+    const promise = readChain(firstUrl, sourceId, first => {
+      const active = jobs.get(firstUrl)
+      if (active) active.first = first
+      for (const notify of listeners) notify(first)
+    }).finally(() => jobs.delete(firstUrl))
+    job = { promise, listeners }
+    jobs.set(firstUrl, job)
+  }
+  if (listener) {
+    job.listeners.add(listener)
+    if (job.first) listener(job.first)
+  }
+  return job.promise
+}
+
+async function readChain(
   firstUrl: string,
-  maxPages = 5,
   sourceId?: string,
   onFirstPage?: (r: ContentResult) => void
 ): Promise<ContentResult> {
   const cached = contentCache.get(firstUrl)
   if (cached) return cached
   // 磁盘兜底：冷启动时内存缓存为空，先查 IndexedDB（已读章秒开，不再 100% 走网络）。
-  const disk = await idbGetContent(firstUrl)
+  // 旧缓存可能是被截断的三页预热结果。新版只写入已确认结束的章节。
+  const pinned = await library<ContentResult>('downloads','get',firstUrl).catch(() => null)
+  const disk = pinned || await idbGetContent('complete:'+firstUrl)
   if (disk) {
     contentCache.set(firstUrl, disk)
     if (onFirstPage) onFirstPage(disk)
@@ -697,10 +755,12 @@ export async function getContentChain(
   let baseNo = ''
   const parts: string[] = []
   const seen = new Set<string>()
-  for (let i = 0; i < maxPages && url; i++) {
-    if (seen.has(url)) break
+  let complete = false
+  for (let i = 0; i < 32 && url; i++) {
+    if (seen.has(url)) throw new Error('书源分页循环，请尝试换源')
     seen.add(url)
     const r = await getContent(url, sourceId)
+    if (!r.content?.trim()) throw new Error('章节内容为空，请尝试换源')
     title = title || r.title
     // 第一页到达即刻回调：Reader 先渲染首屏、关闭「加载正文…」，后续分页后台补全。
     // 不写入 contentCache（内容未完整），避免翻章时拿到半章。
@@ -710,24 +770,25 @@ export async function getContentChain(
     if (i === 0) baseNo = pageNo
     // 跨章保护：分页正文或标题出现与本章不同的章节号，说明站点「下一页」已跳到下一章，停止拼接。
     // 这是速读谷分章偏移的根因：章末「下一页」指向下一章首页，导致下一章前半段混入上一章。
-    if (i > 0 && pageNo && baseNo && pageNo !== baseNo) break
+    if (i > 0 && pageNo && baseNo && pageNo !== baseNo) { complete = true; break }
     // 剔除本章后续分页里重复的本章标题段（首页保留标题，后续页去掉）。
     let content = r.content
     if (i > 0 && inlineTitle && chapterNumber(inlineTitle) === baseNo) {
       content = content.replace(/<p[^>]*>\s*[\s\S]*?<\/p>/i, '')
     }
     parts.push(content)
-    if (!r.nextUrl || r.nextUrl === url) break
+    if (!r.nextUrl) { complete = true; break }
     url = r.nextUrl
   }
+  if (!complete) throw new Error('分页未完整获取，请重试或换源')
   const result = { title, content: parts.join('<hr/>'), nextUrl: '' }
   contentCache.set(firstUrl, result)
-  void idbSetContent(firstUrl, result)
+  void idbSetContent('complete:'+firstUrl, result)
   return result
 }
 
-export function prefetchContent(url: string): void {
-  if (url && !contentCache.has(url)) void getContentChain(url).catch(() => {})
+export function prefetchContent(url: string,sourceId?:string): void {
+  if (url && !contentCache.has(url)) void getContentChain(url,sourceId).catch(() => {})
 }
 
 export async function fetchCover(url: string): Promise<string> {

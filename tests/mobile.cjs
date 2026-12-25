@@ -1,0 +1,187 @@
+const {chromium}=require('playwright')
+const fs=require('node:fs')
+const path=require('node:path')
+const assert=require('node:assert/strict')
+const {zipSync,strToU8}=require('fflate')
+const host='https://preview.invalid/'
+const dir=process.env.SCREEN_DIR
+async function run(){
+ const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined})
+ const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true,deviceScaleFactor:1,acceptDownloads:true})
+ const errors=[]
+ page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
+ page.setDefaultTimeout(6000)
+ const capture=async name=>{if(dir)await page.screenshot({path:path.join(dir,name+'.png')})}
+ const btn=name=>page.getByRole('button',{name,exact:true})
+ const text=name=>page.getByText(name,{exact:true})
+ const ready=()=>page.locator('.splash').waitFor({state:'detached'})
+ const shelf=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('zyyue.shelf.v1')))
+ const gap=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('zyyue.settings.v4')).paraGap)
+ const pages=[]
+ await page.route('**/*',async route=>{
+   const u=new URL(route.request().url())
+   if(u.origin+'/'===host && (/^\/(assets|fonts)\//.test(u.pathname)||u.pathname==='/')){
+     return route.fulfill({path:path.join('dist',u.pathname==='/'?'index.html':u.pathname)})
+   }
+   if(u.hostname==='www.sudugu520.com' || u.pathname==='/api/raw'){
+     const dest=new URL(u.searchParams.get('url')||u)
+     const file=dest.pathname
+     const n=parseInt(file.split('/').pop())||0
+     pages.push(file)
+     const html=n?'<div class="con"><p>第一章 来信</p><p>测试正文第'+n+'页</p></div>'+(n<6?'<div class="prenext"><span><a href="/123/'+(n+1)+'.html">下一页</a></span></div>':''):
+       '<ul id="list"><li><a href="/123/1.html">第一章 来信</a></li></ul>'
+     return route.fulfill({body:'<!doctype html><meta charset="utf-8">'+html,contentType:'text/html;charset=utf-8',headers:{'access-control-allow-origin':'*'}})
+   }
+   await route.abort()
+ })
+ try {
+   await page.goto(host)
+   await page.evaluate(()=>{
+     const names=['海风经过旧邮局','看不见的列车','雾岛来信','山河入梦','长安有时雨','人间草木集','北方小镇']
+     const story='第一章 退回的信\n这是第一章。\n第二章 潮声\n'+Array.from({length:80},(_,i)=>'海面上的第'+(i+1)+'道波光从船舷掠过。林青把钥匙攥在手里，朝灯塔的方向望去。\n“还要多久才到？”\n老人指向远处，薄雾里隐约浮现出码头的轮廓。').join('\n')
+     localStorage.setItem('zyyue.shelf.v1',JSON.stringify(names.map((name,i)=>({url:'local://b'+i,name,author:'本地导入',local:true,addedAt:10-i,content:story,lastReadUrl:i<3?'local://b'+i+'#1':'',lastReadName:'第二章 潮声',lastPage:0,lastReadAt:i<3?100-i:0,progress:[42,16,20][i]||0,coverUrl:''}))))
+   })
+   await page.reload()
+   await ready()
+   assert.ok((await shelf()).every(b=>b.bodyId&&!b.content),'migration')
+   assert.equal(await page.locator('.art-cover').count(),7)
+   await capture('new-shelf')
+   await page.locator('.recent-body').click()
+   await text('第二章 潮声').first().waitFor()
+   await page.locator('.pg .article p').first().waitFor()
+   await page.locator('.page-tap-right').tap()
+   await page.waitForTimeout(600)
+   const start=(await shelf())[0].offset
+   assert.ok(start>0,'progress')
+   await page.locator('.page-tap-center').tap()
+   await btn('排版').waitFor()
+   await page.waitForTimeout(300)
+   await capture('new-reader')
+   await btn('排版').click()
+   await btn('详细布局').click()
+   const range=page.locator('.layout-slider input').last()
+   assert.equal(await range.inputValue(),'12')
+   await range.press('ArrowRight')
+   await btn('取消').click()
+   assert.equal(await gap(),12)
+   await btn('排版').click()
+   await btn('详细布局').click()
+   await range.press('ArrowRight')
+   await btn('完成').click()
+   assert.equal(await gap(),14)
+   assert.equal((await shelf())[0].offset,start)
+   await btn('书签').click()
+   await btn('返回').click()
+   await page.locator('.recent-body').click()
+   await page.locator('.pg .article p').first().waitFor()
+   assert.equal((await shelf())[0].offset,start)
+   await btn('返回').click()
+   await btn('管理看不见的列车').click()
+   await btn('移除').click()
+   assert.equal((await shelf()).length,6)
+   await btn('撤销').click()
+   assert.equal((await shelf()).length,7)
+   const epub=zipSync({
+    'META-INF/container.xml':strToU8('<container><rootfile full-path="x.opf"/></container>'),
+    'x.opf':strToU8('<package><manifest><item id="c" href="x.xhtml"/></manifest><spine><itemref idref="c"/></spine></package>'),
+    'x.xhtml':strToU8('<html><body><h1>第一章</h1><p>测试电子书内容</p></body></html>')
+   })
+   await page.locator('input[type=file]').setInputFiles([
+     {name:'large.txt',mimeType:'text/plain',buffer:Buffer.from('甲'.repeat(6*1024*1024))},
+     {name:'book.epub',mimeType:'application/epub+zip',buffer:Buffer.from(epub)}
+   ])
+   await text('已导入 2 本').waitFor()
+   assert.ok((await shelf()).every(b=>b.bodyId&&!b.content))
+   assert.equal((await shelf()).length,9)
+   await page.getByRole('link',{name:'我的'}).click()
+   await page.getByText('离线与备份').first().click()
+   const pending=page.waitForEvent('download')
+   await btn('导出备份').click()
+   const file=await pending
+   const saved=JSON.parse(fs.readFileSync(await file.path(),'utf8'))
+   assert.equal(saved.data.shelf.length,9)
+   assert.equal(saved.data.shelf.find(b=>b.name==='large').content.length,6*1024*1024)
+   assert.match(saved.data.shelf.find(b=>b.name==='book').content,/测试电子书内容/)
+   assert.ok(saved.data.notes.some(n=>n.bookmark))
+   assert.ok(!('syncCode' in saved.prefs))
+   await page.locator('input[placeholder="输入原文关键词"]').fill('还要多久才到')
+   await btn('全文搜索').click()
+   await page.getByText(/找到 7 个匹配章节/).waitFor()
+   // 模拟新设备仅拉取进度，然后用稍旧的本地备份补回原书。
+   const newerTime=Date.now()+1
+   await page.evaluate(time=>{
+     const books=JSON.parse(localStorage.getItem('zyyue.shelf.v1'))
+     const book=books.find(b=>b.url==='local://b0')
+     delete book.bodyId
+     book.lastReadAt=time
+     localStorage.setItem('zyyue.shelf.v1',JSON.stringify([book]))
+   },newerTime)
+   page.once('dialog',d=>d.accept())
+   await page.locator('input[type=file]').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(saved))})
+   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('zyyue.shelf.v1')).length===9)
+   await page.waitForLoadState('load')
+   await ready()
+   assert.equal((await shelf()).length,9)
+   const repaired=(await shelf()).find(b=>b.url==='local://b0')
+   assert.ok(repaired.bodyId && repaired.lastReadAt===newerTime,'repair missing body without rolling back newer progress')
+   console.log('PASS repair missing local text and retain newer synced progress')
+   await page.goto(host+'#/')
+   await page.reload()
+   await ready()
+   await page.locator('.recent-body').click()
+   await page.locator('.pg .article p').first().waitFor()
+   await page.locator('.page-tap-center').tap()
+   await btn('目录').click()
+   await page.locator('.panel-toc button').first().click()
+   await page.locator('.pg .article').getByText('这是第一章。').waitFor()
+   await btn('返回上次位置').click()
+   await page.locator('.pg .article p').first().waitFor()
+   assert.equal((await shelf()).find(b=>b.url==='local://b0').offset,start)
+   await btn('排版').click()
+   await btn('翻页').click()
+   await page.locator('.mode-grid button').nth(1).click()
+   await page.locator('.reader-scrollChapter').waitFor()
+   await page.locator('.pg .page-sheet').evaluate(el=>{el.scrollTop=1400})
+   await page.waitForFunction(()=>document.querySelector('.pg .page-sheet').scrollTop>0)
+   await page.waitForTimeout(350)
+   assert.ok((await shelf()).find(b=>b.url==='local://b0').scrollRatio>0,'scroll')
+   await btn('返回').click()
+   await page.locator('.recent-body').click()
+   await page.locator('.pg .article p').first().waitFor()
+   assert.ok(await page.locator('.page-sheet').evaluate(el=>Math.abs(el.scrollTop-1400)<80),'restored scroll')
+   console.log('PASS restore, local search, chapter jump/back, scroll restore')
+   console.log('PASS migration, chapter resume, pagination anchor, layout cancel/save, bookmark, undo, large TXT, EPUB, backup')
+   await page.evaluate(()=>{
+     localStorage.setItem('zyyue.shelf.v1',JSON.stringify([{url:'https://www.sudugu520.com/123/',name:'测试',author:'甲',coverUrl:'',sourceId:'suduguu',lastReadUrl:'https://www.sudugu520.com/123/1.html',lastPage:0,lastReadName:'第一章',lastReadAt:123,addedAt:123,progress:1}]))
+   })
+   await page.goto(host+'#/')
+   await page.reload()
+   await ready()
+   await page.locator('.book-open').first().click()
+   await page.locator('.pg .article').getByText('测试正文第6页').waitFor()
+   assert.equal(pages.filter(x=>x==='/123/1.html').length,1)
+   console.log('PASS six-part chapter and shared request')
+   await btn('返回').click()
+   await page.getByRole('link',{name:'我的'}).click()
+   await page.getByText('离线与备份').first().click()
+   await btn('下载').click()
+   await page.getByText(/已保存 1 章/).waitFor()
+   await page.goto(host+'#/mine')
+   await page.getByText('清理正文缓存').click()
+   await page.getByText('清理目录缓存').click()
+   await page.context().setOffline(true)
+   await page.goto(host+'#/')
+   await page.reload()
+   await ready()
+   await page.locator('.book-open').first().click()
+   await page.locator('.pg .article').getByText('测试正文第6页').waitFor()
+   assert.equal(pages.filter(x=>x==='/123/1.html').length,1)
+   console.log('PASS pinned offline content survives cache clearing')
+   assert.deepEqual(errors,[])
+ } catch(e) {
+   await capture('failure')
+   console.error((await page.locator('body').innerText()).slice(-400),pages.slice(-10))
+   throw e
+ } finally {await browser.close()}
+}
+run().catch(e=>{console.error(e);process.exitCode=1})

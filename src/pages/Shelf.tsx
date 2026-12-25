@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { addToShelf, clearBookUpdate, loadShelf, loadSettings, markBookUpdate, markChapterBaseline, removeFromShelf, saveShelf, saveSettings, setBookGroup, SHELF_GROUPS, type ShelfBook, type Settings } from '../store'
+import { importBook } from '../library'
+import { Icon } from '../components/Icon'
+import { clearBookUpdate, loadShelf, loadSettings, markBookUpdate, markChapterBaseline, removeFromShelf, saveShelf, saveSettings, setBookGroup, SHELF_GROUPS, type ShelfBook, type Settings } from '../store'
 import { getBook, getToc, refreshToc } from '../api'
 import { CoverImage } from '../components/CoverImage'
 
@@ -26,6 +28,31 @@ export default function Shelf() {
   const [groupTarget, setGroupTarget] = useState<ShelfBook | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const nav = useNavigate()
+  const [query,setQuery] = useState('')
+  const [search,setSearch] = useState(false)
+  const [undo,setUndo] = useState<ShelfBook[]>([])
+  const [notice,setNotice] = useState('')
+  const [manage,setManage] = useState(false)
+  const [selected,setSelected] = useState<string[]>([])
+  const press = useRef<number>()
+  const held = useRef(false)
+  const start = useRef(0)
+  function change(list: ShelfBook[]) { saveShelf(list); setBooks(list) }
+  function remove(urls:string[]) {
+    const list = loadShelf()
+    setUndo(list.filter(b=>urls.includes(b.url)))
+    change(list.filter(b=>!urls.includes(b.url)))
+    setSelected([]); setManage(false); setGroupTarget(null)
+  }
+  function update(url:string, values:Partial<ShelfBook>) {
+    change(loadShelf().map(b=>b.url===url ? {...b,...values} : b))
+    setGroupTarget(null)
+  }
+  useEffect(()=>{
+    const timer = setTimeout(()=>{setUndo(prev=>prev.length?[]:prev);setNotice('')}, 6500)
+    return ()=>clearTimeout(timer)
+  },[undo.length,notice])
+
 
   // 追更提醒：前台检测到新章节时发系统通知。WebView 内 Notification 可能不可用，
   // 因此静默降级为应用内提示，不阻断检测流程。
@@ -73,7 +100,7 @@ export default function Shelf() {
     )
     if (!candidates.length) return
     setChecking(true)
-    await Promise.allSettled(candidates.map(async b => {
+    const check = async (b:ShelfBook) => {
       updateChecked.add(b.url)
       try {
         const { chapters } = force ? await refreshToc(b.url, b.sourceId) : await getToc(b.url, b.sourceId)
@@ -97,13 +124,15 @@ export default function Shelf() {
       } catch {
         // 单本失败不影响其他书籍的刷新结果。
       }
-    }))
+    }
+    for(let i=0;i<candidates.length;i+=3) await Promise.allSettled(candidates.slice(i,i+3).map(check))
     setChecking(false)
   }
 
   useEffect(() => {
     const list = loadShelf()
     setBooks(list)
+    const background = () => {
     // 历史书籍可能缺少封面：并发补全（封面与目录互不依赖，一起发起）。
     const coverJobs: Promise<void>[] = []
     for (const b of list) {
@@ -127,6 +156,11 @@ export default function Shelf() {
     // 非完本书更新检测：并发拉取目录，对比章节总数；带会话 + 时间双重节流。
     void checkUpdates(false)
     void Promise.allSettled(coverJobs)
+    }
+    const timer = window.setTimeout(background, document.querySelector('.splash') ? 3800 : 400)
+    const ready = () => { clearTimeout(timer); background() }
+    window.addEventListener('reader-ready',ready,{once:true})
+    return () => {clearTimeout(timer); window.removeEventListener('reader-ready',ready)}
   }, [])
 
   function patch(p: Partial<Settings>) {
@@ -138,36 +172,53 @@ export default function Shelf() {
 
   function doSort(mode: Settings['sortBy']) {
     patch({ sortBy: mode })
-    const sorted = [...loadShelf()].sort((a, b) => mode === 'name' ? a.name.localeCompare(b.name, 'zh-CN') : b.addedAt - a.addedAt)
-    setBooks(sorted)
-    saveShelf(sorted)
     setSortOpen(false)
-    setMenuOpen(false)
   }
 
   async function importLocal(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
+    const files = Array.from(e.target.files || [])
     e.target.value = ''
-    if (!file) return
-    const text = await file.text()
-    if (!text.trim()) return
-    const name = file.name.replace(/\.txt$/i, '')
-    addToShelf({
-      url: 'local://' + encodeURIComponent(name),
-      name,
-      author: '本地导入',
-      coverUrl: '',
-      content: text,
-      local: true
-    } as ShelfBook)
-    setBooks(loadShelf())
+    if (!files.length) return
     setMenuOpen(false)
+    setNotice('正在导入…')
+    const failed:string[] = []
+    for (const file of files) {
+      try { await importBook(file) }
+      catch(e) { failed.push(file.name+' '+String(e)) }
+    }
+    setBooks(loadShelf())
+    setNotice('已导入 '+(files.length-failed.length)+' 本'+(failed.length?'，失败 '+failed.length+' 本。'+failed[0]:''))
   }
 
   const isList = settings.shelfMode === 'list'
-  // 宫格模式固定一行三本，不再提供列数设置
-  const cols = isList ? 1 : 3
-  const visibleBooks = groupFilter === '全部' ? books : books.filter(b => (b.group || '未分组') === groupFilter)
+  const cols = isList ? 1 : settings.columns
+  const groups = [...new Set<string>([...SHELF_GROUPS,...books.map(b=>b.group || '未分组'),'未分组'])]
+  const recent = books.filter(b=>b.lastReadUrl).sort((a,b)=>(b.lastReadAt||0)-(a.lastReadAt||0))[0]
+  const hero = !manage && !search && groupFilter==='全部' && books.length>1 ? recent : null
+  const visibleBooks = books.filter(b=> (!hero || b.url!==hero.url) &&
+    (groupFilter==='全部'||(b.group||'未分组')===groupFilter) &&
+    (!query || (b.name+b.author).toLowerCase().includes(query.trim().toLowerCase())))
+    .sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(
+      settings.sortBy==='name'?a.name.localeCompare(b.name,'zh-CN'):
+      settings.sortBy==='added'?b.addedAt-a.addedAt:
+      settings.sortBy==='updated'?Number(!!b.hasUpdate)-Number(!!a.hasUpdate)||(b.lastCheckAt||0)-(a.lastCheckAt||0):
+      (b.lastReadAt||0)-(a.lastReadAt||0)||b.addedAt-a.addedAt))
+  const gestures = (b:ShelfBook) => ({
+    onPointerDown: () => {
+      held.current=false
+      clearTimeout(press.current)
+      press.current=window.setTimeout(()=>{held.current=true;setGroupTarget(b)},500)
+    },
+    onPointerUp:()=>clearTimeout(press.current),
+    onPointerCancel:()=>clearTimeout(press.current),
+    onPointerMove:(e:React.PointerEvent)=>{if(Math.abs(e.movementY)>5)clearTimeout(press.current)},
+    onContextMenu:(e:React.MouseEvent)=>{e.preventDefault(); held.current=true;setGroupTarget(b)},
+    onClick:()=> {
+      if (held.current) {held.current=false;return}
+      if (manage) setSelected(v=>v.includes(b.url)?v.filter(id=>id!==b.url):[...v,b.url])
+      else openRead(b)
+    }
+  })
   const openRead = (b: ShelfBook) => {
     if (b.hasUpdate) {
       clearBookUpdate(b.url)
@@ -183,74 +234,68 @@ export default function Shelf() {
 
   return (
     <section className="page shelf-page">
-      <div className="mobile-head">
-        <div className="head-left" />
-        <div className="head-title">书架</div>
-        <div className="head-right">
-          <button className={'icon-btn refresh-btn' + (checking ? ' spinning' : '')} title="一键检测更新" onClick={() => void checkUpdates(true)}>⟳</button>
-          <button className="icon-btn" title="菜单" onClick={() => setMenuOpen(!menuOpen)}>☰</button>
-          {menuOpen && (
-            <>
-              <div className="menu-mask" onClick={() => setMenuOpen(false)} />
-              <div className="pop-menu">
-                <button onClick={() => { setLayoutOpen(true); setMenuOpen(false) }}><span>⚙</span>书架设置</button>
-                <button onClick={() => fileRef.current?.click()}><span>↥</span>本地导入</button>
-                <button onClick={() => { setSortOpen(true); setMenuOpen(false) }}><span>☰</span>书架排序</button>
-                <button onClick={() => { void requestNotify(); setMenuOpen(false) }}><span>◔</span>{settings.updateNotify ? '关闭追更提醒' : '开启追更提醒'}</button>
-              </div>
-            </>
-          )}
+      <header className="shelf-head">
+        <h1>书架</h1>
+        <div>
+          <button className="icon-btn" aria-label="搜索书架" onClick={()=>{setSearch(!search);setQuery('')}}><Icon name="search"/></button>
+          <button className="icon-btn" aria-label="导入本地书籍" onClick={()=>fileRef.current?.click()}><Icon name="plus"/></button>
+          <button className="icon-btn" aria-label="更多" onClick={()=>setMenuOpen(!menuOpen)}><Icon name="more"/></button>
         </div>
-      </div>
-      <input ref={fileRef} type="file" accept=".txt,text/plain" hidden onChange={importLocal} />
-
-      {books.length > 0 && (
-        <div className="group-filter">
-          {['全部', ...SHELF_GROUPS, '未分组'].map(g => (
-            <button key={g} className={groupFilter === g ? 'on' : ''} onClick={() => setGroupFilter(g)}>{g}</button>
-          ))}
-        </div>
-      )}
-
-      {visibleBooks.length === 0 ? (
-        <div className="empty">
-          <div className="empty-icon">书</div>
-          <p>书架还是空的</p>
-          <span>去发现页搜索，或导入本地 TXT</span>
-          <button className="btn primary" onClick={() => nav('/discover')}>去发现</button>
-        </div>
-      ) : (
-        <div className={'shelf-grid' + (isList ? ' shelf-list' : '')} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
-          {visibleBooks.map(b => (
-            <div className={'shelf-card' + (isList ? ' list-card' : '')} key={b.url}>
-              <div className="cover" onClick={() => openRead(b)}>
-                <span className="cover-fallback">{b.name.slice(0, 1)}</span>
-                <CoverImage url={b.coverUrl} name={b.name} />
-                {b.progress > 0 && <i className="cover-progress">{b.progress.toFixed(1)}%</i>}
-                {b.hasUpdate && <i className="cover-update" title="点击重新检测" onClick={e => { e.stopPropagation(); void checkUpdates(true, b.url) }}>⟳ 有更新</i>}
-              </div>
-              <div className="shelf-meta">
-                <div className="shelf-name" title={b.name}>{b.name}</div>
-                <div className="shelf-author">{b.author || '佚名'}</div>
-                <div className="progress"><i style={{ width: (b.progress || 0) + '%' }} /></div>
-                <div className="shelf-last">{b.lastReadName ? '读到：' + b.lastReadName : '尚未开始阅读'}</div>
-              </div>
-              <div className="shelf-actions">
-                <button className="btn" onClick={() => openRead(b)}>
-                  {b.lastReadUrl ? '继续阅读' : '开始阅读'}
-                </button>
-                <button className="btn ghost" onClick={() => setGroupTarget(b)}>{b.group || '分组'}</button>
-                <button className="btn ghost danger" onClick={() => setBooks(removeFromShelf(b.url))}>移除</button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      </header>
+      {menuOpen && <><div className="menu-mask" onClick={()=>setMenuOpen(false)}/><div className="pop-menu shelf-pop">
+        <button onClick={()=>{setManage(!manage);setSelected([]);setMenuOpen(false)}}>{manage?'退出管理':'批量管理'}</button>
+        <button onClick={()=>{setLayoutOpen(true);setMenuOpen(false)}}>书架布局</button>
+        <button onClick={()=>{setSortOpen(true);setMenuOpen(false)}}>书架排序</button>
+        <button onClick={()=>{void checkUpdates(true);setMenuOpen(false)}}>检查更新</button>
+        <button onClick={()=>{void requestNotify();setMenuOpen(false)}}>{settings.updateNotify?'关闭':'开启'}追更提醒</button>
+        <button onClick={()=>nav('/library')}>离线与备份</button>
+      </div></>}
+      <input ref={fileRef} type="file" accept=".txt,.epub,text/plain,application/epub+zip" multiple hidden onChange={importLocal}/>
+      {search && <input autoFocus className="r-input" value={query} onChange={e=>setQuery(e.target.value)} placeholder="搜索书架中的书名或作者"/>}
+      {checking && <div className="muted">正在检查更新…</div>}
+      {hero && <div className="recent-book">
+        <button {...gestures(hero)} className="recent-body">
+          <span className="book-cover"><CoverImage name={hero.name} url={hero.coverUrl}/></span>
+          <span className="recent-meta"><small>最近阅读　·　{Math.round(hero.progress)}%</small><strong>{hero.name}</strong><span>{hero.lastReadName || '上次阅读位置'}</span><b>继续阅读　→</b></span>
+        </button>
+        <button aria-label="管理最近阅读" className="icon-btn" onClick={()=>setGroupTarget(hero)}><Icon name="more"/></button>
+      </div>}
+      {books.length>0 && <div className="group-filter">
+        {['全部',...groups].map(g=><button className={groupFilter===g?'on':''} key={g} onClick={()=>setGroupFilter(g)}>{g}</button>)}
+      </div>}
+      {manage && <div className="mini-row"><button onClick={()=>setSelected(visibleBooks.map(b=>b.url))}>全选</button>
+        <button disabled={!selected.length} onClick={()=>{
+          const group=prompt('输入目标分组')
+          if(group?.trim() && group!=='全部') {change(loadShelf().map(b=>selected.includes(b.url)?{...b,group:group.trim()}:b)); setSelected([])}
+        }}>分组</button>
+        <button disabled={!selected.length} onClick={()=>remove(selected)}>移除 {selected.length}</button>
+        <button onClick={()=>{setManage(false);setSelected([])}}>完成</button></div>}
+      {!visibleBooks.length ? <div className="empty">
+        <Icon name="shelf"/><p>{books.length?'没有符合条件的书籍':'书架还是空的'}</p>
+        <button className="btn primary" onClick={()=>nav('/discover')}>去发现</button>{' '}
+        <button className="btn" onClick={()=>fileRef.current?.click()}>导入 TXT / EPUB</button>
+      </div> : <div className={'bookshelf cols-'+cols} style={{gridTemplateColumns:'repeat('+cols+', minmax(0,1fr))'}}
+        onTouchStart={e=>{start.current=scrollY===0?e.touches[0].clientY:-1}}
+        onTouchEnd={e=>{if(start.current>=0 && e.changedTouches[0].clientY-start.current>95 && !checking)void checkUpdates(true)}}>
+        {visibleBooks.map(b=><div className={'book-cell'+(selected.includes(b.url)?' picked':'')} key={b.url}>
+          <button className="book-open" {...gestures(b)}>
+            <span className="book-cover"><CoverImage name={b.name} url={b.coverUrl}/>{b.hasUpdate && <i/>}</span>
+            <span className="book-info"><strong>{b.name}</strong>{isList && <span>{b.author} · {b.lastReadName || '尚未开始'}</span>}
+            <small>{b.pinned?'置顶 · ':''}{b.lastReadUrl?'已读 '+Math.round(b.progress)+'%':'未读'}</small></span>
+          </button>
+          {!manage && <button className="book-opt" aria-label={'管理'+b.name} onClick={()=>setGroupTarget(b)}><Icon name="more"/></button>}
+        </div>)}
+      </div>}
+      {(notice || undo.length>0) && <div className="app-notice" role="status">{notice||'已移除 '+undo.length+' 本'}
+        {undo.length>0 && <button onClick={()=>{const now=loadShelf();change([...undo.filter(b=>!now.some(n=>n.url===b.url)),...now]);setUndo([])}}>撤销</button>}
+      </div>}
 
       {sortOpen && (
         <div className="sheet-mask" onClick={() => setSortOpen(false)}>
           <div className="bottom-sheet" onClick={e => e.stopPropagation()}>
             <div className="sheet-title">书架排序</div>
+            <button className="sort-option" onClick={()=>doSort('recent')}>最近阅读 {settings.sortBy==='recent'?'✓':''}</button>
+            <button className="sort-option" onClick={()=>doSort('updated')}>有更新优先 {settings.sortBy==='updated'?'✓':''}</button>
             <button className={'sort-option' + (settings.sortBy === 'added' ? ' on' : '')} onClick={() => doSort('added')}>
               <span>◷</span><span>按添加时间</span>{settings.sortBy === 'added' && <i>✓</i>}
             </button>
@@ -273,6 +318,7 @@ export default function Shelf() {
                 <button className={settings.shelfMode === 'list' ? 'on' : ''} onClick={() => patch({ shelfMode: 'list' })}>列表模式</button>
               </div>
             </div>
+            <div className="mini-row">{[2,3,4].map(n=><button key={n} className={cols===n?'on':''} onClick={()=>patch({columns:n,shelfMode:'grid'})}>{n} 列</button>)}</div>
             <button className="btn primary sheet-done" onClick={() => setLayoutOpen(false)}>完成</button>
           </div>
         </div>
@@ -281,8 +327,15 @@ export default function Shelf() {
       {groupTarget && (
         <div className="sheet-mask" onClick={() => setGroupTarget(null)}>
           <div className="bottom-sheet" onClick={e => e.stopPropagation()}>
-            <div className="sheet-title">「{groupTarget.name}」分组</div>
-            {['', ...SHELF_GROUPS].map(g => (
+            <div className="sheet-title">{groupTarget.name}</div>
+            <div className="mini-row">
+              <button onClick={()=>update(groupTarget.url,{pinned:!groupTarget.pinned})}>{groupTarget.pinned?'取消置顶':'置顶'}</button>
+              <button onClick={()=>{const name=prompt('修改书名',groupTarget.name);if(name?.trim())update(groupTarget.url,{name:name.trim()})}}>改名</button>
+              {!groupTarget.local && <button onClick={()=>nav('/book?'+new URLSearchParams({url:groupTarget.url,sourceId:groupTarget.sourceId||''}))}>详情</button>}
+              <button onClick={()=>remove([groupTarget.url])}>移除</button>
+            </div>
+            <button className="sort-option" onClick={()=>{const g=prompt('新分组名称')?.trim();if(g && g!=='全部')update(groupTarget.url,{group:g})}}>＋ 自定义分组</button>
+            {['', ...groups.filter(g=>g!=='未分组')].map(g => (
               <button key={g || 'none'} className={'sort-option' + ((groupTarget.group || '') === g ? ' on' : '')} onClick={() => {
                 setBooks(setBookGroup(groupTarget.url, g))
                 setGroupTarget(null)

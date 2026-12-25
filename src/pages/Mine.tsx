@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ALL_SOURCES } from '../booksource/registry'
-import { getEnabledSources } from '../api'
+import { clearMetadata, contentCache, getEnabledSources } from '../api'
 import {
   APP_VERSION, manualCheckUpdate, openGitHubDownload, openPlatformDownload,
   pickPlatformAsset, preResolvePlatformUrl, useUpdateState, type ReleaseInfo
@@ -136,14 +136,13 @@ export default function Mine() {
   }
 
   function doClear() {
-    clearCache()
-    clearReadHistory()
-    setRecords([])
+    clearMetadata()
     setCacheMsg('缓存已清理')
     window.setTimeout(() => setCacheMsg(''), 2000)
   }
 
   async function doClearContent() {
+    contentCache.clear()
     const n = await idbClearContent()
     setContentCacheCount(0)
     setCacheMsg('已清理 ' + n + ' 章正文')
@@ -176,10 +175,16 @@ export default function Mine() {
           <span className="row-ico">▥</span><span>阅读统计</span><span className="row-count">{loadReadStats().totalSeconds > 0 ? Math.floor(loadReadStats().totalSeconds / 3600) + '小时' : '暂无数据'}</span><span className="row-arrow">›</span>
         </button>}
         <button className="mine-row" onClick={() => nav('/notes')}>
-          <span className="row-ico">✎</span><span>我的笔记</span><span className="row-count">{loadNotes().length} 条</span><span className="row-arrow">›</span>
+          <span className="row-ico">✎</span><span>笔记与书签</span><span className="row-count">{loadNotes().length} 条</span><span className="row-arrow">›</span>
         </button>
       </div>
 
+      <div className="mine-group">
+        <button className="mine-row" onClick={()=>nav('/library')}><span className="row-ico">↓</span><span>离线与备份</span><span className="row-count">下载 · 导出 · 恢复</span><span className="row-arrow">›</span></button>
+        <button className="mine-row" onClick={()=>{const s=loadSettings();saveSettings({...s,autoResume:!s.autoResume});setRecords(loadReadHistory())}}>
+          <span className="row-ico">↗</span><span>启动后直接续读</span><span className="row-count">{loadSettings().autoResume?'已开启':'已关闭'}</span>
+        </button>
+      </div>
       {appConfig.features.sync && <div className="mine-group">
         <div className="group-title">数据</div>
         <button className="mine-row" onClick={() => nav('/sync')}>
@@ -196,7 +201,7 @@ export default function Mine() {
           <span className="row-ico">⛁</span><span>书源管理</span><span className="row-count">{getEnabledSources().length}/{ALL_SOURCES.length} 启用</span><span className="row-arrow">›</span>
         </button>
         <button className="mine-row" onClick={doClear}>
-          <span className="row-ico">♲</span><span>清理缓存</span><span className="row-count">{cacheMsg || '搜索与阅读记录'}</span><span className="row-arrow">›</span>
+          <span className="row-ico">♲</span><span>清理目录缓存</span><span className="row-count">{cacheMsg || '保留书籍与记录'}</span><span className="row-arrow">›</span>
         </button>
         <button className="mine-row" onClick={() => void doClearContent()}>
           <span className="row-ico">▤</span><span>清理正文缓存</span><span className="row-count">{contentCacheCount + ' 章 · ≤50MB'}</span><span className="row-arrow">›</span>

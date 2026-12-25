@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { Icon } from './components/Icon'
+import { migrateBooks } from './library'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { loadSettings } from './store'
 import { syncCloudSources } from './booksource/cloud-sync'
@@ -9,27 +11,28 @@ import Discover from './pages/Discover'
 import Mine from './pages/Mine'
 import Search from './pages/Search'
 import Detail from './pages/Detail'
-import Reader from './pages/Reader'
-import ReadingHistory from './pages/ReadingHistory'
-import SourceManage from './pages/SourceManage'
-import Stats from './pages/Stats'
-import Notes from './pages/Notes'
-import Sync from './pages/Sync'
+const Library = lazy(()=>import('./pages/Library'))
+const Reader = lazy(() => import('./pages/Reader'))
+const ReadingHistory = lazy(() => import('./pages/ReadingHistory'))
+const SourceManage = lazy(() => import('./pages/SourceManage'))
+const Stats = lazy(() => import('./pages/Stats'))
+const Notes = lazy(() => import('./pages/Notes'))
+const Sync = lazy(() => import('./pages/Sync'))
 import Splash from './components/Splash'
 
 function TabBar({ hasUpdate }: { hasUpdate: boolean }) {
   return (
     <nav className="tabbar">
       <NavLink to="/" end className={({ isActive }) => 'tab' + (isActive ? ' active' : '')}>
-        <span className="tab-icon">▤</span>
+        <Icon name="shelf"/>
         <span>书架</span>
       </NavLink>
       <NavLink to="/discover" className={({ isActive }) => 'tab' + (isActive ? ' active' : '')}>
-        <span className="tab-icon">◎</span>
+        <Icon name="discover"/>
         <span>发现</span>
       </NavLink>
       <NavLink to="/mine" className={({ isActive }) => 'tab' + (isActive ? ' active' : '')}>
-        <span className="tab-icon">♙</span>
+        <Icon name="mine"/>
         <span>我的</span>
         {hasUpdate && <span className="tab-update-dot" />}
       </NavLink>
@@ -43,7 +46,7 @@ function BackArrow() {
   const location = useLocation()
   const p = location.pathname
   // 阅读页返回箭头内置于顶部菜单，随菜单显隐，这里不再渲染。
-  const show = p.startsWith('/book') || p.startsWith('/search') || p.startsWith('/history') || p.startsWith('/sources') || p.startsWith('/stats') || p.startsWith('/notes') || p.startsWith('/sync')
+  const show = p.startsWith('/library') || p.startsWith('/book') || p.startsWith('/search') || p.startsWith('/history') || p.startsWith('/sources') || p.startsWith('/stats') || p.startsWith('/notes') || p.startsWith('/sync')
   if (!show) return null
   const onBack = () => nav(-1)
   return (
@@ -55,17 +58,20 @@ export default function App() {
   const location = useLocation()
   const [night, setNight] = useState(() => loadSettings().globalNight)
   const [showSplash, setShowSplash] = useState(true)
+  const [warning,setWarning] = useState("")
   const updateState = useUpdateState()
 
   useEffect(() => {
     const onStorage = () => setNight(loadSettings().globalNight)
     window.addEventListener('storage', onStorage)
     window.addEventListener('zyyue-settings', onStorage)
-    const timer = window.setInterval(onStorage, 1000)
+    const storageError = () => setWarning('存储空间不足，部分数据未保存。请备份并释放空间。')
+    window.addEventListener('storage-full', storageError)
+    void migrateBooks().catch(() => setWarning('原书迁移未完成，原有数据已保留。请检查存储空间。'))
     return () => {
       window.removeEventListener('storage', onStorage)
       window.removeEventListener('zyyue-settings', onStorage)
-      window.clearInterval(timer)
+      window.removeEventListener('storage-full', storageError)
     }
   }, [])
 
@@ -108,20 +114,22 @@ export default function App() {
     <div className={shellClass}>
       {showSplash && <Splash onDone={() => setShowSplash(false)} />}
       <BackArrow />
+      {warning && <button className="app-notice" onClick={()=>setWarning('')}>{warning} ×</button>}
       <main className={'main' + (fullscreen ? ' main-full' : '')}>
-        <Routes>
+        <Suspense fallback={<div className="loading">正在打开…</div>}><Routes>
           <Route path="/" element={<Shelf />} />
           <Route path="/discover" element={<Discover />} />
+          <Route path="/library" element={<Library />} />
           <Route path="/mine" element={<Mine />} />
           <Route path="/search" element={<Search />} />
           <Route path="/book" element={<Detail />} />
-          <Route path="/read" element={<Reader />} />
+          <Route path="/read" element={<Reader key={location.search} />} />
           <Route path="/history" element={<ReadingHistory />} />
           <Route path="/stats" element={<Stats />} />
           <Route path="/notes" element={<Notes />} />
           <Route path="/sync" element={<Sync />} />
           <Route path="/sources" element={<SourceManage />} />
-        </Routes>
+        </Routes></Suspense>
       </main>
       {!fullscreen && <TabBar hasUpdate={!!updateState?.hasUpdate} />}
     </div>

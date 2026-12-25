@@ -1,0 +1,16 @@
+const paths = {
+  search:'M20.5 20.5 16 16 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0',
+  plus:'M12 4v16M4 12h16', more:'M4 12h.6M12 12h.6M20 12h.6',
+  shelf:'M3 4v16M8 4v16M13 7v13M16 4l5 15', discover:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 8l-3 5-5 3 3-5Z',
+  mine:'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a8 5 0 0 1 16 0v2',
+  back:'m15 4-8 8 8 8', toc:'M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13',
+  tts:'M3 16v-4a9 9 0 0 1 18 0v4M3 13h4v7H5a2 2 0 0 1-2-2zM21 13h-4v7h2a2 2 0 0 0 2-2z',
+  notes:'M4 16 17 3l4 4L8 20l-5 1zM14 6l4 4M14 20h7',
+  settings:'M2 19 8 4l6 15m-9-6h6m10 6v-8m0 4a3.5 4 0 1 0-7 0 3.5 4 0 1 0 7 0',
+  night:'M21 14A9 9 0 1 1 10 3a8 8 0 0 0 11 11Z',
+  sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1 1m14 14 1 1M4 20l1-1M19 5l1-1',
+  mark:'M6 3h12v18l-6-4-6 4Z', delete:'M3 6h18M9 3h6M6 6l1 15h10l1-15M10 10v7m4-7v7'
+}
+export function Icon({name}:{name:keyof typeof paths}) {
+  return <svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={name==='more'?3.4:1.8} strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]}/></svg>
+}

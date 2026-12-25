@@ -10,6 +10,10 @@ export default function Detail() {
   const sourceId = params.get('sourceId') || ''
   const [book, setBook] = useState<BookInfo | null>(null)
   const [chapters, setChapters] = useState<Chapter[]>([])
+  const [query,setQuery]=useState('')
+  const [limit,setLimit]=useState(100)
+  const [tocError,setTocError]=useState('')
+  const [retry,setRetry]=useState(0)
   const [error, setError] = useState('')
   const [inShelf, setInShelf] = useState(false)
   const [descOpen, setDescOpen] = useState(false)
@@ -32,16 +36,17 @@ export default function Detail() {
     if (!url) return
     let alive = true
     setError('')
-    Promise.all([getBook(url, sourceId), getToc(url, sourceId)])
-      .then(([b, t]) => {
-        if (!alive) return
-        setBook(b)
-        setChapters(t.chapters)
-        setInShelf(loadShelf().some(x => x.url === url))
-      })
-      .catch(e => { if (alive) setError(String((e as Error).message || e)) })
-    return () => { alive = false }
-  }, [url, tocUrl, sourceId])
+    setTocError('')
+    setInShelf(loadShelf().some(x=>x.url===url))
+    void getBook(url, sourceId).then(b=>{if(alive)setBook(b)})
+      .catch(e=>{if(alive)setError(String(e))})
+    void getToc(url,sourceId).then(t=>{
+      if(!alive)return
+      setChapters(t.chapters)
+      if(!t.chapters.length)setTocError('没有找到章节')
+    }).catch(e=>{if(alive)setTocError(String(e))})
+    return ()=>{alive=false}
+  }, [url,sourceId,retry])
 
   // 续读：若书架已有进度，优先跳到上次章节与页；否则从第一章开始。
   function startReading() {
@@ -51,7 +56,7 @@ export default function Detail() {
       : (chapters[0]?.chapterUrl || tocUrl)
     const idx = chapters.findIndex(c => c.chapterUrl === chapterUrl)
     // 后台预取正文，阅读器打开时直接命中缓存，减少封面到正文的等待。
-    prefetchContent(chapterUrl)
+    prefetchContent(chapterUrl,sourceId)
     nav('/read?url=' + encodeURIComponent(chapterUrl) + '&book=' + encodeURIComponent(url)
       + '&name=' + encodeURIComponent(book?.name || '')
       + '&sourceId=' + encodeURIComponent(sourceId)
@@ -68,7 +73,7 @@ export default function Detail() {
     }
   }
 
-  if (error) return <section className="page"><div className="error">{error}</div></section>
+  if (error && !book) return <section className="page"><div className="error">{error}<button className="btn" onClick={()=>setRetry(retry+1)}>重试</button></div></section>
   if (!book) return <section className="page"><div className="loading">加载中…</div></section>
 
   return (
@@ -82,7 +87,7 @@ export default function Detail() {
           <div className="detail-meta">{book.author || '佚名'} · {book.kind || '小说'} · {book.wordCount || ''}</div>
           <div className="detail-meta">最新：{book.lastChapter || '—'}</div>
           <div className="detail-btns">
-            <button className="btn primary" onClick={startReading}>
+            <button disabled={!chapters.length} className="btn primary" onClick={startReading}>
               {loadShelf().find(x => x.url === url && x.lastReadUrl) ? '继续阅读' : '开始阅读'}
             </button>
             <button className={'btn ' + (inShelf ? '' : 'primary')} onClick={toggleShelf}>
@@ -102,15 +107,19 @@ export default function Detail() {
           <button className="toc-order-btn" onClick={toggleInvert}>{invert ? '倒序 ↓' : '正序 ↑'}</button>
         </div>
       </div>
+      {tocError && <div className="error">{tocError} <button className="btn" onClick={()=>setRetry(retry+1)}>重试</button></div>}
+      {!tocError && !chapters.length && <div className="loading">正在加载目录…</div>}
+      <input type="search" className="r-input" placeholder="搜索章节名或序号" value={query} onChange={e=>{setQuery(e.target.value);setLimit(100)}}/>
       <div className="toc-list">
-        {shownChapters.map((c, i) => {
-          const realIdx = invert ? chapters.length - 1 - i : i
+        {shownChapters.map((c,i)=>({c,realIdx:invert?chapters.length-1-i:i}))
+        .filter(({c,realIdx})=>!query||c.chapterName.includes(query)||String(realIdx+1)===query)
+        .slice(0,query?undefined:limit).map(({c,realIdx}) => {
           return (
             <div
-              key={c.chapterUrl + i}
+              key={c.chapterUrl + realIdx}
               className="toc-item"
               onClick={() => {
-                prefetchContent(c.chapterUrl)
+                prefetchContent(c.chapterUrl,sourceId)
                 nav('/read?url=' + encodeURIComponent(c.chapterUrl) + '&book=' + encodeURIComponent(url)
                   + '&idx=' + realIdx + '&name=' + encodeURIComponent(book.name)
                   + '&sourceId=' + encodeURIComponent(sourceId)
@@ -122,6 +131,7 @@ export default function Detail() {
           )
         })}
       </div>
+      {!query && limit<chapters.length && <button className="btn" onClick={()=>setLimit(limit+100)}>显示更多章节</button>}
     </section>
   )
 }

@@ -31,7 +31,7 @@ export default function Notes() {
     nav('/read?url=' + encodeURIComponent(n.chapterUrl)
       + '&book=' + encodeURIComponent(n.bookUrl)
       + '&name=' + encodeURIComponent(n.bookName)
-      + '&idx=0&page=0'
+      + '&page='+(n.bookmark?.page||0)+'&offset='+(n.bookmark?.offset||0)+'&ratio='+(n.bookmark?.ratio||0)
       + (s ? '&sourceId=' + encodeURIComponent(s.sourceId || '') : ''))
   }
 
@@ -39,10 +39,10 @@ export default function Notes() {
     <section className="page notes-page">
       <div className="mobile-head">
         <div className="head-left" />
-        <div className="head-title">我的笔记</div>
+        <div className="head-title">笔记与书签</div>
         <div className="head-right">
           {notes.length > 0 && <button className="link" onClick={() => {
-            if (window.confirm('确定清空全部划线与笔记？')) {
+            if (window.confirm('确定清空全部划线、笔记与书签？')) {
               notes.forEach(n => removeNote(n.id))
               setVersion(v => v + 1)
             }

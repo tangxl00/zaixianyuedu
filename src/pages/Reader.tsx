@@ -12,44 +12,16 @@ import {
   rateToPercent, setPreferredEngine, speakCloud, stopCloud, syncCloudToken, unlockAudioAutoplay, type TtsEngine
 } from '../cloud-tts'
 import {
-  addNote, addReadingTime, addToShelf, defaultSettings, getChapterNotes, loadNotes,
+  addNote, addReadingTime, addToShelf, defaultSettings, getChapterNotes, loadNotes, saveNotes,
   loadSettings, loadShelf, markChapterBaseline, removeNote, saveSettings,
   switchShelfSource, updateNote, updateProgress,
   type FontName, type Note, type NoteColor, type PageMode, type Settings, type ThemeName
 } from '../store'
+import { readBody, localHtml } from '../library'
+import { Icon } from '../components/Icon'
 import { pushPageDiag } from '../pagination-log'
 
-interface LocalChapter extends Chapter {
-  content?: string
-}
-
-// 章节标题识别：除「第X章/回/卷/部」外，补充 楔子/序章/番外/尾声/纯数字编号。
-// 供本地书籍章节切分与正文标题样式共用，避免两处正则不一致。
-const CHAPTER_TITLE_RE = /^(?:第[零一二三四五六七八九十百千万两\d]+[章节回卷部][^。]{0,40}|楔子|序章|序[幕]|番外(?:篇)?[一二三四五六七八九十\d]*|尾声|终章|后记|前言|引子|\d+[.、．])/
-
-function parseLocalChapters(text: string, base: string): LocalChapter[] {
-  const lines = text.replace(/\r/g, '').split('\n')
-  const chapters: LocalChapter[] = []
-  let title = '第一章'
-  let buf: string[] = []
-  const flush = () => {
-    if (!buf.length) return
-    chapters.push({ chapterName: title, chapterUrl: base + '#' + chapters.length, content: buf.join('\n') })
-    buf = []
-  }
-  for (const line of lines) {
-    const m = line.trim().match(CHAPTER_TITLE_RE)
-    if (m) {
-      flush()
-      title = m[0]
-    } else {
-      buf.push(line)
-    }
-  }
-  flush()
-  if (!chapters.length) chapters.push({ chapterName: '正文', chapterUrl: base + '#0', content: text })
-  return chapters
-}
+import { parseLocalChapters, CHAPTER_TITLE_RE, type LocalChapter } from '../chapters'
 
 // 书源正文常在章节开头带一个孤立标点段落（如单独的引号、破折号），
 // 排版上多占一行，端侧 Kokoro 又会因 OOV 无 token 返回空音频导致听书中断。
@@ -70,9 +42,9 @@ function stripPunctuationOnlyParagraphs(html: string): string {
 const THEMES: { key: ThemeName; label: string; bg: string; fg: string; sub: string }[] = [
   { key: 'white', label: '白色恋人', bg: '#FFFFFF', fg: '#0F1215', sub: '#767676' },
   { key: 'paper', label: '白灰', bg: '#F3F3F9', fg: '#414441', sub: '#72706B' },
-  { key: 'sepia', label: '浅杏', bg: '#F8F0D8', fg: '#4A5560', sub: '#82622C' },
+  { key: 'sepia', label: '浅杏', bg: '#F7F1DF', fg: '#34322E', sub: '#82622C' },
   { key: 'orange', label: '橘色撩心', bg: '#F4EBD0', fg: '#685210', sub: '#CAB679' },
-  { key: 'apricot', label: '阅-浅杏', bg: '#F8F0D8', fg: '#4A5560', sub: '#FDE293' },
+  { key: 'apricot', label: '阅-浅杏', bg: '#F7F1DF', fg: '#34322E', sub: '#FDE293' },
   { key: 'green', label: '阅-浅绿', bg: '#D4EDD0', fg: '#17500E', sub: '#37832B' },
   { key: 'teal', label: '阅-青绿', bg: '#B5EECD', fg: '#414C41', sub: '#266F45' },
   { key: 'brown', label: '阅-土棕', bg: '#D5C6AC', fg: '#494C49', sub: '#82622C' },
@@ -93,8 +65,7 @@ const LAYOUT_PRESETS: LayoutPreset[] = [
   { name: '常规', fontSize: 18, lineHeight: 1.7, paraGap: 12, titleSize: 24, letterSpacing: 0, padTop: 10 },
   { name: '简洁', fontSize: 16, lineHeight: 1.7, paraGap: 10, titleSize: 20, letterSpacing: 0, padTop: 8 },
   { name: '超紧凑', fontSize: 14, lineHeight: 1.5, paraGap: 3, titleSize: 16, letterSpacing: 0, padTop: 4 },
-  { name: '竖排', fontSize: 17, lineHeight: 1.8, paraGap: 18, titleSize: 22, letterSpacing: -2, padTop: 10 },
-  { name: '无', fontSize: 15, lineHeight: 1.6, paraGap: 6, titleSize: 15, letterSpacing: 0, padTop: 6 }
+  { name: '宽松', fontSize: 20, lineHeight: 1.8, paraGap: 16, titleSize: 26, letterSpacing: 0.5, padTop: 10 }
 ]
 
 // 字体名按 iOS / Android 双端系统字体族名排序，覆盖中文正文字形。
@@ -121,127 +92,7 @@ const PAGE_MODES: { key: PageMode; label: string }[] = [
   { key: 'none', label: '无动画' }
 ]
 
-// 把超高段落按中文标点拆成句子级小块，避免单个长段落撑破一屏。
-// 测量在 article 内进行，与 page-sheet 完全同构；红线：正文任何情况不越出内容区。
-function splitOversized(raw: string, box: HTMLElement, limit: number): string[] {
-  box.innerHTML = ''
-  box.insertAdjacentHTML('beforeend', raw)
-  // 只按高度判断：短段落（<300字）在大字号下同样会超高，字数短路会让末行落入裁剪区。
-  if (box.scrollHeight <= limit) return [raw]
-  const wrap = document.createElement('div')
-  wrap.innerHTML = raw
-  const el = wrap.firstElementChild as HTMLElement | null
-  if (!el || el.tagName !== 'P') return [raw]
-  const text = el.textContent || ''
-  const sentences = text.match(/[^。！？!?；;\n]+[。！？!?；;]?/g) || [text]
-  let buf = ''
-  // 保留原段落的 class（如 chapter-title），续段统一加 p-continuation 取消首行缩进，
-  // 避免同一自然段被拆成多块后每块都缩进两字、看起来像换了几个说话人。
-  const cls = (el.className || '').trim()
-  const attr = cls ? ' class="' + cls + '"' : ''
-  const contAttr = cls ? ' class="' + cls + ' p-continuation"' : ' class="p-continuation"'
-  let first = true
-  const parts: string[] = []
-  const pushChunk = (chunk: string) => {
-    if (!chunk) return
-    const open = first ? '<p' + attr + '>' : '<p' + contAttr + '>'
-    first = false
-    // 单句仍超高时按字符硬切，确保任何块都不越出内容区（正文不越界红线）。
-    box.innerHTML = '<p>' + chunk + '</p>'
-    if (box.scrollHeight <= limit) { parts.push(open + chunk + '</p>'); return }
-    const chars = Array.from(chunk)
-    const per = Math.max(1, Math.floor(chars.length / (Math.ceil(box.scrollHeight / limit) + 1)))
-    // 硬切出的每一块都视作续段（取消缩进）；仅当此前尚无任何块时第一块保留原缩进。
-    let subFirst = parts.length === 0
-    for (let i = 0; i < chars.length; i += per) {
-      parts.push('<p' + (subFirst ? attr : contAttr) + '>' + chars.slice(i, i + per).join('') + '</p>')
-      subFirst = false
-    }
-  }
-  for (const s of sentences) {
-    box.innerHTML = '<p>' + buf + s + '</p>'
-    if (box.scrollHeight > limit && buf) {
-      pushChunk(buf)
-      buf = s
-    } else {
-      buf += s
-    }
-  }
-  pushChunk(buf)
-  return parts.length ? parts : [raw]
-}
-
-// 把「放不进当前页剩余空间」的段落按行拆开：前段填满当前页，后段作为续段进下一页。
-// 旧逻辑把整段挪到下一页，导致当前页底部出现大片空白（用户反馈的「布局不稳」）。
-function locateTextPoint(el: HTMLElement, k: number): { node: Node; offset: number } {
-  const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-  let remaining = k
-  let last: { node: Node; offset: number } = { node: el, offset: 0 }
-  let n: Node | null = walker.nextNode()
-  while (n) {
-    const len = (n.nodeValue || '').length
-    if (remaining <= len) return { node: n, offset: remaining }
-    remaining -= len
-    last = { node: n, offset: len }
-    n = walker.nextNode()
-  }
-  return last
-}
-
-// 用 Range 切片，保留 <mark> 笔记高亮等内联结构；head=[0,k)，tail=[k,total)。
-function sliceParagraph(el: HTMLElement, from: number, to: number): DocumentFragment {
-  const a = locateTextPoint(el, from)
-  const b = locateTextPoint(el, to)
-  const range = el.ownerDocument.createRange()
-  range.setStart(a.node, a.offset)
-  range.setEnd(b.node, b.offset)
-  return range.cloneContents()
-}
-
-function fillRemaining(block: string, article: HTMLElement, limit: number): { head: string; tail: string } | null {
-  const wrap = document.createElement('div')
-  wrap.innerHTML = block
-  const el = wrap.firstElementChild as HTMLElement | null
-  if (!el || el.tagName !== 'P' || el.classList.contains('chapter-title')) return null
-  const total = (el.textContent || '').length
-  if (total < 4) return null
-  // article 末尾是刚插入的完整段落；先摘掉，读完当前页已用高度再放探针。
-  const mounted = article.lastElementChild as HTMLElement | null
-  if (!mounted) return null
-  mounted.remove()
-  const base = article.scrollHeight
-  const room = limit - base
-  if (room < 24) return null // 不足一行，拆了反而出现半行空白
-
-  const build = (k: number, tail: boolean, probe: boolean) => {
-    const out = el.cloneNode(false) as HTMLElement
-    if (tail) {
-      const cls = (out.className || '').split(/\s+/).filter(Boolean)
-      if (!cls.includes('p-continuation')) cls.push('p-continuation')
-      out.className = cls.join(' ')
-    } else if (probe) {
-      // 拆分头的段距交给下一页承担，避免多算一段空白把可容纳的行挤掉。
-      out.style.marginBottom = '0'
-    }
-    out.appendChild(sliceParagraph(el, tail ? k : 0, tail ? total : k))
-    return out
-  }
-  // 二分找「完整容纳的最大字符数」。前缀高度是行数阶梯函数，收敛即最后一行边界。
-  let lo = 0
-  let hi = total
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2)
-    const probe = build(mid, false, true)
-    article.appendChild(probe)
-    const fits = article.scrollHeight - base <= room
-    probe.remove()
-    if (fits) lo = mid
-    else hi = mid - 1
-  }
-  const k = lo
-  if (k < 4 || k >= total) return null // 拆不出有效头段，退回整段挪页
-  return { head: build(k, false, true).outerHTML, tail: build(k, true, false).outerHTML }
-}
+import { splitOversized, fillRemaining, locateTextPoint, sliceParagraph } from '../paginate'
 
 export default function Reader() {
   const [params] = useSearchParams()
@@ -254,10 +105,21 @@ export default function Reader() {
   const urlPage = params.get('page')
   const coverUrl = params.get('cover') || ''
   const sourceId = params.get('sourceId') || ''
-  const initialIdx = Number(urlIdx || 0)
+  const initialIdx = Math.max(0,Number(urlIdx)||0)
+  const [saved] = useState(()=>loadShelf().find(x=>x.url===bookUrl && x.lastReadUrl===initialUrl))
+  const anchor = useRef<number|undefined>(params.has('offset') ? Number(params.get('offset')) : saved?.offset)
+  const ratio = useRef(params.has('ratio')?Number(params.get('ratio')):saved?.scrollRatio || 0)
+  const starts = useRef<number[]>([])
+  const [partial,setPartial]=useState(false)
+  const [retry,setRetry] = useState(0)
+  const [tocQuery,setTocQuery] = useState('')
+  const [seek,setSeek] = useState<number|null>(null)
+  const [previous,setPrevious] = useState<{idx:number;page:number;offset?:number}|null>(null)
+  const [marks,setMarks] = useState(()=>loadNotes().filter(n=>n.bookUrl===bookUrl && n.bookmark))
+
   const isLocal = bookUrl.startsWith('local://')
   // 续读：URL 未显式指定页码时，从书架读取上次保存的页（章节由 initialUrl 定位）。
-  const savedPage = urlPage !== null ? Number(urlPage) || 0 : (loadShelf().find(x => x.url === bookUrl)?.lastPage || 0)
+  const savedPage = urlPage !== null ? Number(urlPage) || 0 : (saved?.lastPage || 0)
 
   const [chapters, setChapters] = useState<Chapter[]>([])
   const [idx, setIdx] = useState(initialIdx)
@@ -270,6 +132,7 @@ export default function Reader() {
   const prefetchedRef = useRef<string>('')
   const prefetchTimerRef = useRef<number | null>(null)
   const [settings, setSettings] = useState<Settings>(() => loadSettings())
+  const layoutStart = useRef<Settings|null>(null)
   const [chrome, setChrome] = useState(false)
   const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout' | 'flip' | 'brightness' | 'source' | 'tts' | 'notes'>('none')
   // 听书：端侧神经 TTS（Kokoro）逐段合成；倍速、定时、音色、起点在本地状态维护。
@@ -399,12 +262,22 @@ export default function Reader() {
 
   useEffect(() => {
     if (!bookUrl) return
+    let alive = true
     if (isLocal) {
       const book = loadShelf().find(b => b.url === bookUrl)
-      if (book?.content) setChapters(parseLocalChapters(book.content, bookUrl))
-      return
+      setLoading(true)
+      setError('')
+      void (async () => {
+        const text = book && await readBody(book)
+        if (!alive) return
+        if (!text) throw new Error('本机没有这本书的正文，请重新导入原文件')
+        const list = parseLocalChapters(text, bookUrl)
+        const found = list.findIndex(c => c.chapterUrl === initialUrl)
+        setIdx(found >= 0 ? found : Math.min(initialIdx,list.length-1))
+        setChapters(list)
+      })().catch(e => { if (alive) { setError(String(e));setLoading(false) } })
+      return () => { alive=false }
     }
-    let alive = true
     void getToc(bookUrl, sourceId).then(t => {
       if (!alive) return
       setChapters(t.chapters)
@@ -415,23 +288,32 @@ export default function Reader() {
         const found = t.chapters.findIndex(c => c.chapterUrl === initialUrl)
         if (found >= 0) setIdx(found)
       }
-    }).catch(() => {})
+      if (!t.chapters.length) throw new Error('目录为空')
+    }).catch(() => {
+      if (!alive) return
+      if (initialUrl && initialUrl !== bookUrl) {
+        setChapters([{chapterUrl:initialUrl,chapterName:saved?.lastReadName || '上次阅读'}])
+        setIdx(0)
+        showToast('目录暂不可用，已打开上次阅读的章节')
+      } else { setLoading(false);setError('目录加载失败，请重试或换源') }
+    })
     return () => { alive = false }
-  }, [bookUrl, isLocal, initialUrl, urlIdx, sourceId])
+  }, [bookUrl, isLocal, initialUrl, urlIdx, sourceId,retry])
 
   const current = chapters[idx]
   const targetUrl = current?.chapterUrl || initialUrl
 
   useEffect(() => {
-    if (!targetUrl) return
+    if (!targetUrl || (!current && (isLocal || initialUrl===bookUrl))) return
     let alive = true
     setLoading(true)
+    setPartial(false)
     setError('')
     // 页码恢复统一交给分页 effect 消费 pendingPageRef，此处不再重置 page，
     // 否则目录加载导致 current/idx 变化时会把已恢复的页码清成 0。
     if (isLocal) {
       const local = current as LocalChapter | undefined
-      const html = (local?.content || '').split('\n').filter(Boolean).map(l => '<p>' + l + '</p>').join('')
+      const html = localHtml(local?.content || '')
       setData({ title: local?.chapterName || '正文', content: html, nextUrl: '' })
       setLoading(false)
       return
@@ -439,39 +321,44 @@ export default function Reader() {
     const cached = contentCache.get(targetUrl)
     if (cached) {
       setData(cached)
-      if (bookUrl && current) updateProgress(bookUrl, current, chapterPercent(idx), pageRef.current)
+
       setLoading(false)
       return
     }
     // 两段式加载：第一页到达即渲染并关闭「加载正文…」，后续分页后台补全。
     // 慢章不再让用户对着空白页等待全部 5 页串行拉完。
-    void getContentChain(targetUrl, 5, sourceId, first => {
+    void getContentChain(targetUrl, sourceId, first => {
+      if (anchor.current || pendingPageRef.current) return
       if (!alive) return
+      setPartial(true)
       setData(first)
       setLoading(false)
     })
       .then(d => {
         if (!alive) return
         contentCache.set(targetUrl, d)
+        setPartial(false)
         setData(d)
-        if (bookUrl && current) updateProgress(bookUrl, current, chapterPercent(idx), pageRef.current)
+
       })
       .catch(e => { if (alive) setError(String((e as Error).message || e)) })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [targetUrl, bookUrl, current, chapters.length, idx, isLocal, sourceId])
+  }, [targetUrl, bookUrl, current, chapters.length, idx, isLocal, sourceId, retry])
 
   // 预缓存当前章之后的 3 章（朗读连续性的关键），延迟发起以免与当前章抢占网络。
   // 内容到达后：若正在云端朗读，立即把这章的句子批量预合成到音频缓存，翻章即可无缝续读。
   // 当前章首屏已渲染（不再 loading 且 data 到位）才允许预取；
   // 依赖用布尔 ready 而非 data 对象身份，避免首屏→完整内容更新时重跑并清掉定时器。
-  const prefetchReady = !loading && !!data && !!targetUrl
+  const prefetchReady = !partial && !loading && !!data && !!targetUrl
   useEffect(() => {
     if (isLocal || chapters.length === 0 || !prefetchReady) return
     if (prefetchedRef.current === targetUrl) return
     prefetchedRef.current = targetUrl
     let alive = true
-    const targets = chapters.slice(idx + 1, idx + 4).filter(c => !contentCache.has(c.chapterUrl))
+    const net = (navigator as Navigator & {connection?:{saveData?:boolean;effectiveType?:string}}).connection
+    const slow = net?.saveData || net?.effectiveType?.includes('2g')
+    const targets = [...chapters.slice(idx+1,idx+(slow?2:6)),...(slow?[]:chapters.slice(Math.max(0,idx-2),idx))].filter(c=>!contentCache.has(c.chapterUrl))
     const applyChapterAudio = (d: ContentResult) => {
       if (!ttsSpeakRef.current || ttsEngineRef.current !== 'cloud' || !cloudAvailable()) return
       const doc = new DOMParser().parseFromString(d.content, 'text/html')
@@ -501,7 +388,7 @@ export default function Reader() {
           const batch = targets.slice(i, i + 2)
           await Promise.all(batch.map(async c => {
             try {
-              const d = await getContentChain(c.chapterUrl, 5, sourceId)
+              const d = await getContentChain(c.chapterUrl, sourceId)
               if (!alive) return
               contentCache.set(c.chapterUrl, d)
               applyChapterAudio(d)
@@ -513,7 +400,7 @@ export default function Reader() {
       })()
     }, 350)
     return () => { alive = false }
-  }, [idx, chapters, isLocal, prefetchReady, targetUrl])
+  }, [idx, chapters, isLocal, prefetchReady, targetUrl,sourceId])
 
   // 追踪视口尺寸，屏幕旋转或窗口变化时重新分页。
   // 测量容器与 page-sheet 使用完全相同的 CSS 变量（--reader-pad-*），
@@ -570,29 +457,34 @@ export default function Reader() {
   // 因此 scrollHeight 超过可用高度即判定越界，正文不可能越过底部页码栏（红线）。
   useLayoutEffect(() => {
     if (!highlightedContent) { setPages([]); return }
-    if (isScrollMode) { setPages([highlightedContent]); return }
+    if (isScrollMode) { setPages([highlightedContent]); setPage(0);pageRef.current=0; return }
     const measure = measureRef.current
     if (!measure || !viewport.h) return
     // 页码恢复统一入口：首次打开/翻章回来两条路径共用，避免缓存命中时漏掉续读定位。
     const applyPages = (result: string[]) => {
       setPages(result)
-      if (pendingPageRef.current !== null) {
-        const target = pendingPageRef.current === 'end' ? result.length - 1 : Math.min(pendingPageRef.current, result.length - 1)
-        pendingPageRef.current = null
-        pageRef.current = target
-        setPage(target)
-        if (bookUrl && chapters[idx]) {
-          updateProgress(bookUrl, chapters[idx], chapterPercent(idx), target)
-        }
-      } else {
-        setPage(p => Math.min(p, result.length - 1))
+      const scratch = document.createElement('div')
+      let total = 0
+      starts.current = result.map(html=>{
+        const at=total
+        scratch.innerHTML=html
+        total+=(scratch.textContent||'').length
+        return at
+      })
+      const target = pendingPageRef.current === 'end' ? result.length-1 :
+        anchor.current !== undefined ? Math.max(0,starts.current.filter(x=>x<=anchor.current!).length-1) :
+        Math.max(0,Math.min(pendingPageRef.current ?? pageRef.current,result.length-1))
+      if (current) {
+        if (anchor.current===undefined || anchor.current>=total) anchor.current=starts.current[target]
+        pendingPageRef.current=null
+        updateProgress(bookUrl,current,chapterPercent(idx),target,anchor.current)
       }
+      pageRef.current=target
+      setPage(target)
     }
-    // 缓存键含宽度、不含高度：同一章首次打开与翻章回来时可用高度会差几十 px
-    // （字体/safe-area 注入时序），旧逻辑按两个高度各分一次 → 首屏铺满、返回留白。
-    // 内容/版式/字体状态一致就复用首次分页；真旋转屏改宽度，键变化自然重算。
+    // 版式和可用高度变化后按原文位置重新排版。
     const cacheKey = [
-      highlightedContent, fontEpoch, viewport.w,
+      highlightedContent, fontEpoch, viewport.w, viewport.h, settings.padX, settings.fontWeight, settings.titleSize, settings.titleBold,
       settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle,
       settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing,
       settings.padTop, settings.showStatusBar
@@ -613,7 +505,7 @@ export default function Reader() {
     const doc = new DOMParser().parseFromString(highlightedContent, 'text/html')
     const rawBlocks: string[] = []
     Array.from(doc.body.children).forEach((el, i) => {
-      const isTitle = CHAPTER_TITLE_RE.test((el.textContent || '').trim())
+      const isTitle = el.tagName==='P' && CHAPTER_TITLE_RE.test((el.textContent || '').trim())
       if (isTitle) {
         // 爱阅记「首页显示标题」关闭时，去掉本章第一个标题段。
         if (!settings.showTitle && i === 0) return
@@ -662,18 +554,19 @@ export default function Reader() {
     }
     writeDiag(result, 0, diagSplit, diagNoSplit)
     applyPages(result)
-  }, [highlightedContent, viewport.h, viewport.w, fontEpoch, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing, settings.padTop, settings.showStatusBar, bookUrl, idx])
+  }, [highlightedContent, viewport.h, viewport.w, fontEpoch, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing, settings.padTop, settings.showStatusBar, settings.padX, settings.fontWeight,settings.titleSize,settings.titleBold,bookUrl,idx,current])
 
   // 上下滑动(连续)：把下一章正文拼到当前章后面，滚动到底即可连续阅读。
   const [continuousHtml, setContinuousHtml] = useState('')
   useEffect(() => {
-    if (!isContinuous || !data || isLocal || idx >= chapters.length - 1) { setContinuousHtml(''); return }
+    if (!isContinuous || !data || idx >= chapters.length - 1) { setContinuousHtml(''); return }
+    if (isLocal) {setContinuousHtml(localHtml((chapters[idx+1] as LocalChapter).content || '')); return}
     const nextUrl = chapters[idx + 1].chapterUrl
     const cached = contentCache.get(nextUrl)
     if (cached) { setContinuousHtml(cached.content); return }
     let alive = true
     const timer = window.setTimeout(() => {
-      void getContentChain(nextUrl, 5, sourceId).then(d => {
+      void getContentChain(nextUrl, sourceId).then(d => {
         if (!alive) return
         contentCache.set(nextUrl, d)
         setContinuousHtml(d.content)
@@ -683,23 +576,82 @@ export default function Reader() {
   }, [isContinuous, data, idx, chapters, isLocal, sourceId])
 
   const displayPages = useMemo(
-    () => (isScrollMode ? (highlightedContent ? [highlightedContent + (isContinuous ? continuousHtml : '')] : []) : pages),
+    () => (isScrollMode ? (highlightedContent ? [highlightedContent + (isContinuous && continuousHtml ? '<div class="next-section">'+continuousHtml+'</div>' : '')] : []) : pages),
     [isScrollMode, isContinuous, continuousHtml, highlightedContent, pages]
   )
   const pageCount = displayPages.length
 
   const go = useCallback((next: number, atEnd = false) => {
-    if (next < 0 || next >= chapters.length) return
+    if (next < 0 || next >= chapters.length || next===idx) return
     // 翻章时停止当前章朗读，避免语音内容与章节脱节。
     void stopNeuralTts(); stopCloud()
     setTts(t => ({ ...t, speaking: false }))
+    anchor.current=undefined
+    ratio.current=atEnd?1:0
+    setSeek(null)
+    setContinuousHtml('')
     pendingPageRef.current = atEnd ? 'end' : 0
     setIdx(next)
     setData(null)
     setPanel('none')
     pageRef.current = 0
     setPage(0)
-  }, [chapters.length])
+  }, [chapters.length,idx])
+
+  function jump(next:number) {
+    if(next===idx) {setPanel('none');setSeek(null);return}
+    setPrevious({idx,page,offset:anchor.current})
+    go(next)
+  }
+
+  function toggleMark() {
+    if (!current) return
+    const old=marks.find(m=>m.chapterUrl===current.chapterUrl && (isScrollMode?Math.abs((m.bookmark?.ratio||0)-ratio.current)<0.01:m.bookmark?.page===page))
+    const next=old?removeNote(old.id):addNote({bookUrl,bookName,chapterUrl:current.chapterUrl,chapterName:current.chapterName,
+      text:(articleRef.current?.textContent||'').slice(0,60), comment:'书签',color:'green',bookmark:{page,offset:anchor.current,ratio:isScrollMode?ratio.current:undefined}})
+    setMarks(next.filter(n=>n.bookUrl===bookUrl && n.bookmark))
+    showToast(old?'已移除书签':'已添加书签')
+  }
+
+  useLayoutEffect(()=>{
+    if (!isScrollMode || !current || !highlightedContent) return
+    const el=articleRef.current?.parentElement
+    if(!el) return
+    const max=()=>Math.max(0,el.scrollHeight-el.clientHeight)
+    const limit=()=>el.querySelector<HTMLElement>('.next-section')?.offsetTop || max()
+    if(!ratio.current && anchor.current) {
+      const point=locateTextPoint(articleRef.current!,anchor.current)
+      const range=document.createRange()
+      range.setStart(point.node,point.offset);range.collapse(true)
+      ratio.current=Math.min(1,Math.max(0,(range.getBoundingClientRect().top-el.getBoundingClientRect().top+el.scrollTop-52)/Math.max(1,limit())))
+    }
+    el.scrollTop=ratio.current * limit()
+    pendingPageRef.current=null
+    let timer=0
+    const save=()=>{
+      let n=0
+      for(const p of Array.from(el.querySelectorAll('.article > p'))){
+        if(p.getBoundingClientRect().bottom>50)break
+        n+=(p.textContent||'').length
+      }
+      anchor.current=n
+      updateProgress(bookUrl,current,chapterPercent(idx),0,n,ratio.current)
+    }
+    const onScroll=()=>{
+      if(el.querySelector('.next-section') && el.scrollTop>=limit() && idx<chapters.length-1) {
+        clearTimeout(timer)
+        go(idx+1)
+        return
+      }
+      ratio.current=el.scrollTop/Math.max(1,limit())
+      clearTimeout(timer)
+      timer=window.setTimeout(save,200)
+    }
+    save()
+    el.addEventListener('scroll',onScroll)
+    window.addEventListener('pagehide', save)
+    return ()=>{el.removeEventListener('scroll',onScroll);window.removeEventListener('pagehide',save);clearTimeout(timer)}
+  },[isScrollMode,current,highlightedContent,continuousHtml,idx,page])
 
   // ===== 阅读计时 =====
   const flushReadingTime = useCallback(() => {
@@ -1004,7 +956,7 @@ export default function Reader() {
     if (item.page !== pageRef.current) {
       pageRef.current = item.page
       setPage(item.page)
-      if (bookUrl && chapters[idx]) updateProgress(bookUrl, chapters[idx], chapterPercent(idx), item.page)
+      if (bookUrl && chapters[idx]) updateProgress(bookUrl, chapters[idx], chapterPercent(idx), item.page,anchor.current=starts.current[item.page])
     }
     setTtsActiveIdx(pos)
     const ratePct = rateToPercent(ttsRateRef.current)
@@ -1122,6 +1074,7 @@ export default function Reader() {
   useEffect(() => {
     const root = viewportRef.current
     if (!root) return
+    if (isScrollMode) return
     const block = (e: Event) => e.preventDefault()
     // 只拦正文区与翻页热区；顶部栏、底部按钮、笔记浮条不拦，保证可点击可输入。
     const targets: Element[] = [
@@ -1139,7 +1092,7 @@ export default function Reader() {
         el.removeEventListener('touchmove', block)
       })
     }
-  }, [page, displayPages.length])
+  }, [page, displayPages.length,isScrollMode])
 
   function clearLongPressTimer() {
     if (longPressTimer.current) { window.clearTimeout(longPressTimer.current); longPressTimer.current = null }
@@ -1480,6 +1433,13 @@ export default function Reader() {
       }
       if (loadShelf().some(x => x.url === bookUrl)) {
         switchShelfSource(bookUrl, next)
+        const remapped = loadNotes().map(n=>{
+          if(n.bookUrl!==b.bookUrl)return n
+          const match=t.chapters.find(c=>normChapter(c.chapterName)===normChapter(n.chapterName)) ||
+            t.chapters.find(c=>chapterNo(n.chapterName)>0 && chapterNo(c.chapterName)===chapterNo(n.chapterName))
+          return match?{...n,chapterUrl:match.chapterUrl,chapterName:match.chapterName}:n
+        })
+        saveNotes(remapped)
       } else {
         addToShelf({ ...next, bookUrl: b.bookUrl } as Parameters<typeof addToShelf>[0])
       }
@@ -1513,10 +1473,16 @@ export default function Reader() {
   // 每次翻页立即落盘章/页进度，保证下次点开继续到相同位置。
   const turn = useCallback((dir: -1 | 1) => {
     if (!pageCount) return
+    const scroll=articleRef.current?.parentElement
+    if(isScrollMode && scroll && (dir<0?scroll.scrollTop>1:scroll.scrollTop+scroll.clientHeight<scroll.scrollHeight-1)){
+      scroll.scrollBy({top:dir*scroll.clientHeight*.84,behavior:'smooth'})
+      return
+    }
     const commit = (p: number) => {
+      anchor.current=starts.current[p]
       pageRef.current = p
       setPage(p)
-      if (bookUrl && chapters[idx]) updateProgress(bookUrl, chapters[idx], chapterPercent(idx), p)
+      if (bookUrl && chapters[idx]) updateProgress(bookUrl, chapters[idx], chapterPercent(idx), p,anchor.current)
     }
     const animateTo = (p: number) => {
       // 无动画/上下滚动：直接切换。
@@ -1530,13 +1496,14 @@ export default function Reader() {
     }
     if (dir === 1) {
       if (page < pageCount - 1) animateTo(page + 1)
+      else if (partial) showToast('正在补全本章，请稍候')
       else if (idx < chapters.length - 1) go(idx + 1)
       else showToast('已是最后一页')
     } else {
       if (page > 0) animateTo(page - 1)
       else go(idx - 1, true)
     }
-  }, [page, pageCount, idx, go, bookUrl, chapters, chapterPercent, settings.pageMode, isScrollMode])
+  }, [page, pageCount,partial, idx, go, bookUrl, chapters, chapterPercent, settings.pageMode, isScrollMode])
 
   // ===== 自动翻页 =====
   useEffect(() => {
@@ -1584,9 +1551,13 @@ export default function Reader() {
   function patch(p: Partial<Settings>) {
     const next = { ...settings, ...p }
     setSettings(next)
-    saveSettings(next)
-    window.dispatchEvent(new Event('zyyue-settings'))
+    if(panel!=='layout') saveSettings(next)
   }
+
+  useEffect(()=>{
+    if(panel==='layout') layoutStart.current=loadSettings()
+    else if(layoutStart.current) {setSettings(loadSettings());layoutStart.current=null}
+  },[panel])
 
   function toggleDayNight() {
     const night = settings.theme !== 'night'
@@ -1600,6 +1571,7 @@ export default function Reader() {
 
   // 退出阅读：若该书尚未加入书架，弹出提示询问是否加入；随后退回上一层级界面。
   function leaveReader() {
+    if (current && isScrollMode)updateProgress(bookUrl,current,chapterPercent(idx),0,anchor.current,ratio.current)
     const onShelf = loadShelf().some(b => b.url === bookUrl)
     if (!isLocal && bookUrl && !onShelf) {
       setShelfBook({ url: bookUrl, name: bookName || '这本书', author: bookAuthor, coverUrl })
@@ -1610,7 +1582,10 @@ export default function Reader() {
   }
 
   function confirmShelf(add: boolean) {
-    if (add && shelfBook) addToShelf({ ...shelfBook, bookUrl: shelfBook.url })
+    if (add && shelfBook) {
+      addToShelf({ ...shelfBook, bookUrl: shelfBook.url, sourceId })
+      if(current) updateProgress(bookUrl,current,chapterPercent(idx),page,anchor.current,ratio.current)
+    }
     setAskShelf(false)
     nav(-1)
   }
@@ -1720,9 +1695,11 @@ export default function Reader() {
   // 爱阅记布局参数以 CSS 变量注入：page-sheet 与 page-measure 同时继承，
   // 保证改字号/段距/字间距/上边距后测量与渲染仍完全同构（正文不越界红线）。
   const readerVars = {
+    '--reader-pad-x': settings.padX+'px',
+    '--reader-weight': settings.fontWeight,
     '--reader-pad-top': `calc(${36 + settings.padTop}px + ${settings.showStatusBar ? 'var(--safe-top)' : '0px'})`,
     // 段距按字号折算为 em：设定值以 18px 基准字号定义，字号变化时同比缩放。
-    '--reader-para-gap': (settings.paraGap / 18) + 'em',
+    '--reader-para-gap': settings.paraGap + 'px',
     '--reader-indent': (settings.firstLineIndent ?? 2) + 'em',
     '--reader-text-align': settings.textAlign || 'left',
     '--reader-letter': settings.letterSpacing + 'px',
@@ -1791,6 +1768,7 @@ export default function Reader() {
     }
     if (chrome || panel !== 'none') {
       setChrome(false)
+      setSeek(null)
       setPanel('none')
       return
     }
@@ -1813,12 +1791,16 @@ export default function Reader() {
       style={{ background: theme.bg, color: theme.fg, filter: `brightness(${settings.brightness})`, ...readerVars }}
     >
       {/* 顶部章节名常显：仅章节名，去掉「读书」前缀与右侧目录按钮 */}
-      <div className="reader-top reader-top-floating" onClick={e => e.stopPropagation()}>
-        <button className="icon-btn reader-top-back" onClick={leaveReader} aria-label="返回">‹</button>
-        <span className="reader-top-title">{chapters[idx]?.chapterName || data?.title || '正文'}</span>
-      </div>
+      {(!settings.immersive || chrome || error) && <div className="reader-top reader-top-floating" onClick={e => e.stopPropagation()}>
+        <button className="icon-btn reader-top-back" onClick={leaveReader} aria-label="返回"><Icon name="back"/></button>
+        <span className="reader-top-title">{current?.chapterName || data?.title || '正文'}</span>
+        <button className="icon-btn" aria-label="书签" onClick={toggleMark} aria-pressed={marks.some(m=>m.chapterUrl===current?.chapterUrl && m.bookmark?.page===page)}><Icon name="mark"/></button>
+      </div>}
 
-      {error && <div className="error reader-message">{error}</div>}
+      {error && <div className="error reader-message">{error}
+        <button className="btn" onClick={()=>{setError('');setRetry(n=>n+1)}}>重试</button>
+        {!isLocal && <button className="btn" onClick={()=>{setChrome(true);openSource()}}>换源</button>}
+      </div>}
       {loading && <div className="loading reader-message">加载正文…</div>}
 
       <div className={'page-track page-track-' + settings.pageMode}>
@@ -1838,7 +1820,7 @@ export default function Reader() {
                 fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, fontFamily: fontCss
               }}
             >
-              <div className="page-sheet">
+              <div className="page-sheet" onClick={isScrollMode?()=>handleTap('center'):undefined}>
                 <article
                   ref={i === page ? articleRef : undefined}
                   className="article"
@@ -1854,12 +1836,12 @@ export default function Reader() {
       {/* 隐藏测量容器：与正文同宽同 padding，用于按屏切分段落 */}
       <div className="page-measure" ref={measureRef} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, fontFamily: fontCss }} />
 
-      <div className="page-tap page-tap-left" onClick={() => handleTap('left')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={e => onTapZoneTouchEnd('left', e)} onContextMenu={preventNativeMenu} aria-label="上一页" />
+      {!isScrollMode && <><div className="page-tap page-tap-left" onClick={() => handleTap('left')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={e => onTapZoneTouchEnd('left', e)} onContextMenu={preventNativeMenu} aria-label="上一页" />
       <div className="page-tap page-tap-center" onClick={() => handleTap('center')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={e => onTapZoneTouchEnd('center', e)} onContextMenu={preventNativeMenu} aria-label="显示或隐藏控制栏" />
-      <div className="page-tap page-tap-right" onClick={() => handleTap('right')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={e => onTapZoneTouchEnd('right', e)} onContextMenu={preventNativeMenu} aria-label="下一页" />
+      <div className="page-tap page-tap-right" onClick={() => handleTap('right')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={e => onTapZoneTouchEnd('right', e)} onContextMenu={preventNativeMenu} aria-label="下一页" /></>}
 
       {/* 页码栏：仅居中页码，两侧为上一章/下一章；读到末页再翻会提示 */}
-      {chapters.length > 0 && (
+      {chapters.length > 0 && !settings.immersive && !chrome && (
         <div className="reader-page-bar" onClick={e => e.stopPropagation()}>
           <button className="reader-chapter-btn reader-chapter-text" disabled={idx <= 0} onClick={() => go(idx - 1, true)}>上一章</button>
           <span className="reader-page-fraction">{page + 1}<em>/</em>{pageCount}</span>
@@ -1868,13 +1850,6 @@ export default function Reader() {
             else go(idx + 1)
           }}>下一章</button>
         </div>
-      )}
-
-      {/* 换源浮动按钮：菜单唤起时出现在正文右下区域（红圈位置），点击弹出换源面板 */}
-      {chrome && !isLocal && (
-        <button className="reader-source-fab" onClick={e => { e.stopPropagation(); openSource() }} aria-label="换源">
-          <span className="rsf-icon">⇄</span><span>换源</span>
-        </button>
       )}
 
       {toast && <div className="reader-toast" role="status">{toast}</div>}
@@ -1901,36 +1876,23 @@ export default function Reader() {
 
       {chrome && (
         <div className="reader-chrome" onClick={e => e.stopPropagation()}>
-          <div className="chrome-grid chrome-grid-9">
-            <button className={panel === 'toc' ? 'on' : ''} onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>
-              <i className="ci">☰</i><span>目录</span>
-            </button>
-            <button className={panel === 'tts' || tts.speaking ? 'on' : ''} onClick={() => { setPanel(panel === 'tts' ? 'none' : 'tts'); clearPendingSelection() }}>
-              <i className="ci">♪</i><span>听书</span>
-            </button>
-            <button className={panel === 'notes' ? 'on' : ''} onClick={() => { setPanel(panel === 'notes' ? 'none' : 'notes'); clearPendingSelection() }}>
-              <i className="ci">✎</i><span>笔记</span>
-            </button>
-            <button onClick={toggleDayNight}>
-              <i className="ci">{settings.theme === 'night' ? '☀' : '☾'}</i><span>{settings.theme === 'night' ? '白天' : '夜间'}</span>
-            </button>
-            <button className={panel === 'settings' ? 'on' : ''} onClick={() => setPanel(panel === 'settings' ? 'none' : 'settings')}>
-              <i className="ci">Aa</i><span>字体</span>
-            </button>
-            <button className={panel === 'theme' ? 'on' : ''} onClick={() => setPanel(panel === 'theme' ? 'none' : 'theme')}>
-              <i className="ci">◐</i><span>主题</span>
-            </button>
-            <button className={panel === 'layout' ? 'on' : ''} onClick={() => setPanel(panel === 'layout' ? 'none' : 'layout')}>
-              <i className="ci">▤</i><span>布局</span>
-            </button>
-            <button className={panel === 'flip' ? 'on' : ''} onClick={() => setPanel(panel === 'flip' ? 'none' : 'flip')}>
-              <i className="ci">⇄</i><span>翻页</span>
-            </button>
-            <button className={panel === 'brightness' ? 'on' : ''} onClick={() => setPanel(panel === 'brightness' ? 'none' : 'brightness')}>
-              <i className="ci">☼</i><span>亮度</span>
-            </button>
+          {panel==='none' && <>
+            <div className="seek-row">
+              <button disabled={!idx} onClick={()=>go(idx-1,true)}>上一章</button>
+              <input aria-label="章节进度" type="range" min={0} max={Math.max(0,chapters.length-1)} value={seek??idx}
+                onChange={e=>setSeek(Number(e.target.value))}/>
+              <button disabled={idx>=chapters.length-1} onClick={()=>go(idx+1)}>下一章</button>
+            </div>
+            {seek!==null && <div className="mini-row"><button onClick={()=>jump(seek)}>跳到 {chapters[seek]?.chapterName}</button><button onClick={()=>setSeek(null)}>取消</button></div>}
+            {previous && <button className="link" onClick={()=>{go(previous.idx);anchor.current=previous.offset;pendingPageRef.current=previous.page;setPrevious(null)}}>返回上次位置</button>}
+          </>}
+          <div className="chrome-grid reader-five">
+            {([['toc','目录'],['tts','听书'],['notes','笔记'],['settings','排版']] as const).map(([key,label])=>
+              <button key={key} className={panel===key?'on':''} onClick={()=>setPanel(panel===key?'none':key)}><Icon name={key}/>{label}</button>)}
+            <button onClick={()=>{if(panel==='layout')setPanel('none'); const base=loadSettings(); const night=base.theme!=='night'
+              const next={...base,theme:(night?'night':'sepia') as ThemeName,globalNight:night};setSettings(next);saveSettings(next)
+            }}><Icon name={settings.theme==='night'?'sun':'night'}/>{settings.theme==='night'?'白天':'夜间'}</button>
           </div>
-
           {panel === 'tts' && (
             <div className="reader-panel settings-panel tts-panel">
               <div className="panel-head">听书 <span className="muted">云端神经音色 · 预取后三章，跨章不间断</span></div>
@@ -2017,6 +1979,7 @@ export default function Reader() {
 
           {panel === 'notes' && (
             <div className="reader-panel notes-panel">
+              <div className="mini-row"><button onClick={toggleMark}>添加 / 取消书签</button><button onClick={()=>nav('/notes')}>全部笔记与书签</button></div>
               <div className="panel-head">本章笔记 <span className="muted">共 {notes.length} 条</span></div>
               {notes.length === 0 ? (
                 <div className="empty small"><p>尚无笔记</p><span>长按正文段落即可划线或写想法</span></div>
@@ -2044,14 +2007,16 @@ export default function Reader() {
                   {settings.invertChapter ? '倒序 ↓' : '正序 ↑'}
                 </button>
               </div>
+              <input className="r-input" placeholder="章节名或序号" value={tocQuery} onChange={e=>setTocQuery(e.target.value)}/>
               <div className="panel-toc">
                 {tocItems.map((c, i) => {
                   const realIdx = settings.invertChapter ? chapters.length - 1 - i : i
+                  if(tocQuery && !c.chapterName.includes(tocQuery) && String(realIdx+1)!==tocQuery) return null
                   return (
                     <button
                       key={c.chapterUrl + i}
                       className={realIdx === idx ? 'on' : ''}
-                      onClick={() => go(realIdx)}
+                      onClick={() => jump(realIdx)}
                     >{c.chapterName}</button>
                   )
                 })}
@@ -2083,7 +2048,14 @@ export default function Reader() {
                   ))}
                 </div>
               </div>
-              <div className="font-source-note">内置思源字体库：思源黑体 / 思源宋体 / 霞鹜文楷 / 开源仿宋，已随应用安装，切换即刻生效</div>
+              <div className="mini-row">
+                <button onClick={()=>setPanel('layout')}>详细布局</button>
+                <button onClick={()=>setPanel('theme')}>主题</button>
+                <button onClick={()=>setPanel('flip')}>翻页</button>
+                <button onClick={()=>setPanel('brightness')}>亮度</button>
+                {!isLocal && <button onClick={openSource}>换源</button>}
+              </div>
+              <button className="option-row" onClick={()=>patch({immersive:!settings.immersive})}>沉浸阅读 {settings.immersive?'✓':'关闭'}</button>
             </div>
           )}
 
@@ -2133,7 +2105,7 @@ export default function Reader() {
                   </button>
                 ))}
               </div>
-              <button className="btn theme-back" onClick={() => setPanel('none')}>完成</button>
+              <button className="btn theme-back" onClick={() => {saveSettings(settings);setPanel('none')}}>完成</button>
             </div>
           )}
 
@@ -2176,7 +2148,7 @@ export default function Reader() {
 
           {panel === 'layout' && (
             <div className="reader-panel layout-panel">
-              <div className="panel-head">修改阅读布局配置</div>
+              <div className="panel-head">详细布局 · 实时预览</div>
               <div className="layout-group">常规</div>
               <div className="layout-card">
                 <div className="set-line">
@@ -2196,18 +2168,21 @@ export default function Reader() {
                   </div>
                 </div>
               </div>
-              <div className="layout-group">大标题 <small>每章第一页最前面显示的标题</small></div>
+              <div className="layout-group">正文与标题</div>
               <div className="layout-card">
                 <div className="set-line">
                   <span>首页显示标题</span>
                   <button className={'layout-switch' + (settings.showTitle ? ' on' : '')} onClick={() => patch({ showTitle: !settings.showTitle })}><i /></button>
                 </div>
                 {([
-                  ['字号', 'titleSize', 16, 36, 1],
+                  ['行高','lineHeight',1.3,2.4,0.1],
+                  ['左右边距','padX',8,44,2],
+                  ['正文粗细','fontWeight',400,700,100],
+                  ['标题字号', 'titleSize', 16, 36, 1],
                   ['加粗', 'titleBold', 0, 2, 1],
                   ['字间距', 'letterSpacing', -1, 4, 0.5],
                   ['上边距', 'padTop', 0, 40, 2],
-                  ['正文距', 'paraGap', 0, 60, 2]
+                  ['段间距', 'paraGap', 0, 60, 2]
                 ] as const).map(([label, key, min, max, step]) => (
                   <div className="set-line layout-slider" key={key}>
                     <span>{label}</span>
@@ -2215,7 +2190,7 @@ export default function Reader() {
                       type="range" min={min} max={max} step={step} value={settings[key]}
                       onChange={e => patch({ [key]: Number(e.target.value) } as Partial<Settings>)}
                     />
-                    <button onClick={() => patch({ [key]: Math.min(max, Number(settings[key]) + step) } as Partial<Settings>)}>+</button>
+                    <button onClick={() => patch({ [key]: Math.min(max, Number((Number(settings[key]) + step).toFixed(2))) } as Partial<Settings>)}>+</button>
                     <b>{settings[key]}</b>
                   </div>
                 ))}
@@ -2223,13 +2198,13 @@ export default function Reader() {
               <div className="layout-actions">
                 <button className="btn" onClick={() => setPanel('none')}>取消</button>
                 <button className="btn" onClick={() => patch({
-                  titleSize: defaultSettings.titleSize, titleBold: defaultSettings.titleBold,
+                  lineHeight:1.7, padX:22, fontWeight:400, titleSize: defaultSettings.titleSize, titleBold: defaultSettings.titleBold,
                   letterSpacing: defaultSettings.letterSpacing, padTop: defaultSettings.padTop,
                   paraGap: defaultSettings.paraGap, showTitle: defaultSettings.showTitle,
                   showStatusBar: defaultSettings.showStatusBar,
                   textAlign: defaultSettings.textAlign, firstLineIndent: defaultSettings.firstLineIndent
                 })}>还原</button>
-                <button className="btn primary" onClick={() => setPanel('none')}>完成</button>
+                <button className="btn primary" onClick={() => {saveSettings(settings);setPanel('none')}}>完成</button>
               </div>
             </div>
           )}

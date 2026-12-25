@@ -9,7 +9,8 @@ export default function Sync() {
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
-  const [lastAt, setLastAt] = useState('')
+  const [lastAt, setLast] = useState(()=>localStorage.getItem('zyyue.sync.time')||'')
+  function setLastAt(val:string) {setLast(val);localStorage.setItem('zyyue.sync.time',val)}
 
   function flash(text: string) {
     setMsg(text)
@@ -67,7 +68,7 @@ export default function Sync() {
       <div className="sync-hero">
         <div className="sync-hero-ico">☁</div>
         <div className="sync-hero-text">
-          <div className="sync-hero-title">用同步码搬家，无需注册</div>
+          <div className="sync-hero-title">同步书架和进度，本地原文请用备份迁移</div>
           <div className="sync-hero-sub">书架 · 阅读进度 · 划线笔记 · 阅读统计，一键跨设备迁移</div>
         </div>
       </div>

@@ -1,5 +1,7 @@
 // 云端书架同步：仅通过中转接口读写云数据库，App 不持有任何云凭证。
 // 同步码即凭证，用户输入自己的码即可在多设备间迁移书架/进度/笔记/统计。
+import { snapshot as localSnapshot } from './backup'
+import { library } from './library'
 import { RELAY_BASE, RELAY_CODE } from './config'
 import { applySyncSnapshot, buildSyncSnapshot, type SyncSnapshot } from './store'
 
@@ -37,7 +39,12 @@ export async function pullSync(code: string, merge = true): Promise<SyncPullResu
     } catch {
       return { ok: false, error: '云端数据格式错误' }
     }
-    if (merge) applySyncSnapshot(snapshot)
+    if (merge) {
+      // 设备内的正文 ID 无法跨设备使用。
+      for (const book of snapshot.shelf) delete book.bodyId
+      await library('backup','put','before',await localSnapshot())
+      applySyncSnapshot(snapshot)
+    }
     return { ok: true, snapshot, updatedAt: json.updatedAt }
   } catch (e) {
     return { ok: false, error: String((e as Error).message || e) }

@@ -1,0 +1,118 @@
+name: Build Android and iOS preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [reader-experience-preview]
+    paths-ignore:
+      - '**.md'
+      - 'sent-feedback-ids.json'
+permissions:
+  contents: read
+concurrency:
+  group: mobile-preview-${{ github.ref}}
+  cancel-in-progress: true
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Test the mobile reader
+        run: |
+          npm install --no-save --no-package-lock playwright@1.56.1
+          npx playwright install --with-deps chromium
+          node tests/mobile.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-preview
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+  android:
+    needs: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-preview
+          path: dist
+      - run: npm ci --no-audit --no-fund
+      - name: Build signed debug APK under isolated preview package
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          npx cap sync android
+          cd android
+          mkdir -p app/libs
+          curl --fail --location --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar -o app/libs/sherpa.aar
+          echo '4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50  app/libs/sherpa.aar' | sha256sum -c -
+          bash gradlew --no-daemon -PpreviewBuild assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../reader-preview.apk
+          cd ..
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify reader-preview.apk
+          sha256sum reader-preview.apk > android.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Android-APK-${{ github.run_number}}
+          path: |
+            reader-preview.apk
+            android.sha256
+          if-no-files-found: error
+  ios:
+    needs: web
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-preview
+          path: dist
+      - run: npm ci --no-audit --no-fund
+      - name: Build unsigned IPA
+        run: |
+          npx cap sync ios
+          node scripts/patch-ios-pbxproj.cjs
+          cd ios/App
+          pod install --repo-update
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir -p Payload
+          ditto "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/App.app" Payload/App.app
+          test -s Payload/App.app/App
+          zip -qry "$GITHUB_WORKSPACE/reader-unsigned.ipa" Payload
+          cd "$GITHUB_WORKSPACE"
+          unzip -tq reader-unsigned.ipa
+          shasum -a 256 reader-unsigned.ipa > ios.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iOS-unsigned-IPA-${{ github.run_number}}
+          path: |
+            reader-unsigned.ipa
+            ios.sha256
+          if-no-files-found: error

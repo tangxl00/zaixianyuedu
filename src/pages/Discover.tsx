@@ -1,3 +1,4 @@
+import Results from '../components/Results'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { explore, prefetchExplore, searchWithProgress, type SearchBook, type SourceSearchState } from '../api'
@@ -56,6 +57,7 @@ export default function Discover() {
   }, [historyOpen])
 
   useEffect(() => {
+    if(searchQuery)return
     let alive = true
     setLoading(true)
     setError('')
@@ -76,11 +78,13 @@ export default function Discover() {
       .catch(e => { if (alive) { setError(String((e as Error).message || e)); setBooks([]) } })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [category, sourceId, CATEGORIES])
+  }, [category, sourceId, CATEGORIES,searchQuery])
 
+  const sequence=useRef(0)
   async function doSearch(q: string) {
     const value = q.trim()
     if (!value) return
+    const id=++sequence.current
     addSearchHistory(value)
     setHistoryOpen(false)
     inputRef.current?.blur()
@@ -96,14 +100,16 @@ export default function Discover() {
     if (urlQuery !== value) nav('/discover?q=' + encodeURIComponent(value), { replace: true })
     try {
       const final = await searchWithProgress(value, (states, results) => {
+        if(id!==sequence.current)return
         setSearchStates(states)
         setSearchResults(results)
       })
-      setSearchResults(final)
+      if(id===sequence.current)setSearchResults(final)
     } catch (e) {
+      if(id!==sequence.current)return
       setError(String((e as Error).message || e))
     } finally {
-      setSearchLoading(false)
+      if(id===sequence.current)setSearchLoading(false)
     }
   }
 
@@ -113,19 +119,16 @@ export default function Discover() {
     saveDiscoverSearch({ query: searchQuery, results: searchResults, filter: searchFilter, sourceId, at: Date.now() })
   }, [searchQuery, searchResults, searchFilter, sourceId])
 
-  // 搜索结果按来源分组，书源名纵向排列在左侧，右侧只显示该书源结果。
-  const searchSourceFilters = useMemo(() => {
-    const map = new Map<string, string>()
-    searchResults.forEach(b => { if (b.sourceId) map.set(b.sourceId, b.sourceName || b.sourceId) })
-    return Array.from(map, ([id, name]) => ({
-      id, name, count: searchResults.filter(b => b.sourceId === id).length
-    }))
-  }, [searchResults])
-  const searchShown = searchFilter === 'all'
-    ? searchResults
-    : searchResults.filter(b => b.sourceId === searchFilter)
+  useEffect(()=>{
+    const key='results-scroll:'+location.hash
+    const pos=sessionStorage.getItem(key)
+    if(snapshot && pos) requestAnimationFrame(()=>{window.scrollTo(0,Number(pos));sessionStorage.removeItem(key)})
+  },[])
 
   function closeSearch() {
+    ++sequence.current
+    setSearchLoading(false)
+    setError('')
     clearDiscoverSearch()
     if (urlQuery) nav('/discover', { replace: true })
     setSearchQuery('')
@@ -146,7 +149,7 @@ export default function Discover() {
             value={key}
             onFocus={() => setHistoryOpen(true)}
             onChange={e => setKey(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') void doSearch(key) }}
+            onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void doSearch(key) }}
             placeholder="搜索书名 / 作者"
             autoComplete="off"
             autoCorrect="off"
@@ -181,7 +184,7 @@ export default function Discover() {
         )}
       </div>
 
-      <div className="category-tabs">
+      {!searchQuery && <div className="category-tabs">
         <label className="source-select">
           <span>书源：</span>
           <select value={sourceId} onChange={e => pickSource(e.target.value)}>
@@ -194,9 +197,9 @@ export default function Discover() {
             <button key={c.name} className={i === category ? 'on' : ''} onClick={() => setCategory(i)}>{c.name}</button>
           ))}
         </div>
-      </div>
+      </div>}
 
-      {appConfig.features.showMoodTags && (
+      {!searchQuery && appConfig.features.showMoodTags && (
         <div className="mood-tags">
           <span className="mood-label">按心情找</span>
           <div className="mood-scroll">
@@ -212,46 +215,10 @@ export default function Discover() {
       {searchQuery ? (
         <div className="discover-search-results">
           <div className="inline-search-head">
-            <span>“{searchQuery}” 的搜索结果 · 共 {searchResults.length} 本</span>
+            <span>“{searchQuery}” 的搜索结果</span>
             <button className="link" onClick={closeSearch}>返回分类</button>
           </div>
-          <div className="search-results-layout">
-            {searchSourceFilters.length > 0 && (
-              <div className="source-rail">
-                <button className={searchFilter === 'all' ? 'on' : ''} onClick={() => setSearchFilter('all')}>
-                  <span>全部</span><em>{searchResults.length}</em>
-                </button>
-                {searchSourceFilters.map(f => (
-                  <button key={f.id} className={searchFilter === f.id ? 'on' : ''} onClick={() => setSearchFilter(f.id)}>
-                    <span>{f.name}</span><em>{f.count}</em>
-                  </button>
-                ))}
-              </div>
-            )}
-            <div className="source-results">
-              {searchLoading && searchShown.length === 0 && <div className="loading">正在搜索多个书源…</div>}
-              {!searchLoading && searchShown.length === 0 && !error && (
-                <div className="empty small"><p>没有找到相关书籍</p><span>换个关键词试试</span></div>
-              )}
-              <div className="book-list">
-                {searchShown.map(b => (
-                  <div className="book-row" key={b.sourceId + '|' + b.bookUrl} onClick={() => nav('/book?url=' + encodeURIComponent(b.bookUrl)
-                    + '&sourceId=' + encodeURIComponent(b.sourceId)
-                    + '&name=' + encodeURIComponent(b.name)
-                    + '&author=' + encodeURIComponent(b.author || '')
-                    + '&cover=' + encodeURIComponent(b.coverUrl || ''))}>
-                    <div className="row-cover"><CoverImage url={b.coverUrl} name={b.name} /></div>
-                    <div className="row-info">
-                      <div className="row-title">{b.name}</div>
-                      <div className="row-sub">{b.author || '佚名'} · {b.kind || '小说'}{b.wordCount ? ' · ' + b.wordCount : ''}</div>
-                      <div className="row-last">{b.lastChapter ? '最新：' + b.lastChapter : ''}</div>
-                      <div className="row-source">来源：{b.sourceName || '未知书源'}</div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
+          <Results key={searchQuery} books={searchResults} filter={searchFilter} select={setSearchFilter} loading={searchLoading} error={error} states={searchStates} retry={()=>void doSearch(searchQuery)}/>
         </div>
       ) : (
         <>
