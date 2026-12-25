@@ -13,7 +13,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   web:
-    runs-on: ubuntu-latest
+    # Playwright 1.56 supports Ubuntu 24.04, but not the rolling 26.04 image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -27,8 +28,9 @@ jobs:
       - run: npm run build
       - name: Test the mobile reader
         run: |
-          npm install --no-save --no-package-lock playwright@1.56.1
-          npx playwright install --with-deps chromium
+          npm install --prefix "$RUNNER_TEMP/browser-tests" --no-save --no-package-lock playwright@1.56.1
+          export NODE_PATH="$RUNNER_TEMP/browser-tests/node_modules"
+          "$NODE_PATH/.bin/playwright" install --with-deps chromium
           node tests/mobile.cjs
       - uses: actions/upload-artifact@v4
         with:
@@ -38,7 +40,7 @@ jobs:
           retention-days: 3
   android:
     needs: web
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
