@@ -27,7 +27,6 @@ import {
 } from '../store'
 import { readBody, localHtml } from '../library'
 import { Icon } from '../components/Icon'
-import { pushPageDiag } from '../pagination-log'
 
 import { parseLocalChapters, CHAPTER_TITLE_RE, type LocalChapter } from '../chapters'
 
@@ -65,8 +64,6 @@ export default function Reader() {
   const starts = useRef<number[]>([])
   const [partial,setPartial]=useState(false)
   const [retry,setRetry] = useState(0)
-  const [tocQuery,setTocQuery] = useState('')
-  const [seek,setSeek] = useState<number|null>(null)
   const [previous,setPrevious] = useState<{idx:number;page:number;offset?:number;ratio:number}|null>(null)
   const [marks,setMarks] = useState(()=>loadNotes().filter(n=>n.bookUrl===bookUrl && n.bookmark))
 
@@ -458,15 +455,8 @@ export default function Reader() {
       settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing,
       settings.padTop, settings.showStatusBar
     ].join('\u0001')
-    const writeDiag = (pages: string[], hit: 0 | 1, split: number, nosplit: number) => {
-      pushPageDiag({
-        t: Date.now(), ch: chapters[idx]?.chapterName || '', vh: viewport.h, w: viewport.w,
-        fe: fontEpoch, hit, pages: pages.length,
-        sizes: pages.map(p => (p.match(/<p[ >]/g) || []).length), split, nosplit
-      })
-    }
     const hit = pagesCacheRef.current.get(cacheKey)
-    if (hit) { writeDiag(hit, 1, 0, 0); applyPages(hit); return }
+    if (hit) { applyPages(hit); return }
     // 在测量容器里放一个与正文完全一致的 article，保证 p 的缩进/段距/首行样式一致。
     let box = measure.querySelector('article')
     if (!box) { measure.innerHTML = '<article class="article"></article>'; box = measure.firstElementChild as HTMLElement }
@@ -493,8 +483,6 @@ export default function Reader() {
     article.innerHTML = ''
     const single: string[] = []
     let currentParts: string[] = []
-    let diagSplit = 0
-    let diagNoSplit = 0
     for (const block of blocks) {
       if(performance.now()-frame>14){await new Promise(requestAnimationFrame);if(aborted)return;frame=performance.now()}
       article.insertAdjacentHTML('beforeend', block)
@@ -509,14 +497,12 @@ export default function Reader() {
           single.push(title);currentParts=[block];article.innerHTML=block;continue
         }
         if (split) {
-          diagSplit++
           currentParts.push(split.head)
           single.push(currentParts.join(''))
           currentParts = [split.tail]
           article.innerHTML = ''
           article.insertAdjacentHTML('beforeend', split.tail)
         } else {
-          diagNoSplit++
           single.push(currentParts.join(''))
           currentParts = [block]
           article.innerHTML = ''
@@ -539,7 +525,6 @@ export default function Reader() {
       const oldest = pagesCacheRef.current.keys().next().value
       if (oldest !== undefined) pagesCacheRef.current.delete(oldest)
     }
-    writeDiag(result, 0, diagSplit, diagNoSplit)
     applyPages(result)
     }
     void calculate().catch(()=>{if(!aborted)setError('排版失败，请调整字号或重试')})
@@ -578,7 +563,6 @@ export default function Reader() {
     setTts(t => ({ ...t, speaking: false }))
     anchor.current=undefined
     ratio.current=atEnd?1:0
-    setSeek(null)
     setContinuousHtml('')
     pendingPageRef.current = atEnd ? 'end' : 0
     setIdx(next)
@@ -591,7 +575,7 @@ export default function Reader() {
   }, [chapters.length,idx])
 
   function jump(next:number) {
-    if(next===idx) {setPanel('none');setSeek(null);return}
+    if(next===idx) {setPanel('none');return}
     setPrevious({idx,page,offset:anchor.current,ratio:ratio.current})
     go(next)
   }
@@ -1597,7 +1581,6 @@ export default function Reader() {
     }
     if (chrome || panel !== 'none') {
       setChrome(false)
-      setSeek(null)
       setPanel('none')
       return
     }
@@ -1719,24 +1702,25 @@ export default function Reader() {
       )}
 
       {chrome && (
-        <div className="reader-chrome" onClick={e => e.stopPropagation()}>
-          {panel==='none' && <>
-            <div className="seek-row">
-              <button disabled={!idx} onClick={()=>go(idx-1,true)}>上一章</button>
-              <input aria-label="章节进度" type="range" min={0} max={Math.max(0,chapters.length-1)} value={seek??idx}
-                onChange={e=>setSeek(Number(e.target.value))}/>
-              <button disabled={idx>=chapters.length-1} onClick={()=>go(idx+1)}>下一章</button>
-            </div>
-            <label className="quick-light"><Icon name="sun"/><input type="range" min=".25" max="1.25" step=".05" value={settings.brightness} aria-label="快捷亮度" onChange={e=>patch({brightness:+e.target.value})}/></label>
-            {seek!==null && <div className="mini-row"><button onClick={()=>jump(seek)}>跳到 {chapters[seek]?.chapterName}</button><button onClick={()=>setSeek(null)}>取消</button></div>}
+        <div className={'reader-chrome'+(panel==='none'||panel==='brightness'?' reader-quick':'')} onClick={e => e.stopPropagation()}>
+          {(panel==='none'||panel==='brightness') && <>
+            {!isLocal && <button className="reader-source-fab" onClick={openSource} aria-label="换源">
+              <span className="rsf-icon">⇄</span><span>换源</span>
+            </button>}
+            {panel==='brightness' && <label className="quick-light">
+              <Icon name="sun"/>
+              <input type="range" min=".25" max="1.25" step=".05" value={settings.brightness}
+                aria-label="快捷亮度" onChange={e=>patch({brightness:+e.target.value})}/>
+              <span>{Math.round(settings.brightness*100)}%</span>
+            </label>}
             {previous && <button className="link" onClick={()=>{go(previous.idx);anchor.current=previous.offset;ratio.current=previous.ratio;pendingPageRef.current=previous.page;setPrevious(null)}}>返回上次位置</button>}
           </>}
-          <div className="chrome-grid reader-five">
-            {([['toc','目录'],['tts','听书'],['notes','笔记'],['settings','排版']] as const).map(([key,label])=>
-              <button key={key} className={panel===key?'on':''} onClick={()=>setPanel(panel===key?'none':key)}><Icon name={key}/>{label}</button>)}
+          <div className="chrome-grid reader-six">
+            {([['toc','目录'],['tts','听书'],['notes','笔记'],['settings','排版'],['brightness','亮度']] as const).map(([key,label])=>
+              <button key={key} aria-expanded={panel===key} className={panel===key?'on':''} onClick={()=>setPanel(panel===key?'none':key)}><Icon name={key==='brightness'?'sun':key}/>{label}</button>)}
             <button onClick={()=>{if(panel==='layout')setPanel('none'); const base=loadSettings(); const night=!base.globalNight
               const next={...base,theme:(night?base.nightTheme:'sepia') as ThemeName,globalNight:night,nightMode:'manual' as const};setSettings(next);saveSettings(next)
-            }}><Icon name={settings.globalNight?'sun':'night'}/>{settings.globalNight?'白天':'夜间'}</button>
+            }}><Icon name={settings.globalNight?'day':'night'}/>{settings.globalNight?'白天':'夜间'}</button>
           </div>
           {panel === 'tts' && (
             <div className="reader-panel settings-panel tts-panel">
@@ -1868,13 +1852,12 @@ export default function Reader() {
                   {settings.invertChapter ? '倒序' : '正序'}
                 </button>
               </div>
-              <input className="r-input" placeholder="章节名或序号" value={tocQuery} onChange={e=>setTocQuery(e.target.value)}/>
-              <Catalog book={bookUrl} chapters={chapters} idx={idx} query={tocQuery} invert={settings.invertChapter} jump={jump}/>
+              <Catalog book={bookUrl} chapters={chapters} idx={idx} query="" invert={settings.invertChapter} jump={jump}/>
             </div>
           )}
 
           {panel === 'settings' && (
-            <div className="reader-panel settings-panel">
+            <div className="reader-panel settings-panel type-settings">
               <div className="set-line">
                 <span>字号</span>
                 <button onClick={() => patch({ fontSize: Math.max(14, settings.fontSize - 1) })}>A-</button>
@@ -1897,25 +1880,27 @@ export default function Reader() {
                   ))}
                 </div>
               </div>
-              <div className="mini-row">
-                <button onClick={()=>setPanel('layout')}>详细布局</button>
-                <button onClick={()=>setPanel('theme')}>主题</button>
-                <button onClick={()=>setPanel('flip')}>翻页</button>
-                <button onClick={()=>setPanel('brightness')}>亮度</button>
-                {!isLocal && <button onClick={openSource}>换源</button>}
+              <div className="set-line">
+                <span>详细布局</span>
+                <button className="type-detail" aria-label="详细布局" onClick={()=>setPanel('layout')}>
+                  行高 {settings.lineHeight}　段距 {settings.paraGap}px<Icon name="right"/>
+                </button>
               </div>
-              <button className="option-row" onClick={()=>patch({immersive:!settings.immersive})}>沉浸阅读 {settings.immersive?<Icon name="check"/>:'关闭'}</button>
-            </div>
-          )}
-
-          {panel === 'brightness' && (
-            <div className="reader-panel settings-panel">
-              <div className="panel-head">亮度</div>
-              <div className="brightness-panel-row">
-                <span><Icon name="night"/></span>
-                <input type="range" min="0.45" max="1" step="0.01" value={settings.brightness} onChange={e => patch({ brightness: Number(e.target.value) })} />
-                <span><Icon name="sun"/></span>
-                <button onClick={() => patch({ brightness: 1 })}>常亮</button>
+              <div className="set-line">
+                <span>主题</span>
+                <button className="type-detail" aria-label="主题" onClick={()=>setPanel('theme')}>
+                  <i style={{background:theme.bg}}/>{baseTheme.label}<Icon name="right"/>
+                </button>
+              </div>
+              <div className="set-line">
+                <span>翻页</span>
+                <button className="type-detail" aria-label="翻页" onClick={()=>setPanel('flip')}>
+                  {PAGE_MODES.find(m=>m.key===settings.pageMode)?.label}<Icon name="right"/>
+                </button>
+              </div>
+              <div className="set-line">
+                <span>沉浸阅读</span>
+                <button className={'layout-switch'+(settings.immersive?' on':'')} aria-label="沉浸阅读" aria-pressed={settings.immersive} onClick={()=>patch({immersive:!settings.immersive})}><i/></button>
               </div>
             </div>
           )}

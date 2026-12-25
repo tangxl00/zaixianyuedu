@@ -12,9 +12,10 @@ import { toSimplified } from './booksource/zh'
 import { loadSourceEnabled } from './store'
 import { relayProbeUrl, relayRawUrl } from './config'
 import { library } from './library'
-import { idbGetContent, idbSetContent } from './content-idb'
+import { CACHE_LIMIT_BYTES, idbGetContent, idbSetContent, idbClearContent, idbContentStats } from './content-idb'
 
 import {metric,guarded,limited} from './health'
+import { getAppConfig } from './app-config'
 export interface BookMeta{status?:string;updateTime?:string;published?:string;popularity?:string}
 export interface SearchBook extends BookMeta {
   name: string
@@ -86,11 +87,50 @@ const jobs = new Map<string, {
   first?: ContentResult
   listeners: Set<(value: ContentResult) => void>
 }>()
-export function clearMetadata() {
-  diskCache = {}
-  localStorage.removeItem(DISK_CACHE_KEY)
-  bookCache.clear()
-  tocCache.clear()
+export interface ReadingCache {
+  bytes: number
+  removed: number
+  cleared: 'manual' | 'auto' | null
+}
+
+let cacheQueue: Promise<void> = Promise.resolve()
+let cacheGeneration = 0
+function enqueueCache(task: () => Promise<ReadingCache>): Promise<ReadingCache> {
+  const result = cacheQueue.then(task)
+  cacheQueue = result.then(() => {}, () => {})
+  return result
+}
+
+async function inspectCache(manual: boolean): Promise<ReadingCache> {
+  const body = await idbContentStats()
+  const raw = localStorage.getItem(DISK_CACHE_KEY)
+  const bytes = body.bytes + (raw && raw !== '{}' ? new Blob([raw]).size : 0)
+  const result: ReadingCache = { bytes, removed: 0, cleared: null }
+  if (manual || bytes > CACHE_LIMIT_BYTES) {
+    ++cacheGeneration
+    await idbClearContent()
+    localStorage.removeItem(DISK_CACHE_KEY)
+    diskCache = {}
+    bookCache.clear()
+    tocCache.clear()
+    contentCache.clear()
+    result.cleared = manual ? 'manual' : 'auto'
+    result.removed = bytes
+    result.bytes = 0
+  }
+  window.dispatchEvent(new CustomEvent('reading-cache-change', {detail:result}))
+  return result
+}
+
+export function checkReadingCache(manual = false) {
+  return enqueueCache(() => inspectCache(manual))
+}
+
+function cacheChapter(key: string, data: ContentResult, generation: number) {
+  void enqueueCache(async () => {
+    if (generation === cacheGeneration) await idbSetContent(key, data)
+    return inspectCache(false)
+  }).catch(() => { /* 缓存不可写时继续显示已取回的正文 */ })
 }
 
 // 持久化缓存：书籍详情与目录跨会话复用，显著降低书架/详情首屏等待。
@@ -109,11 +149,17 @@ function diskGet<T>(kind: string, key: string): T | null {
 }
 function diskSet<T>(kind: string, key: string, value: T): void {
   diskCache[kind + '|' + key] = { t: Date.now(), v: value } as DiskEntry<unknown>
-  try { localStorage.setItem(DISK_CACHE_KEY, JSON.stringify(diskCache)) } catch { /* 配额满时忽略 */ }
+  try {
+    localStorage.setItem(DISK_CACHE_KEY, JSON.stringify(diskCache))
+    void checkReadingCache().catch(() => {})
+  } catch { /* 配额满时忽略 */ }
 }
 function dropDisk(kind: string, key: string): void {
   delete diskCache[kind + '|' + key]
-  try { localStorage.setItem(DISK_CACHE_KEY, JSON.stringify(diskCache)) } catch { /* ignore */ }
+  try {
+    localStorage.setItem(DISK_CACHE_KEY, JSON.stringify(diskCache))
+    void checkReadingCache().catch(() => {})
+  } catch { /* ignore */ }
 }
 
 // 当前启用的书源：读取一次并缓存，书源管理变更时通过 clearSourceCache 刷新。
@@ -563,6 +609,8 @@ export function prefetchExplore(groupUrl: string, sourceId?: string): void {
 }
 
 function SOURCE_CATEGORY_NAME(path: string): string {
+  const category = getAppConfig().categories.find(c => c.url === path)
+  if (category?.name) return category.name
   const map: Record<string, string> = {
     xuanhuan: '玄幻', xianxia: '仙侠', dushi: '都市', lishi: '历史',
     junshi: '军事', kehuan: '科幻', yanqing: '言情'
@@ -607,6 +655,7 @@ function sourceOf(url: string, sourceId?: string): BookSource {
 }
 
 export async function getBook(url: string, sourceId?: string): Promise<BookInfo> {
+  const generation = cacheGeneration
   const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
   // 七猫书籍 URL 使用 qimao:// scheme，absoluteUrl 不会改动它。
@@ -621,7 +670,7 @@ export async function getBook(url: string, sourceId?: string): Promise<BookInfo>
       lastChapter: info.lastChapter, intro: info.intro, coverUrl: cleanCoverUrl(info.coverUrl),
       tocUrl: full, bookUrl: full
     }
-    bookCache.set(full, final)
+    if (generation === cacheGeneration) bookCache.set(full, final)
     return final
   }
   const cached = bookCache.get(full)
@@ -634,7 +683,7 @@ export async function getBook(url: string, sourceId?: string): Promise<BookInfo>
   const info = parseBookInfo(html, source, full) as unknown as BookInfo
   const final = withCleanCover(applyTraditional(info, !!source.traditional)) as BookInfo
   // 空详情（书名为空）绝不落盘，避免错误页解析结果被缓存成「空白书籍」且无法自愈。
-  if (final.name && final.name.trim()) {
+  if (generation === cacheGeneration && final.name && final.name.trim()) {
     bookCache.set(full, final)
     diskSet('book', full, final)
   }
@@ -656,6 +705,7 @@ export function getToc(url: string, sourceId?: string): Promise<Toc> {
 }
 
 async function loadToc(url: string, sourceId?: string): Promise<{ chapters: Chapter[]; nextUrl: string }> {
+  const generation = cacheGeneration
   const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
   if (isQimao(source) || isQimaoUrl(full)) {
@@ -665,7 +715,7 @@ async function loadToc(url: string, sourceId?: string): Promise<{ chapters: Chap
     if (!id) throw new Error('七猫书籍地址无效')
     const chapters = await qimaoToc(id)
     const result = { chapters, nextUrl: '' }
-    tocCache.set(full, result)
+    if (generation === cacheGeneration) tocCache.set(full, result)
     return result
   }
   const cached = tocCache.get(full)
@@ -682,7 +732,7 @@ async function loadToc(url: string, sourceId?: string): Promise<{ chapters: Chap
   }
   // 空目录绝不落盘：解析到错误页/拦截页时 chapters 为空，若写入缓存会导致
   // 后续每次打开都命中空目录且无法自愈（用户反馈的「章节信息没有了」）。
-  if (result.chapters.length > 0) {
+  if (generation === cacheGeneration && result.chapters.length > 0) {
     tocCache.set(full, result)
     diskSet('toc', full, result)
   }
@@ -751,6 +801,7 @@ async function readChain(
   sourceId?: string,
   onFirstPage?: (r: ContentResult) => void
 ): Promise<ContentResult> {
+  const generation = cacheGeneration
   const cached = contentCache.get(firstUrl)
   if (cached) return cached
   // 磁盘兜底：冷启动时内存缓存为空，先查 IndexedDB（已读章秒开，不再 100% 走网络）。
@@ -759,7 +810,7 @@ async function readChain(
   const disk = pinned || await idbGetContent('complete:'+firstUrl)
   if (disk) {
     metric('磁盘命中')
-    contentCache.set(firstUrl, disk)
+    if (generation === cacheGeneration) contentCache.set(firstUrl, disk)
     if (onFirstPage) onFirstPage(disk)
     return disk
   }
@@ -801,8 +852,10 @@ async function readChain(
   }
   if (!complete) throw new Error('分页未完整获取，请重试或换源')
   const result = { title, content: parts.join('<hr/>'), nextUrl: '' }
-  contentCache.set(firstUrl, result)
-  void idbSetContent('complete:'+firstUrl, result)
+  if (generation === cacheGeneration) {
+    contentCache.set(firstUrl, result)
+    cacheChapter('complete:'+firstUrl, result, generation)
+  }
   return result
 }
 

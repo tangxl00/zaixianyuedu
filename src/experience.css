@@ -11,7 +11,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 button:active{opacity:.74}
 button:disabled{opacity:.4}
 .btn{font-size:14px;border-radius:12px}
-.shelf-head,.shelf-head>div,.mini-row,.seek-row{display:flex;align-items:center;justify-content:space-between}
+.shelf-head,.shelf-head>div,.mini-row{display:flex;align-items:center;justify-content:space-between}
 .shelf-head{height:72px}
 .shelf-head>div{margin-right:-9px}
 .shelf-head h1{font-size:26px;margin:0;font-weight:700}
@@ -19,7 +19,7 @@ button:disabled{opacity:.4}
 .shelf-pop button{font-size:15px;min-height:45px}
 .shelf-page .sort-option{min-height:48px;font-size:15px}
 .r-input{width:100%;height:44px;background:var(--surface);border:1px solid var(--line);border-radius:12px;font-size:15px;color:var(--text);padding:0 14px;margin:6px 0 12px}
-.book-open,.recent-body,.book-opt,.mini-row button,.seek-row button{padding:0;border:0;background:transparent;color:inherit;text-align:left}
+.book-open,.recent-body,.book-opt,.mini-row button{padding:0;border:0;background:transparent;color:inherit;text-align:left}
 .book-open,.recent-body{width:100%;display:block;user-select:none;-webkit-touch-callout:none;-webkit-user-select:none}
 .recent-book{position:relative;border-radius:16px;background:var(--tint)}
 .recent-book>.icon-btn{position:absolute;right:2px;top:0;color:var(--muted)}
@@ -55,7 +55,7 @@ button:disabled{opacity:.4}
 .cols-1 .book-info span{display:block;font-size:13px;color:var(--muted);margin:7px 0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .cols-4{gap:16px 11px}.cols-4 .book-info strong{font-size:13px}
 .mini-row{gap:6px;flex-wrap:wrap;margin:6px 0}
-.mini-row button,.seek-row button{font-size:14px;text-align:center;color:inherit;padding:0 6px}
+.mini-row button{font-size:14px;text-align:center;color:inherit;padding:0 6px}
 .mini-row button.on{color:var(--accent);font-weight:bold}
 .app-notice{position:fixed;z-index:999;left:50%;transform:translateX(-50%);bottom:calc(var(--tabbar-h) + 16px + var(--safe-bottom));border:0;background:#18362f;color:white;padding:13px 18px;font-size:14px;border-radius:14px;width:max-content;max-width:90vw}
 .app-notice button{background:none;border:0;color:#b7ead0;margin-left:18px}
@@ -65,12 +65,10 @@ button:disabled{opacity:.4}
 .reader-top-floating [aria-pressed=true] svg{fill:currentColor}
 .reader-top-title{font-size:13px}
 .reader-chrome{padding:4px 14px calc(8px + var(--safe-bottom));border-radius:20px 20px 0 0;background:#202d29;color:#faf9f5;box-shadow:0 -6px 20px #16251f15;max-height:86dvh;overflow:auto}
-.reader-chrome:has(.seek-row){background:var(--surface);color:var(--text)}
-.seek-row{padding:4px 0;gap:10px;border-bottom:1px solid #83888244}
-.seek-row input{min-width:0;flex:1;accent-color:var(--accent);height:40px}
-.chrome-grid.reader-five{grid-template-columns:repeat(5,minmax(0,1fr))}
-.reader-five button{font-size:13px;gap:7px;padding:12px 0 8px;opacity:1}
-.reader-five button.on{color:#9ee5c7}
+.reader-chrome.reader-quick{background:var(--surface);color:var(--text)}
+.chrome-grid.reader-six{grid-template-columns:repeat(6,minmax(0,1fr))}
+.reader-six button{font-size:13px;gap:7px;padding:12px 0 8px;opacity:1}
+.reader-six button.on{color:#9ee5c7}
 .reader-panel{border-radius:12px;margin:5px 0;max-height:55dvh}
 .reader-panel .set-line,.reader-panel button,.reader-panel .mini-row button{font-size:13px}
 .reader-panel .layout-slider>span:first-child{width:58px}

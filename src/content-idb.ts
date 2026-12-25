@@ -1,7 +1,7 @@
 // 正文持久化缓存：IndexedDB 单 store，按章 URL 内容寻址。
 // 目的：冷启动点书时正文不再 100% 走网络（内存 contentCache 进程重启即失效）。
-// 容量硬约束：最多 500 章且总量 < 50MB，超限按最久未访问淘汰，避免重演「占用近 1GB」。
-// 所有操作失败静默：缓存不可用不影响正常阅读。
+// 只统计可重新获取的临时章节。目录与正文的统一容量检查由 api 中的 checkReadingCache 执行。
+// 读取和预加载失败不阻塞阅读，手动清理必须等到事务成功提交。
 
 import type { ContentResult } from './api'
 
@@ -9,7 +9,8 @@ const DB_NAME = 'zyyue-content'
 const DB_VERSION = 1
 const STORE = 'chapters'
 const MAX_ENTRIES = 500
-const MAX_BYTES = 50 * 1024 * 1024
+export const CACHE_LIMIT_MB = 50
+export const CACHE_LIMIT_BYTES = CACHE_LIMIT_MB * 1024 * 1024
 
 interface Entry {
   url: string
@@ -30,7 +31,11 @@ function openDb(): Promise<IDBDatabase | null> {
         const db = req.result
         if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'url' })
       }
-      req.onsuccess = () => resolve(req.result)
+      req.onsuccess = () => {
+        const db = req.result
+        db.onversionchange = () => { db.close(); dbPromise = null; index = null }
+        resolve(db)
+      }
       req.onerror = () => resolve(null)
       req.onblocked = () => resolve(null)
     } catch {
@@ -40,57 +45,38 @@ function openDb(): Promise<IDBDatabase | null> {
   return dbPromise
 }
 
-function byteSize(text: string): number {
-  // 粗略按 UTF-8 估算：中文 3 字节，ASCII 1 字节。
-  let n = 0
-  for (let i = 0; i < text.length; i++) n += text.charCodeAt(i) < 128 ? 1 : 3
-  return n
+
+// 只保留每章的大小与访问时间，避免每次写入都把整库正文读入内存。
+type ChapterIndex = Map<string, {bytes: number; at: number}>
+let index: Promise<ChapterIndex> | null = null
+function getIndex(db: IDBDatabase): Promise<ChapterIndex> {
+  if (index) return index
+  index = new Promise<ChapterIndex>((resolve, reject) => {
+    const entries: ChapterIndex = new Map()
+    const tx = db.transaction(STORE)
+    const req = tx.objectStore(STORE).openCursor()
+    req.onsuccess = () => {
+      const cursor = req.result
+      if (!cursor) return
+      const row = cursor.value as Entry
+      const bytes = new Blob([row.value?.content || '']).size
+      entries.set(row.url, {bytes, at: row.at})
+      cursor.continue()
+    }
+    tx.oncomplete = () => resolve(entries)
+    tx.onabort = () => reject(new Error('缓存统计失败'))
+  }).catch(error => { index = null; throw error })
+  return index
 }
 
-function allEntries(db: IDBDatabase): Promise<Entry[]> {
-  return new Promise(resolve => {
-    try {
-      const req = db.transaction(STORE, 'readonly').objectStore(STORE).getAll()
-      req.onsuccess = () => resolve((req.result || []) as Entry[])
-      req.onerror = () => resolve([])
-    } catch { resolve([]) }
+function write(db: IDBDatabase, run: (store: IDBObjectStore) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite')
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(new Error('缓存写入失败'))
+    try { run(tx.objectStore(STORE)) }
+    catch (e) { tx.abort(); reject(e) }
   })
-}
-
-function putEntry(db: IDBDatabase, e: Entry): Promise<void> {
-  return new Promise(resolve => {
-    try {
-      const req = db.transaction(STORE, 'readwrite').objectStore(STORE).put(e)
-      req.onsuccess = () => resolve()
-      req.onerror = () => resolve()
-    } catch { resolve() }
-  })
-}
-
-function delEntry(db: IDBDatabase, url: string): Promise<void> {
-  return new Promise(resolve => {
-    try {
-      const req = db.transaction(STORE, 'readwrite').objectStore(STORE).delete(url)
-      req.onsuccess = () => resolve()
-      req.onerror = () => resolve()
-    } catch { resolve() }
-  })
-}
-
-// LRU 淘汰：先按数量（500），再按总量（50MB），都按 at 升序淘汰最久未访问。
-async function evict(db: IDBDatabase): Promise<void> {
-  const entries = await allEntries(db)
-  let over = entries.length > MAX_ENTRIES
-  let total = entries.reduce((s, e) => s + (e.bytes || 0), 0)
-  if (total <= MAX_BYTES && !over) return
-  const sorted = [...entries].sort((a, b) => a.at - b.at)
-  for (const e of sorted) {
-    if (!over && total <= MAX_BYTES) break
-    await delEntry(db, e.url)
-    total -= e.bytes || 0
-    if (entries.length > MAX_ENTRIES) entries.length--
-    over = entries.length > MAX_ENTRIES
-  }
 }
 
 export async function idbGetContent(url: string): Promise<ContentResult | null> {
@@ -98,47 +84,50 @@ export async function idbGetContent(url: string): Promise<ContentResult | null> 
   if (!db) return null
   try {
     const entry = await new Promise<Entry | undefined>(resolve => {
-      const req = db.transaction(STORE, 'readonly').objectStore(STORE).get(url)
-      req.onsuccess = () => resolve(req.result as Entry | undefined)
+      const req = db.transaction(STORE).objectStore(STORE).get(url)
+      req.onsuccess = () => resolve(req.result)
       req.onerror = () => resolve(undefined)
     })
-    if (!entry || !entry.value) return null
-    // 更新访问时间（LRU）
-    void putEntry(db, { ...entry, at: Date.now() })
+    if (!entry?.value) return null
+    const meta = (await getIndex(db)).get(url)
+    if (meta) meta.at = Date.now()
     return entry.value
   } catch { return null }
 }
 
+// 写入、容量检查和清理在 api.ts 中排队进行，防止旧的写入完成后复活已清理的缓存。
 export async function idbSetContent(url: string, value: ContentResult): Promise<void> {
   const db = await openDb()
   if (!db) return
-  try {
-    const bytes = byteSize(value.content || '')
-    if (bytes > MAX_BYTES) return
-    await putEntry(db, { url, value, at: Date.now(), bytes })
-    await evict(db)
-  } catch { /* 缓存失败不影响阅读 */ }
+  const entries = await getIndex(db)
+  const bytes = new Blob([value.content || '']).size
+  if (bytes > CACHE_LIMIT_BYTES) return
+  const at = Date.now()
+  const oldest = !entries.has(url) && entries.size >= MAX_ENTRIES
+    ? [...entries].sort((a, b) => a[1].at - b[1].at).slice(0, entries.size + 1 - MAX_ENTRIES)
+    : []
+  await write(db, store => {
+    store.put({url, value, at, bytes})
+    for (const [key] of oldest) store.delete(key)
+  })
+  for (const [key] of oldest) entries.delete(key)
+  entries.set(url, {bytes, at})
 }
 
-export async function idbClearContent(): Promise<number> {
+export async function idbClearContent(): Promise<void> {
   const db = await openDb()
-  if (!db) return 0
-  try {
-    const entries = await allEntries(db)
-    await new Promise<void>(resolve => {
-      const req = db.transaction(STORE, 'readwrite').objectStore(STORE).clear()
-      req.onsuccess = () => resolve()
-      req.onerror = () => resolve()
-    })
-    return entries.length
-  } catch { return 0 }
+  if (!db) throw new Error('正文缓存不可用')
+  await write(db, store => store.clear())
+  index = Promise.resolve(new Map())
 }
 
 export async function idbContentStats(): Promise<{ count: number; bytes: number }> {
   const db = await openDb()
-  if (!db) return { count: 0, bytes: 0 }
-  const entries = await allEntries(db)
-  return { count: entries.length, bytes: entries.reduce((s, e) => s + (e.bytes || 0), 0) }
+  if (!db) return {count: 0, bytes: 0}
+  const entries = await getIndex(db)
+  let bytes = 0
+  for (const entry of entries.values()) bytes += entry.bytes
+  return {count: entries.size, bytes}
 }
 
 export async function idbGetKeys():Promise<string[]>{

@@ -2,23 +2,22 @@ import { Icon } from '../components/Icon'
 import Results from '../components/Results'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { explore, prefetchExplore, searchWithProgress, type SearchBook, type SourceSearchState } from '../api'
-import { ALL_SOURCES } from '../booksource/registry'
-import { addSearchHistory, clearDiscoverSearch, clearSearchHistory, loadDiscoverSearch, loadDiscoverSource, loadSearchHistory, saveDiscoverSearch, saveDiscoverSource } from '../store'
+import { explore, getEnabledSources, prefetchExplore, searchWithProgress, type SearchBook, type SourceSearchState } from '../api'
+import DiscoverMenus from '../components/DiscoverMenus'
+import { addSearchHistory, clearDiscoverSearch, clearSearchHistory, loadDiscoverSearch, loadDiscoverSource, loadSearchHistory, loadShelf, saveDiscoverSearch, saveDiscoverSource } from '../store'
 import { useAppConfig } from '../app-config'
-import { CoverImage } from '../components/CoverImage'
+import DiscoverBook from '../components/DiscoverBook'
+import './Discover.css'
 
-// 分类与情绪标签走云端配置热更新（默认值为 app-config 内置兜底，见 src/app-config.ts）。
+import { rank, blocked, recommendations } from '../discovery'
 
-import {rank,blocked} from '../discovery'
-import {loadShelf} from '../store'
 export default function Discover() {
-  const [mode,setMode]=useState('分类')
-  const [hide,setHide]=useState(blocked)
-  const appConfig = useAppConfig()
-  const CATEGORIES = appConfig.categories
-  const MOOD_TAGS = appConfig.moodTags
-  const [params] = useSearchParams()
+  const [hide, setHide] = useState(blocked)
+  const [sources, setSources] = useState(getEnabledSources)
+  const {categories} = useAppConfig()
+  const [params, setParams] = useSearchParams()
+  const category = Math.max(0, categories.findIndex(c => c.name === params.get('category')))
+  const mode = recommendations.find(name => name === params.get('recommend')) || recommendations[0]
   const urlQuery = params.get('q') || ''
   // 返回还原：URL 带 ?q= 时优先读取搜索快照，直接停在搜索结果界面。
   const snapshot = useMemo(() => {
@@ -29,9 +28,8 @@ export default function Discover() {
   const [key, setKey] = useState(() => snapshot?.query || urlQuery || '')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [history, setHistory] = useState<string[]>([])
-  const [category, setCategory] = useState(0)
-  // 书源选择跨界面保持：点书籍进详情再返回时不再回退到默认速读谷。
-  const [sourceId, setSourceId] = useState(() => snapshot?.sourceId || loadDiscoverSource() || ALL_SOURCES[0]?.id || '')
+  const [selectedSource, setSelectedSource] = useState(() => snapshot?.sourceId || loadDiscoverSource())
+  const sourceId = sources.find(source => source.id === selectedSource)?.id || sources[0]?.id || ''
   const [books, setBooks] = useState<SearchBook[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -50,11 +48,23 @@ export default function Discover() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // 切换书源时立即持久化，保证返回后仍是用户选择的新书源。
+  useEffect(() => {
+    const refresh = () => setSources(getEnabledSources())
+    window.addEventListener('zyyue-sources', refresh)
+    return () => window.removeEventListener('zyyue-sources', refresh)
+  }, [])
+
   function pickSource(id: string) {
-    setSourceId(id)
+    setSelectedSource(id)
     saveDiscoverSource(id)
-    setCategory(0)
+  }
+
+  // 同步到当前路由，打开详情或搜索再返回时仍然是原来的筛选组合。
+  function setFilter(key: 'category' | 'recommend' | 'q', value: string) {
+    const next = new URLSearchParams(params)
+    if (value) next.set(key, value)
+    else next.delete(key)
+    setParams(next, { replace: true })
   }
 
   useEffect(() => {
@@ -66,24 +76,23 @@ export default function Discover() {
     let alive = true
     setLoading(true)
     setError('')
-    // 云端分类数量变化时钳制索引，避免越界。
-    const active = category < CATEGORIES.length ? category : 0
-    void explore(CATEGORIES[active].url, sourceId)
+    const active = categories[category]
+    void explore(active.url, sourceId)
       .then(list => {
         if (!alive) return
         setBooks(list)
         // 当前分类加载完成后，延迟预取相邻分类，切换时秒开。
         window.setTimeout(() => {
           if (!alive) return
-          for (const next of [active + 1, active - 1, active + 2]) {
-            if (next >= 0 && next < CATEGORIES.length) prefetchExplore(CATEGORIES[next].url, sourceId)
+          for (const next of [category + 1, category - 1, category + 2]) {
+            if (next >= 0 && next < categories.length) prefetchExplore(categories[next].url, sourceId)
           }
         }, 400)
       })
       .catch(e => { if (alive) { setError(String((e as Error).message || e)); setBooks([]) } })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [category, sourceId, CATEGORIES,searchQuery])
+  }, [category, sourceId, categories, searchQuery])
 
   const controller=useRef<AbortController>()
   useEffect(()=>()=>controller.current?.abort(),[])
@@ -105,7 +114,7 @@ export default function Discover() {
     setError('')
     // URL 同步搜索词：点进详情后左上角返回（nav(-1)）会回到带 ?q= 的发现页，
     // 配合搜索快照即可直接还原搜索结果界面，不再回退到分类列表。
-    if (urlQuery !== value) nav('/discover?q=' + encodeURIComponent(value), { replace: true })
+    if (urlQuery !== value) setFilter('q', value)
     try {
       const final = await searchWithProgress(value, (states, results) => {
         if(id!==sequence.current)return
@@ -138,8 +147,9 @@ export default function Discover() {
     ++sequence.current
     setSearchLoading(false)
     setError('')
+    setHide(blocked())
     clearDiscoverSearch()
-    if (urlQuery) nav('/discover', { replace: true })
+    if (urlQuery) setFilter('q', '')
     setSearchQuery('')
     setSearchResults([])
     setSearchStates([])
@@ -147,7 +157,7 @@ export default function Discover() {
     setKey('')
   }
 
-  const ranked=useMemo(()=>rank(books,mode),[books,mode,hide])
+  const ranked=useMemo(()=>rank(books,mode,hide),[books,mode,hide])
   const suggestions=key.trim()?[...new Set([...history,...books.flatMap(b=>[b.name,b.author]),...loadShelf().flatMap(b=>[b.name,b.author])].filter(x=>x&&x.includes(key)&&x!==key))].slice(0,6):[]
   return (
     <section className="page discover-page">
@@ -196,31 +206,14 @@ export default function Discover() {
         )}
       </div>
 
-      {!searchQuery && <div className="category-tabs">
-        <label className="source-select">
-          <span>书源：</span>
-          <select value={sourceId} onChange={e => pickSource(e.target.value)}>
-            {ALL_SOURCES.map(s => <option key={s.id} value={s.id}>{s.bookSourceName}</option>)}
-          </select>
-          <i className="select-arrow">▾</i>
-        </label>
-        <div className="category-scroll">
-          {CATEGORIES.map((c, i) => (
-            <button key={c.name} className={i === category ? 'on' : ''} onClick={() => setCategory(i)}>{c.name}</button>
-          ))}
-        </div>
-      </div>}
-
-      {!searchQuery && appConfig.features.showMoodTags && (
-        <div className="mood-tags">
-          <span className="mood-label">按心情找</span>
-          <div className="mood-scroll">
-            {MOOD_TAGS.map(m => (
-              <button key={m.name} onClick={() => void doSearch(m.q)}>{m.name}</button>
-            ))}
-          </div>
-        </div>
-      )}
+      {!searchQuery && <DiscoverMenus menus={[
+        { label: '书源', value: sourceId, select: pickSource,
+          items: sources.map(s => ({id: s.id, name: s.bookSourceName})) },
+        { label: '推荐', value: mode, select: value => setFilter('recommend', value),
+          items: recommendations.map(name => ({id: name, name})) },
+        { label: '分类', value: categories[category].name, select: value => setFilter('category', value),
+          items: categories.map(c => ({id: c.name, name: c.name})) }
+      ]} />}
 
       {error && <div className="error">{error}</div>}
 
@@ -230,25 +223,18 @@ export default function Discover() {
             <span>“{searchQuery}” 的搜索结果</span>
             <button className="link" onClick={closeSearch}>返回分类</button>
           </div>
-          <Results key={searchQuery} books={searchResults} filter={searchFilter} select={setSearchFilter} loading={searchLoading} error={error} states={searchStates} retry={()=>void doSearch(searchQuery)}/>
+          <Results grid key={searchQuery} books={searchResults} filter={searchFilter} select={setSearchFilter} loading={searchLoading} error={error} states={searchStates} retry={()=>void doSearch(searchQuery)}/>
         </div>
       ) : (
         <>
-          <div className="category-tabs">{['分类','完结专区','热门榜','新书榜','最近更新','猜你喜欢'].map(x=><button key={x} className={mode===x?'on':''} onClick={()=>setMode(x)}>{x}</button>)}</div>
-          {mode==='热门榜'&&<small>按书源热度排列，未提供热度时保留分类顺序</small>}
           {hide.length>0&&<button className="link" onClick={()=>{localStorage.removeItem('zyyue.blocked');setHide([])}}>恢复屏蔽（{hide.length}）</button>}
           {loading && <div className="loading">加载中…</div>}
-          {!loading && !error && ranked.length === 0 && <div className="empty small"><p>{mode==='猜你喜欢'?'暂无匹配的阅读记录':'当前分类未提供符合条件的书籍'}</p></div>}
-          <div className="book-list">
-            {ranked.map(b => (
-              <div className="book-row" key={b.bookUrl} onClick={() => nav('/book?url=' + encodeURIComponent(b.bookUrl) + '&sourceId=' + encodeURIComponent(b.sourceId || sourceId) + '&name=' + encodeURIComponent(b.name))}>
-                <div className="row-cover"><CoverImage url={b.coverUrl} name={b.name} /></div>
-                <div className="row-info">
-                  <div className="row-title">{b.name}</div>
-                  <div className="row-sub">{b.author || '佚名'} · {b.kind || '小说'}{b.wordCount ? ' · ' + b.wordCount : ''}</div>
-                  <div className="row-last">{b.lastChapter ? '最新：' + b.lastChapter : ''}</div>
-                </div>
-              </div>
+          {!loading && !error && ranked.length === 0 && <div className="empty small"><p>{mode === '新书' ? '当前分类没有标注上架时间的新书' : mode === '完结' ? '当前分类没有标注完结的书籍' : '当前分类暂无书籍'}</p></div>}
+          <div className="discover-grid">
+            {!loading && ranked.map(b => (
+              <DiscoverBook key={b.bookUrl} book={b} onOpen={() => nav('/book?' + new URLSearchParams({
+                url: b.bookUrl, sourceId: b.sourceId || sourceId, name: b.name
+              }))} />
             ))}
           </div>
         </>

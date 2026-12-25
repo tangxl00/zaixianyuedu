@@ -1,20 +1,17 @@
 import { Icon } from '../components/Icon'
-import {diagnostics} from '../health'
-import {exportFile} from '../backup'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ALL_SOURCES } from '../booksource/registry'
-import { clearMetadata, contentCache, getEnabledSources } from '../api'
+import { checkReadingCache, getEnabledSources, type ReadingCache } from '../api'
 import {
   APP_VERSION, manualCheckUpdate, openGitHubDownload, openPlatformDownload,
   pickPlatformAsset, preResolvePlatformUrl, useUpdateState, type ReleaseInfo
 } from '../update'
 import { syncAppConfig, useAppConfig } from '../app-config'
 import { FEEDBACK_URL } from '../config'
-import { idbClearContent, idbContentStats } from '../content-idb'
-import { diagEnabled, loadPageDiag, pageDiagText, setDiagEnabled } from '../pagination-log'
+import { CACHE_LIMIT_MB } from '../content-idb'
 import {
-  clearCache, clearReadHistory, loadNotes, loadReadHistory, loadReadStats,
+  loadNotes, loadReadHistory, loadReadStats,
   loadSettings, saveSettings, type ReadRecord
 } from '../store'
 
@@ -30,7 +27,8 @@ export default function Mine() {
   const [records, setRecords] = useState<ReadRecord[]>([])
   const [night, setNight] = useState(() => loadSettings().globalNight)
   const [cacheMsg, setCacheMsg] = useState('')
-  const [contentCacheCount, setContentCacheCount] = useState(0)
+  const [cacheBytes, setCacheBytes] = useState<number | null>(null)
+  const [clearing, setClearing] = useState(false)
   const [checking, setChecking] = useState(false)
   const [updateInfo, setUpdateInfo] = useState<{ hasUpdate: boolean; release: ReleaseInfo } | null>(null)
   const [updateMsg, setUpdateMsg] = useState('')
@@ -40,20 +38,26 @@ export default function Mine() {
   const [feedbackKind, setFeedbackKind] = useState('建议')
   const [feedbackSending, setFeedbackSending] = useState(false)
   const [feedbackMsg, setFeedbackMsg] = useState('')
-  const [diagOn, setDiagOn] = useState(false)
-  const [diagCount, setDiagCount] = useState(0)
   const autoUpdate = useUpdateState()
   const appConfig = useAppConfig()
   const nav = useNavigate()
 
   useEffect(() => { setRecords(loadReadHistory()) }, [])
-  useEffect(() => { void idbContentStats().then(s => setContentCacheCount(s.count)) }, [])
   useEffect(() => {
-    const on = diagEnabled()
-    setDiagOn(on)
-    if (on) setDiagCount(loadPageDiag().length)
+    const update = (event: Event) => {
+      const {bytes, cleared} = (event as CustomEvent<ReadingCache>).detail
+      setCacheBytes(bytes)
+      if (cleared === 'auto') setCacheMsg('已自动清理')
+    }
+    window.addEventListener('reading-cache-change', update)
+    void checkReadingCache().catch(() => setCacheMsg('读取失败'))
+    return () => window.removeEventListener('reading-cache-change', update)
   }, [])
-
+  useEffect(() => {
+    if (!cacheMsg) return
+    const timer = window.setTimeout(() => setCacheMsg(''), 2600)
+    return () => window.clearTimeout(timer)
+  }, [cacheMsg])
   // 启动自动检测的结果直接展开更新面板；用户手动关闭后再检测到同一版本不重复弹出。
   useEffect(() => {
     if (autoUpdate?.hasUpdate && autoUpdate.release.version !== dismissedVersion) {
@@ -79,6 +83,7 @@ export default function Mine() {
       setUpdateInfo(result)
       void syncAppConfig(true).catch(() => {})
     } catch (e) {
+      setUpdateInfo(previous => previous?.hasUpdate ? previous : null)
       setUpdateMsg('检查更新失败：' + (e instanceof Error ? e.message : String(e)))
     } finally {
       setChecking(false)
@@ -116,8 +121,7 @@ export default function Mine() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            text, kind: feedbackKind, version: APP_VERSION,
-            diag: diagOn ? pageDiagText() : ''
+            text, kind: feedbackKind, version: APP_VERSION
           }),
           signal: controller.signal
         })
@@ -138,27 +142,29 @@ export default function Mine() {
     }
   }
 
-  function toggleNight() {
-    const s = loadSettings()
-    const next = { ...s, nightMode:'manual' as const,globalNight: !s.globalNight, theme: (!s.globalNight ? s.nightTheme : 'sepia') as typeof s.theme }
-    saveSettings(next)
-    setNight(next.globalNight)
-    window.dispatchEvent(new Event('zyyue-settings'))
+  const daylight = appearance.nightMode === 'system' ? 'system' : night ? 'night' : 'day'
+  function pickMode(mode: 'day' | 'night' | 'system') {
+    const dark = mode === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : mode === 'night'
+    adjust({nightMode: mode === 'system' ? 'system' : 'manual', globalNight: dark, theme: dark ? appearance.nightTheme : 'sepia'})
   }
 
-  function doClear() {
-    clearMetadata()
-    setCacheMsg('缓存已清理')
-    window.setTimeout(() => setCacheMsg(''), 2000)
+  async function doClear() {
+    if (clearing) return
+    setClearing(true)
+    try {
+      const {removed} = await checkReadingCache(true)
+      setCacheMsg(removed ? '已清理' : '暂无缓存')
+    } catch {
+      setCacheMsg('清理失败，请重试')
+    } finally {
+      setClearing(false)
+    }
   }
 
-  async function doClearContent() {
-    contentCache.clear()
-    const n = await idbClearContent()
-    setContentCacheCount(0)
-    setCacheMsg('已清理 ' + n + ' 章正文')
-    window.setTimeout(() => setCacheMsg(''), 2000)
-  }
+  const cacheSize = cacheBytes === null ? '—' : cacheBytes === 0 ? '0 MB'
+    : cacheBytes < 1024 ? cacheBytes + ' B'
+    : cacheBytes < 1024 * 1024 ? Math.ceil(cacheBytes / 1024) + ' KB'
+    : Number((cacheBytes / 1024 / 1024).toFixed(1)) + ' MB'
 
   return (
     <section className="page mine-page">
@@ -190,12 +196,6 @@ export default function Mine() {
         </button>
       </div>
 
-      <div className="mine-group">
-        <button className="mine-row" onClick={()=>nav('/library')}><span className="row-ico"><Icon name="download"/></span><span>离线与备份</span><span className="row-count">下载 · 导出 · 恢复</span><span className="row-arrow"><Icon name="right"/></span></button>
-        <button className="mine-row" onClick={()=>{const s=loadSettings();saveSettings({...s,autoResume:!s.autoResume});setRecords(loadReadHistory())}}>
-          <span className="row-ico"><Icon name="right"/></span><span>启动后直接续读</span><span className="row-count">{loadSettings().autoResume?'已开启':'已关闭'}</span>
-        </button>
-      </div>
       {appConfig.features.sync && <div className="mine-group">
         <div className="group-title">数据</div>
         <button className="mine-row" onClick={() => nav('/sync')}>
@@ -205,25 +205,23 @@ export default function Mine() {
 
       <div className="mine-group">
         <div className="group-title">设置</div>
-        <button className="mine-row" onClick={toggleNight}>
-          <span className="row-ico"><Icon name="night"/></span><span>昼夜模式</span><span className="row-count">{night ? '夜间' : '日间'}</span><span className="row-switch">{night&&<Icon name="check"/>}</span>
-        </button>
-        <details className="advanced"><summary>自动切换、夜间配色与触感</summary>
-          <label>外观<select value={appearance.nightMode} onChange={e=>adjust({nightMode:e.target.value as typeof appearance.nightMode})}>
-            <option value="manual">手动</option><option value="clock">定时</option><option value="system">跟随系统</option></select></label>
-          {appearance.nightMode==='clock'&&<label>夜间时段 <input type="time" value={appearance.nightFrom} onChange={e=>adjust({nightFrom:e.target.value})}/>至<input type="time" value={appearance.nightTo} onChange={e=>adjust({nightTo:e.target.value})}/></label>}
-          <label>夜间阅读<select value={appearance.nightTheme} onChange={e=>adjust({nightTheme:e.target.value as typeof appearance.nightTheme,...(night?{theme:e.target.value as typeof appearance.theme}:{})})}>
-            <option value="night">黑夜</option><option value="deepcyan">深青</option><option value="colorful">暖黑</option></select></label>
-          <label>轻触振动（需设备支持）<input type="checkbox" checked={appearance.haptic} onChange={()=>adjust({haptic:!appearance.haptic})}/></label>
-        </details>
+        <div className="mine-row appearance-row">
+          <span className="row-ico"><Icon name="night"/></span><span>昼夜模式</span>
+          <div className="day-choices" role="group" aria-label="昼夜模式">
+            {([['day','日间'],['night','夜间'],['system','跟随系统']] as const).map(([mode,name]) =>
+              <button key={mode} aria-pressed={daylight===mode} onClick={()=>pickMode(mode)}>{name}</button>)}
+          </div>
+        </div>
         <button className="mine-row" onClick={() => nav('/sources')}>
           <span className="row-ico"><Icon name="shelf"/></span><span>书源管理</span><span className="row-count">{getEnabledSources().length}/{ALL_SOURCES.length} 启用</span><span className="row-arrow"><Icon name="right"/></span>
         </button>
-        <button className="mine-row" onClick={doClear}>
-          <span className="row-ico"><Icon name="delete"/></span><span>清理目录缓存</span><span className="row-count">{cacheMsg || '保留书籍与记录'}</span><span className="row-arrow"><Icon name="right"/></span>
-        </button>
-        <button className="mine-row" onClick={() => void doClearContent()}>
-          <span className="row-ico"><Icon name="delete"/></span><span>清理正文缓存</span><span className="row-count">{contentCacheCount + ' 章 · ≤50MB'}</span><span className="row-arrow"><Icon name="right"/></span>
+        <button type="button" className="mine-row cache-row" onClick={doClear} disabled={clearing}>
+          <span className="row-ico"><Icon name="delete"/></span>
+          <span className="cache-label">清理缓存<span>超过 {CACHE_LIMIT_MB} MB 自动清理</span></span>
+          <span className="cache-value" aria-live="polite">
+            {clearing ? '清理中…' : cacheMsg || cacheSize}
+          </span>
+          <span className="row-arrow"><Icon name={cacheMsg==='已清理'||cacheMsg==='已自动清理'?'check':'right'}/></span>
         </button>
       </div>
 
@@ -231,16 +229,6 @@ export default function Mine() {
         <div className="group-title">帮助</div>
         <button className="mine-row" onClick={() => { setFeedbackOpen(v => !v); setFeedbackMsg('') }}>
           <span className="row-ico"><Icon name="mail"/></span><span>建议反馈</span><span className="row-count">{feedbackOpen ? '收起' : '想法和问题直达开发者'}</span><span className="row-arrow"><Icon name="right"/></span>
-        </button>
-        <button className="mine-row" onClick={() => {
-          const next = !diagOn
-          setDiagEnabled(next)
-          setDiagOn(next)
-          setDiagCount(next ? loadPageDiag().length : 0)
-        }}>
-          <span className="row-ico"><Icon name="settings"/></span><span>分页诊断日志</span>
-          <span className="row-count">{diagOn ? (diagCount ? `已开启 · ${diagCount} 条` : '已开启 · 阅读后记录') : '已关闭'}</span>
-          <span className="row-arrow"><Icon name="right"/></span>
         </button>
         {feedbackOpen && (
           <div className="feedback-panel">
@@ -269,14 +257,6 @@ export default function Mine() {
 
       <div className="mine-group version-group">
         <div className="group-title">版本</div>
-        <details className="advanced"><summary>历史更新记录</summary>
-          <p>v2.2.0 · 阅读排版、预加载、本地书库、听书和统计</p>
-          <p>v2.1.3 · 分页诊断与缓存优化</p>
-          <a href="https://github.com/tangxl00/zaixianyuedu/releases" target="_blank" rel="noreferrer">全部正式版本</a>
-        </details>
-        <button className="mine-row" onClick={()=>void exportFile(new File([JSON.stringify({version:APP_VERSION,...diagnostics(),pagination:loadPageDiag().map(({ch,...rest})=>rest)},null,2)],'诊断.json',{type:'application/json'})).catch(()=>setCacheMsg('导出未完成'))}>
-          <span>导出诊断日志</span><small>本次正文命中率 {diagnostics().hitRate}</small>
-        </button>
         <button className="mine-row update-row" onClick={onCheckUpdate} disabled={checking}>
           <span className="row-ico update-ico"><Icon name="download"/></span>
           <span className="update-labels">

@@ -1,9 +1,8 @@
 import {metric} from '../health'
 import {readBody} from '../library'
-import { useNavigate } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { getToc, getContentChain } from '../api'
-import { loadShelf, loadSettings } from '../store'
+import { loadShelf } from '../store'
 
 // 开屏动态封面：3.5 秒，期间并行预加载最近阅读书的目录与续读章正文，
 // 让书架首屏与「继续阅读」几乎瞬时打开。预加载失败静默，绝不阻塞进入主界面。
@@ -20,7 +19,6 @@ export default function Splash({ onDone }: Props) {
 
   const [progress,setProgress]=useState(0)
   const [status, setStatus] = useState('正在整理书架')
-  const nav = useNavigate()
   useEffect(() => {
     let alive = true
     const book = loadShelf().sort((a,b) => (b.lastReadAt || b.addedAt) - (a.lastReadAt || a.addedAt))[0]
@@ -51,9 +49,6 @@ export default function Splash({ onDone }: Props) {
         metric('启动',start)
         doneRef.current()
         window.dispatchEvent(new Event('reader-ready'))
-        if (loadSettings().autoResume && book?.lastReadUrl && (!location.hash || location.hash === '#/')) {
-          nav('/read?'+new URLSearchParams({book:book.url,url:book.lastReadUrl,name:book.name,sourceId:book.sourceId || '',page:String(book.lastPage || 0)}))
-        }
       }, 300)
     }
     const deadline = window.setTimeout(finish, SPLASH_MS - 300)

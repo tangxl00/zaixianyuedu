@@ -1,5 +1,6 @@
 import { Icon } from './components/Icon'
 import { migrateBooks } from './library'
+import { checkReadingCache } from './api'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { loadSettings,saveSettings } from './store'
@@ -62,41 +63,31 @@ export default function App() {
   const updateState = useUpdateState()
   useEffect(()=>{
     const media=matchMedia('(prefers-color-scheme: dark)')
-    let timeout=0
-    let haptic=false
     function refresh(){
-      clearTimeout(timeout)
       const s=loadSettings()
-      haptic=s.haptic
-      if(s.nightMode==='manual')return
-      const time=new Date().toTimeString().slice(0,5)
-      const dark=s.nightMode==='system'?media.matches:s.nightFrom<s.nightTo?
-        time>=s.nightFrom&&time<s.nightTo:time>=s.nightFrom||time<s.nightTo
+      if(s.nightMode!=='system')return
+      const dark=media.matches
       if(s.globalNight!==dark||dark&&s.theme!==s.nightTheme){
         saveSettings({...s,globalNight:dark,theme:dark?s.nightTheme:'sepia'})
         setNight(dark)
         window.dispatchEvent(new Event('reader-appearance'))
         return
       }
-      if(s.nightMode==='clock')timeout=window.setTimeout(refresh,60000-Date.now()%60000)
     }
-    const tap=(e:MouseEvent)=>{if(haptic&&(e.target as Element)?.closest?.('button'))navigator.vibrate?.(8)}
     window.addEventListener('zyyue-settings',refresh)
     document.addEventListener('visibilitychange',refresh)
     media.addEventListener('change',refresh)
-    document.addEventListener('click',tap)
     refresh()
     return ()=>{
-      clearTimeout(timeout)
       window.removeEventListener('zyyue-settings',refresh)
       document.removeEventListener('visibilitychange',refresh)
       media.removeEventListener('change',refresh)
-      document.removeEventListener('click',tap)
     }
   },[])
 
   useEffect(() => {
     const onStorage = () => setNight(loadSettings().globalNight)
+    void checkReadingCache().catch(() => {})
     window.addEventListener('storage', onStorage)
     window.addEventListener('zyyue-settings', onStorage)
     const storageError = () => setWarning('存储空间不足，部分数据未保存。请备份并释放空间。')

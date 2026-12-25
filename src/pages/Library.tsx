@@ -5,7 +5,7 @@ import { library,readBody } from '../library'
 import { exportFile, snapshot, restore } from '../backup'
 import { loadShelf,loadNotes, type ShelfBook } from '../store'
 import { getToc,getContentChain,type Chapter } from '../api'
-import { idbContentStats } from '../content-idb'
+import { checkReadingCache } from '../api'
 
 type Entry = {name:string; url:string; completed:string[]; bytes:number}
 const mb=(n:number)=>(n/1048576).toFixed(2)+' MB'
@@ -60,7 +60,7 @@ export default function Library() {
   async function refresh(){
     const meta=await library<Record<string,Entry>>('downloads','get','index')
     setEntries(meta||{})
-    setCache((await idbContentStats()).bytes)
+    setCache((await checkReadingCache()).bytes)
     const map:Record<string,number>={}
     for(const b of books)if(b.local)map[b.url]=new Blob([await readBody(b)||'']).size
     setSizes(map)

@@ -1,5 +1,4 @@
 import type {BookMeta,SearchBook} from './api'
-import {loadReadHistory,loadShelf} from './store'
 export function timestamp(s=''){
   if(/^\d{10,13}$/.test(s))return Number(s)*(s.length===10?1000:1)
   return Date.parse(s.replace(/[年月]/g,'-').replace('日',''))||0
@@ -10,17 +9,12 @@ export function status(b:BookMeta&{name:string;kind:string;intro:string;lastChap
 }
 export const blocked=():string[]=>JSON.parse(localStorage.getItem('zyyue.blocked')||'[]')
 export const visible=(b:SearchBook,list:string[])=>!list.includes('书名 '+b.name)&&!list.includes('作者 '+b.author)
-export function rank(books:SearchBook[],mode:string){
-  const shelf=loadShelf().filter(b=>b.lastReadUrl)
-  const history=loadReadHistory().map(r=>r.bookName)
-  const authors=new Set(shelf.map(b=>b.author).filter(Boolean))
-  const score=(b:SearchBook)=>Number(authors.has(b.author))*10+history.filter(n=>n&&Array.from(n).some(c=>b.name.includes(c)&&!('的了一之'.includes(c)))).length
-  const muted=blocked()
-  const list=books.filter(b=>visible(b,muted))
-  if(mode==='完结专区')return list.filter(b=>status(b)==='完结')
-  if(mode==='新书榜')return list.filter(b=>timestamp(b.published)>0).sort((a,b)=>timestamp(b.published)-timestamp(a.published))
-  if(mode==='最近更新')return list.filter(b=>timestamp(b.updateTime)>0).sort((a,b)=>timestamp(b.updateTime)-timestamp(a.updateTime))
-  if(mode==='热门榜')return list.sort((a,b)=>parseFloat(b.popularity||'0')-parseFloat(a.popularity||'0'))
-  if(mode==='猜你喜欢')return list.filter(b=>!history.includes(b.name)&&score(b)>0).sort((a,b)=>score(b)-score(a))
-  return list
+export const recommendations = ['热门', '新书', '完结'] as const
+export function rank(books: SearchBook[], mode: typeof recommendations[number], muted: string[]) {
+  const list = books.filter(b => visible(b, muted))
+  if (mode === '完结') return list.filter(b => status(b) === '完结')
+  if (mode === '新书') return list.filter(b => timestamp(b.published) > 0)
+    .sort((a,b) => timestamp(b.published) - timestamp(a.published))
+  // 没有热度信息时保持书源原始顺序。
+  return list.sort((a,b) => (parseFloat(b.popularity || '') || 0) - (parseFloat(a.popularity || '') || 0))
 }

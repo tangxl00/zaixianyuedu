@@ -2,9 +2,11 @@ import {blocked,visible,status,timestamp} from '../discovery'
 import {useMemo,useState,useEffect} from 'react'
 import {useNavigate} from 'react-router-dom'
 import {CoverImage} from './CoverImage'
+import DiscoverBook from './DiscoverBook'
 import type {SearchBook,SourceSearchState} from '../api'
 
-export default function Results({books,filter,select,loading,error,states,retry}:{
+export default function Results({books,filter,select,loading,error,states,retry,grid=false}:{
+  grid?:boolean
   books:SearchBook[];filter:string;select:(value:string)=>void
   loading:boolean;error:string;states:SourceSearchState[];retry:()=>void
 }){
@@ -64,8 +66,9 @@ export default function Results({books,filter,select,loading,error,states,retry}
     {loading&&<div className="loading">正在查询书源…</div>}
     <div className="muted">共 {rows.length} 本　{states.length>0 && '书源成功 '+states.filter(s=>s.status==='ok').length+' · 搜索中 '+states.filter(s=>s.status==='pending').length+' · 失败 '+states.filter(s=>s.status==='fail').length}</div>
     {!loading && !rows.length && !error && <div className="empty small"><p>没有找到符合条件的书籍</p><button className="btn" onClick={retry}>重新搜索</button> <button className="btn" onClick={()=>nav('/sources')}>检查书源</button></div>}
-    <div className="book-list">{rows.map(([key,list])=>{
+    <div className={grid?'discover-grid':'book-list'}>{rows.map(([key,list])=>{
       const b=list[0]
+      if(grid)return <DiscoverBook key={key} book={b} sources={list} onOpen={go} onBlock={block}/>
       return <div key={key}>
         <div className="book-row" role="button" tabIndex={0} onClick={()=>go(b)} onKeyDown={e=>{if(e.key==='Enter')go(b)}}>
           <div className="row-cover"><CoverImage name={b.name} url={b.coverUrl}/></div>

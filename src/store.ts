@@ -75,7 +75,6 @@ export interface Settings {
   immersive: boolean
   padX: number
   fontWeight: number
-  autoResume: boolean
   // 爱阅记「修改阅读布局配置」参数
   titleSize: number        // 大标题字号
   titleBold: number        // 大标题加粗档位（0 / 1 / 2）
@@ -96,12 +95,9 @@ export interface Settings {
   volumeKeyFlip: boolean
   // 云端同步码：6-16 位大写字母数字，空串表示未启用。
   syncCode: string
-  nightMode: 'manual'|'system'|'clock'
-  nightFrom:string
-  nightTo:string
+  nightMode: 'manual'|'system'
   nightTheme:ThemeName
   dailyGoal:number
-  haptic:boolean
   txtTitle:string
   padRight:number
   titleGap:number
@@ -136,7 +132,7 @@ export const defaultSettings: Settings = {
   shelfMode: 'grid',
   columns: 3,
   sortBy: 'recent',
-  immersive: false, padX: 22, fontWeight: 400, autoResume: false,
+  immersive: false, padX: 22, fontWeight: 400,
   titleSize: 24,
   titleBold: 1,
   letterSpacing: 0,
@@ -150,8 +146,8 @@ export const defaultSettings: Settings = {
   updateNotify: false,
   autoFlipSeconds: 0,
   volumeKeyFlip: false,
-  syncCode: '',nightMode:'manual',nightFrom:'22:00',nightTo:'07:00',nightTheme:'night',
-  dailyGoal:30,haptic:false,txtTitle:'',padRight:-1,titleGap:18,color:'',paper:'',customFont:'',
+  syncCode: '',nightMode:'manual',nightTheme:'night',
+  dailyGoal:30,txtTitle:'',padRight:-1,titleGap:18,color:'',paper:'',customFont:'',
   scriptMode:'normal',replaceRules:'',dictionary:'',dragThreshold:42,flipMs:280,
   tapZones:Array(3).fill(['prev','menu','next']).flat(),protectTap:false,
   showClock:false,showPower:false,showPercent:true,showChapter:true,showNav:true,spread:true,speakParagraph:false
@@ -342,9 +338,17 @@ export function saveSourceEnabled(map: Record<string, boolean>): void {
 }
 
 export function loadSettings(): Settings {
-  const current = readJSON<Settings>(SETTINGS_KEY, { ...defaultSettings })
+  type LegacySettings = Omit<Settings, 'nightMode'> & {
+    nightMode?: Settings['nightMode'] | 'clock'
+    autoResume?: boolean
+    nightFrom?: string
+    nightTo?: string
+    haptic?: boolean
+  }
+  const current = readJSON<LegacySettings>(SETTINGS_KEY, { ...defaultSettings })
+  const firstLoad = !localStorage.getItem(SETTINGS_KEY)
   // 从 v2 迁移：保留阅读偏好，书架强制回到宫格三列（列数由布局固定，不再读旧 columns）
-  if (!localStorage.getItem(SETTINGS_KEY)) {
+  if (firstLoad) {
     const legacyRaw = localStorage.getItem(LEGACY_SETTINGS_KEY)
     if (legacyRaw) {
       try {
@@ -352,9 +356,14 @@ export function loadSettings(): Settings {
         Object.assign(current, { ...legacy, shelfMode: 'grid', columns: 3, sortBy: legacy.sortBy || 'added' })
       } catch (e) { /* ignore */ }
     }
-    try { saveSettings(current) } catch { /* 旧数据迁移前可能没有空间 */ }
   }
-  return {...defaultSettings,...current}
+  // 移除旧版自动续读、触感和定时选项，保留当前昼夜状态与书架中的阅读位置。
+  const {autoResume, nightFrom, nightTo, haptic, nightMode, ...rest} = current
+  const settings: Settings = {...defaultSettings, ...rest, nightMode: nightMode === 'system' ? 'system' : 'manual'}
+  if (firstLoad || nightMode === 'clock' || [autoResume, nightFrom, nightTo, haptic].some(v => v !== undefined)) {
+    try { saveSettings(settings) } catch { /* 旧数据迁移前可能没有空间 */ }
+  }
+  return settings
 }
 
 export function saveSettings(s: Settings): void {

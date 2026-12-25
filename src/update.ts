@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { RELAY_BASE, RELAY_CODE } from './config'
 
-export const APP_VERSION = '2.2.0'
+export const APP_VERSION = '2.2.1'
 export const RELEASES_URL = 'https://github.com/tangxl00/zaixianyuedu/releases'
 
 export interface UpdateAsset {
@@ -44,11 +44,6 @@ const ASSET_PROBE_TIMEOUT_MS = 6000
 function relayUrl(path: string): string {
   const separator = path.includes('?') ? '&' : '?'
   return RELAY_BASE + path + separator + 'sharecode=' + encodeURIComponent(RELAY_CODE)
-}
-
-function errText(e: unknown): string {
-  if (e instanceof Error) return e.message
-  return String(e)
 }
 
 async function fetchJson(url: string, timeoutMs: number): Promise<any> {
@@ -115,32 +110,25 @@ export function compareVersion(a: string, b: string): number {
   return 0
 }
 
-// 检查更新：中转优先，GitHub 兜底。
-// 关键点：不能只看中转——中转元数据滞后时会把新版本误判为「已是最新」。
-// 判定规则：只要任一来源报告的版本高于本地即视为有更新，取两者中较高者。
+// 中转可直接给出可升级的版本。若其结果没有更新，必须查到 GitHub 最新发布才能确认。
 export async function checkUpdate(): Promise<UpdateCheckResult> {
-  const errors: string[] = []
-  let best: ReleaseInfo | null = null
-
+  let relay: ReleaseInfo | null = null
   try {
-    const relay = normalizeRelayRelease(await fetchJson(relayUrl('/api/update'), CHECK_TIMEOUT_MS))
-    best = relay
-  } catch (e) {
-    errors.push('中转：' + errText(e))
+    relay = normalizeRelayRelease(await fetchJson(relayUrl('/api/update'), CHECK_TIMEOUT_MS))
+  } catch { /* 中转不可用时直连 GitHub */ }
+  if (relay && compareVersion(relay.version, APP_VERSION) > 0) {
+    return { hasUpdate: true, release: relay }
   }
 
-  // 中转不可用、或中转版本不高于本地（可能滞后）时，再查 GitHub 精确结果。
-  if (!best || compareVersion(best.version, APP_VERSION) <= 0) {
-    try {
-      const gh = normalizeGitHubRelease(await fetchJson(GITHUB_LATEST_API, GITHUB_TIMEOUT_MS))
-      if (!best || compareVersion(gh.version, best.version) > 0) best = gh
-    } catch (e) {
-      errors.push('GitHub：' + errText(e))
-    }
+  let release: ReleaseInfo
+  try {
+    release = normalizeGitHubRelease(await fetchJson(GITHUB_LATEST_API, GITHUB_TIMEOUT_MS))
+  } catch {
+    throw new Error('暂时无法确认最新版本，请稍后重试')
   }
-
-  if (!best) throw new Error('检查更新失败（' + errors.join('；') + '）')
-  return { hasUpdate: compareVersion(best.version, APP_VERSION) > 0, release: best }
+  const diff = compareVersion(release.version, APP_VERSION)
+  if (diff < 0) throw new Error('版本信息尚未同步，请稍后重试')
+  return { hasUpdate: diff > 0, release }
 }
 
 // 启动/回前台自动检查的共享状态：一次检查结果供 TabBar 与「我的」页共同使用。
