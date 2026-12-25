@@ -2,7 +2,8 @@ import { Capacitor } from '@capacitor/core'
 import { applySyncSnapshot, buildSyncSnapshot, loadSettings, loadShelf, saveSettings, type Settings, type SyncSnapshot } from './store'
 import { library, readBody, storeBody } from './library'
 
-type Backup = {format: 'reader-1'; data: SyncSnapshot; prefs: Partial<Settings>; missing?: string[]}
+const configKeys=['zyyue.sources.v1','zyyue.discoverSource.v1','zyyue_custom_sources_v1','zyyue.layouts','zyyue.blocked','zyyue.voices','zyyue.recentVoice','zyyue.ttsRoleMap.v1','zyyue.ttsRate.v1','zyyue.ttsRoleRead.v1','zyyue.ttsSid.v1']
+type Backup = {extras?:Record<string,string>;format: 'reader-1'; data: SyncSnapshot; prefs: Partial<Settings>; missing?: string[]}
 export async function snapshot(): Promise<Backup> {
   const data = buildSyncSnapshot()
   const originals = new Map(loadShelf().map(book => [book.url, book]))
@@ -15,7 +16,8 @@ export async function snapshot(): Promise<Backup> {
     }
   }
   const {syncCode,...prefs}=loadSettings()
-  return {format:'reader-1',data,prefs,missing}
+  const extras=Object.fromEntries(configKeys.filter(k=>localStorage.getItem(k)!==null).map(k=>[k,localStorage.getItem(k)!]))
+  return {format:'reader-1',data,prefs,missing,extras}
 }
 
 export async function exportFile(file:File) {
@@ -23,7 +25,12 @@ export async function exportFile(file:File) {
     const {Filesystem,Directory,Encoding}=await import('@capacitor/filesystem')
     const {Share}=await import('@capacitor/share')
     const path='exports/'+Date.now()+'-'+file.name
-    const {uri}=await Filesystem.writeFile({path,directory:Directory.Cache,encoding:Encoding.UTF8,data:await file.text(),recursive:true})
+    const binary=file.type.startsWith('image/')
+    const data=binary?await new Promise<string>((resolve,reject)=>{
+      const reader=new FileReader()
+      reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=reject;reader.readAsDataURL(file)
+    }):await file.text()
+    const {uri}=await Filesystem.writeFile({path,directory:Directory.Cache,encoding:binary?undefined:Encoding.UTF8,data,recursive:true})
     await Share.share({title:'保存到文件',files:[uri]})
     return
   }
@@ -59,10 +66,19 @@ export async function restore(raw:Backup) {
   }
   if (![2,3,4].includes(prefs.columns) || prefs.fontSize<14 || prefs.fontSize>34 || prefs.padX>44 || prefs.padX<0 ||
       prefs.lineHeight<1 || prefs.lineHeight>3 || prefs.brightness<0.1 || prefs.brightness>1.5) throw new Error('排版设置超出范围')
+  if(!Array.isArray(prefs.tapZones)||prefs.tapZones.length!==9||prefs.tapZones[4]!=='menu')throw new Error('点击区域无效')
+  for(const k of configKeys){
+    const v=raw.extras?.[k]
+    if(v===undefined)continue
+    if(typeof v!=='string')throw new Error('配置无效')
+    if(['zyyue.blocked','zyyue.voices','zyyue.recentVoice','zyyue_custom_sources_v1'].includes(k)&&!Array.isArray(JSON.parse(v)))throw new Error('配置列表无效')
+    if(['zyyue.layouts','zyyue.sources.v1','zyyue.ttsRoleMap.v1'].includes(k)&&!JSON.parse(v))throw new Error('配置内容无效')
+  }
+  if(prefs.customFont&&!await library('books','get','font:'+prefs.customFont))prefs.customFont=''
   const original=await snapshot()
   const available = new Set(original.data.shelf.filter(b=>b.local && b.content).map(b=>b.url))
   const staged: string[] = []
-  const keys=['shelf.v1','readHistory.v1','notes.v1','readStats.v1','settings.v4'].map(k=>'zyyue.'+k)
+  const keys=['shelf.v1','readHistory.v1','notes.v1','readStats.v1','settings.v4'].map(k=>'zyyue.'+k).concat(configKeys)
   try {
     for (const b of data.shelf) {
       delete b.bodyId
@@ -79,6 +95,7 @@ export async function restore(raw:Backup) {
   }
   const before=keys.map(k=>localStorage.getItem(k))
   try {
+    for(const k of configKeys)if(raw.extras?.[k]!=null)localStorage.setItem(k,raw.extras[k])
     applySyncSnapshot(data)
     saveSettings(prefs)
   } catch (e) {

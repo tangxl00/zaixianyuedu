@@ -14,6 +14,7 @@ function authParams(): string {
 
 export async function pushSync(code: string): Promise<SyncPushResult> {
   try {
+    await library('backup','put','before',await localSnapshot())
     const snapshot = buildSyncSnapshot()
     const resp = await fetch(RELAY_BASE + '/api/sync/push?' + authParams(), {
       method: 'POST',
@@ -28,7 +29,7 @@ export async function pushSync(code: string): Promise<SyncPushResult> {
   }
 }
 
-export async function pullSync(code: string, merge = true): Promise<SyncPullResult> {
+export async function pullSync(code: string, merge = true,prefer:'local'|'remote'|'newest'='newest'): Promise<SyncPullResult> {
   try {
     const resp = await fetch(RELAY_BASE + '/api/sync/pull?' + authParams() + '&code=' + encodeURIComponent(code))
     const json = await resp.json().catch(() => ({}))
@@ -43,7 +44,7 @@ export async function pullSync(code: string, merge = true): Promise<SyncPullResu
       // 设备内的正文 ID 无法跨设备使用。
       for (const book of snapshot.shelf) delete book.bodyId
       await library('backup','put','before',await localSnapshot())
-      applySyncSnapshot(snapshot)
+      applySyncSnapshot(snapshot,prefer)
     }
     return { ok: true, snapshot, updatedAt: json.updatedAt }
   } catch (e) {

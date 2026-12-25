@@ -1,0 +1,192 @@
+import { getCloudVoices } from '../cloud-tts'
+// ===== TTS 听书 =====
+// 按句读把长段落切成短句：本地 int8 Kokoro 合成耗时随字数线性增长，
+// 实测 76 字 ~50 秒。整段送入会逼近原生 180 秒超时并让韵律变机械。
+// 切分只在中文句末标点处断开；超长句再按逗号/分号细分；保留标点以维持语调。
+const TTS_CHUNK_MAX = 120
+// 行末无终止标点时补句号：换行/段落边界在 TTS 里几乎不产生停顿，
+// 不补的话下一段会被连读，段落感丢失。逗号顿号本身带短停顿，不补。
+const TTS_END_STOP_RE = /[。！？!?…；;：:.]$/
+const TTS_END_SOFT_RE = /[，,、—~～·]$/
+function terminateTtsText(text: string): string {
+  if (!text) return text
+  if (TTS_END_STOP_RE.test(text) || TTS_END_SOFT_RE.test(text)) return text
+  return text + '。'
+}
+function splitTtsText(text: string): string[] {
+  const speakable = /[\u3400-\u9fffA-Za-z0-9\u3040-\u30ff\uac00-\ud7af]/
+  const sentences = text.match(/[^。！？!?；;]+[。！？!?；;]?/g) || [text]
+  const out: string[] = []
+  let buf = ''
+  const flush = () => { if (buf.trim() && speakable.test(buf)) { out.push(buf.trim()); buf = '' } }
+  for (const s of sentences) {
+    if (buf.length + s.length <= TTS_CHUNK_MAX) { buf += s; continue }
+    flush()
+    if (s.length <= TTS_CHUNK_MAX) { buf = s; continue }
+    // 单句超长：按更细的逗号切开，仍超限则硬切。
+    const clauses = s.match(/[^，,、：:]+[，,、：:]?/g) || [s]
+    for (const c of clauses) {
+      if (buf.length + c.length > TTS_CHUNK_MAX) flush()
+      if (c.length > TTS_CHUNK_MAX) {
+        for (let i = 0; i < c.length; i += TTS_CHUNK_MAX) {
+          const part = c.slice(i, i + TTS_CHUNK_MAX)
+          if (speakable.test(part)) out.push(part.trim())
+        }
+      } else buf += c
+    }
+  }
+  flush()
+  return out
+}
+
+// ===== 分角色朗读：参考番茄小说，按对话引导词识别说话人并锁定音色 =====
+// 规则：① "某某说/道/问/答/喊/笑道：" 等引导词后，引号内对话归该角色；
+//       ② 角色名首次出现时从音色池分配一个固定 sid，全章稳定（同一角色不会变声）；
+//       ③ 代词（他/她/众人…）跟随最近角色，不新建；无引导词的引号对话也跟随最近角色；
+//       ④ 旁白用用户选的默认音色；引号符号不送合成（模型会读成停顿/噪声）。
+// 引导词只匹配动词短语，角色名从动词位置向前回溯提取。
+// 旧正则把角色名吞进捕获组，导致「因笑道」→「因」、「宝玉便问道」→「宝玉便」、
+// 「只见王熙凤说道」→「只见王熙凤」，同一角色被分到多个音色而跳变。
+const ROLE_VERB_RE = /(?:低声|大声|轻声|喃喃|嘟囔|冷笑|微笑|笑道|喝道|吼道|叫道|喊道|问道|答道|说道|说|道|问|答|喊|叫|笑|喝|吼)(?:道)?[：:，,]?/g
+// 副词/虚词前缀：以这些词开头的候选不是人名，剥离后再校验。
+const ROLE_NAME_PREFIX_RE = /^(?:只见得|只见|却见|但见|随即|随后|于是|然后|接着|忽然|突然|连忙|急忙|悄悄|缓缓|慢慢|淡淡|冷冷|微微|低声|大声|轻声|喃喃|嘟囔|冷笑|微笑|一面|一边|因为|因|便|就|遂|乃|又|却|即|方|才|忙|急|那|这)/
+// 候选名尾部粘连的副词：如「宝玉便问道」回溯到「宝玉便」。
+// 同时覆盖动作单字结尾（「李景隆压低声音」回溯到「李景隆压」→ 剥离「压」），
+// 这些字几乎不会出现在中文人名末字，避免同一人物被拆成多个角色而换音色。
+const ROLE_NAME_SUFFIX_RE = /(?:便|就|遂|乃|又|却|即|方|才|忙|急|也|都|还|已|正|压|看|望|盯|瞧|瞥|指|拍|摇|点|皱|咬|哼|笑|喊|叫|问|答|说|道|嘟|囔|愣|挑|眉|转|抬|低|着|了)$/
+// 主语后常跟动作尾巴，如「宝玉看罢，因笑道」，剥离后得到「宝玉」。
+const ROLE_ACTION_TAIL_RE = /(?:看罢|听了|说完|走后|回来|进去|出来|起身|点头|摇头|叹道|回道|答道|喝道|喊道|叫道|问道|说道)$/
+function normalizeRoleName(raw: string): string {
+  let n = raw.trim()
+  let prev = ''
+  while (n !== prev) { prev = n; n = n.replace(ROLE_NAME_PREFIX_RE, '') }
+  prev = ''
+  while (n !== prev) { prev = n; n = n.replace(ROLE_ACTION_TAIL_RE, '') }
+  prev = ''
+  while (n !== prev) { prev = n; n = n.replace(ROLE_NAME_SUFFIX_RE, '') }
+  // 中文人名通常 2-4 字；1 字候选（「因」「便」）丢弃，超长多半是整句误吞。
+  return /^[\u3400-\u9fff]{2,4}$/.test(n) ? n : ''
+}
+/** 从动词起点向前回溯连续汉字取候选；近处只有副词时跨一个标点再找主语。 */
+function roleNameBefore(text: string, verbStart: number): string {
+  let i = verbStart
+  while (i > 0 && /[\u3400-\u9fff]/.test(text[i - 1])) i--
+  const near = normalizeRoleName(text.slice(i, verbStart))
+  if (near) return near
+  let j = i
+  while (j > 0 && !/[\u3400-\u9fff]/.test(text[j - 1])) j--
+  let k = j
+  while (k > 0 && /[\u3400-\u9fff]/.test(text[k - 1])) k--
+  return normalizeRoleName(text.slice(k, j))
+}
+const PRONOUN_RE = /^(他|她|它|他们|她们|它们|这人|那人|对方|两人|众人|有人|自己|双方)$/
+const QUOTE_STRIP_RE = /[""“”‘’「」『』'']/g
+function isOpenQuote(c: string): boolean { return c === '"' || c === '“' || c === '‘' || c === '「' || c === '『' }
+function isCloseQuote(c: string, open: string): boolean {
+  const pairs: Record<string, string> = { '"': '"', '“': '”', '‘': '’', '「': '」', '『': '』' }
+  return c === (pairs[open] || open)
+}
+type RoleState = { map: Map<string, number>; cursor: number; lastSid: number; key: string }
+
+// 角色→音色映射按书持久化：跨章、重新进入阅读器、重新点朗读都复用同一分配，
+// 从根本上消除「同一人物忽男忽女」。key 含书 URL 与音色表指纹，音色表变化时自然作废。
+const ROLE_MAP_KEY = 'zyyue.ttsRoleMap.v1'
+function roleMapStorageKey(bookUrl:string): string {
+  const sig = getCloudVoices().map(v => v.sid + ':' + v.gender).join('|')
+  return bookUrl + '::' + sig
+}
+function loadRoleMap(key: string): Map<string, number> {
+  try {
+    const all = JSON.parse(localStorage.getItem(ROLE_MAP_KEY) || '{}') as Record<string, Record<string, number>>
+    const m = all[key]
+    return m && typeof m === 'object' ? new Map(Object.entries(m)) : new Map()
+  } catch { return new Map() }
+}
+function saveRoleMap(key: string, map: Map<string, number>): void {
+  try {
+    const all = JSON.parse(localStorage.getItem(ROLE_MAP_KEY) || '{}') as Record<string, Record<string, number>>
+    all[key] = Object.fromEntries(map)
+    localStorage.setItem(ROLE_MAP_KEY, JSON.stringify(all))
+  } catch { /* ignore */ }
+}
+
+/** 同一角色的长短称呼（凤姐/凤姐儿）共用音色，避免变声。映射持久化到本机。 */
+function findRoleSid(name: string, voicePool: number[], st: RoleState): number {
+  const hit = st.map.get(name)
+  if (hit !== undefined) return hit
+  for (const [existing, sid] of st.map) {
+    if (existing === name || Math.abs(existing.length - name.length) > 2) continue
+    if (name.startsWith(existing) || existing.startsWith(name)) {
+      st.map.set(name, sid)
+      saveRoleMap(st.key, st.map)
+      return sid
+    }
+  }
+  const assigned = voicePool[st.cursor % voicePool.length]
+  st.cursor++
+  st.map.set(name, assigned)
+  saveRoleMap(st.key, st.map)
+  return assigned
+}
+
+/** 从一段文本里切出带音色标记的短句。roleState 跨段落共享以保证全章音色稳定。 */
+function splitTtsTextWithRoles(text: string, narratorSid: number, voicePool: number[], st: RoleState,roleRead:boolean): { text: string; sid: number }[] {
+  if (!roleRead || voicePool.length < 2) {
+    return splitTtsText(text).map(t => ({ text: t, sid: narratorSid }))
+  }
+  const out: { text: string; sid: number }[] = []
+  type Event = { pos: number; kind: 'lead' | 'dialogue'; end: number; name?: string }
+  const events: Event[] = []
+  // 先标记引号区间：引导词必须在引号外，否则对话里的「你且说说」会被误当说话提示。
+  const quoteRanges: { start: number; end: number }[] = []
+  let qStart = -1
+  let qOpen = ''
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (qStart < 0) {
+      if (isOpenQuote(c)) { qStart = i + 1; qOpen = c }
+    } else if (isCloseQuote(c, qOpen)) {
+      if (i > qStart) quoteRanges.push({ start: qStart, end: i })
+      qStart = -1
+      qOpen = ''
+    }
+  }
+  const inQuote = (p: number) => quoteRanges.some(r => p >= r.start && p < r.end)
+  // 引导词事件：只匹配动词短语，角色名从动词位置向前回溯提取。
+  ROLE_VERB_RE.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = ROLE_VERB_RE.exec(text)) !== null) {
+    if (inQuote(m.index)) continue
+    const name = roleNameBefore(text, m.index)
+    if (name) events.push({ pos: m.index, kind: 'lead', end: m.index + m[0].length, name })
+  }
+  // 对话事件：引号内区间随最近的引导词音色走。
+  for (const r of quoteRanges) events.push({ pos: r.start, kind: 'dialogue', end: r.end })
+  events.sort((a, b) => a.pos - b.pos || b.end - a.end)
+  // 按事件点切分正文为片段：引导词/对话用角色音色，其余旁白用默认音色。
+  let cursor = 0
+  type Seg = { text: string; sid: number }
+  const segs: Seg[] = []
+  for (const ev of events) {
+    if (ev.pos > cursor) segs.push({ text: text.slice(cursor, ev.pos), sid: narratorSid })
+    let sid = st.lastSid
+    if (ev.kind === 'lead') {
+      const name = ev.name || ''
+      if (name && !PRONOUN_RE.test(name)) sid = findRoleSid(name, voicePool, st)
+      st.lastSid = sid
+    }
+    segs.push({ text: text.slice(ev.pos, ev.end), sid })
+    cursor = Math.max(cursor, ev.end)
+  }
+  if (cursor < text.length) segs.push({ text: text.slice(cursor), sid: narratorSid })
+  for (const seg of segs) {
+    const clean = seg.text.replace(QUOTE_STRIP_RE, '').trim()
+    if (!clean) continue
+    splitTtsText(clean).forEach(t => out.push({ text: t, sid: seg.sid }))
+  }
+  return out
+}
+
+// 朗读单元 = 分页后的每个 <p> 内的短句。逐句朗读才能把高亮精确落到"听到的句子"。
+
+export {terminateTtsText,splitTtsText,splitTtsTextWithRoles,roleMapStorageKey,loadRoleMap,saveRoleMap,type RoleState}

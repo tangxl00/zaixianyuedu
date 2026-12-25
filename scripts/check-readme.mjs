@@ -21,7 +21,9 @@ const shown = readme.match(/当前版本：v([\w.-]+)/)?.[1]
 if (shown !== version) problems.push(`README 当前版本为 ${shown || '缺失'}，应为 ${version}`)
 
 const block = readme.match(/<!-- VERSION:BEGIN -->([\s\S]*?)<!-- VERSION:END -->/)?.[1] || ''
-for (const ext of ['apk', 'ipa']) {
+if (version.includes('-preview')) {
+  if(!block.includes('/actions/workflows/mobile-preview.yml'))problems.push('缺少预览构建入口')
+} else for (const ext of ['apk', 'ipa']) {
   const link = `/releases/download/${v}/zaixianyuedu-${v}.${ext}`
   if (!block.includes(link)) problems.push(`README 缺少 ${v} 的 ${ext} 下载直链`)
 }

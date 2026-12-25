@@ -140,3 +140,13 @@ export async function idbContentStats(): Promise<{ count: number; bytes: number 
   const entries = await allEntries(db)
   return { count: entries.length, bytes: entries.reduce((s, e) => s + (e.bytes || 0), 0) }
 }
+
+export async function idbGetKeys():Promise<string[]>{
+  const db=await openDb()
+  if(!db)return []
+  return new Promise(resolve=>{
+    const req=db.transaction(STORE).objectStore(STORE).getAllKeys()
+    req.onerror=()=>resolve([])
+    req.onsuccess=()=>resolve(req.result.map(String).filter(x=>x.startsWith('complete:')).map(x=>x.slice(9)))
+  })
+}

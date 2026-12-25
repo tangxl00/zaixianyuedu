@@ -14,7 +14,9 @@ import { relayProbeUrl, relayRawUrl } from './config'
 import { library } from './library'
 import { idbGetContent, idbSetContent } from './content-idb'
 
-export interface SearchBook {
+import {metric,guarded,limited} from './health'
+export interface BookMeta{status?:string;updateTime?:string;published?:string;popularity?:string}
+export interface SearchBook extends BookMeta {
   name: string
   author: string
   kind: string
@@ -28,7 +30,7 @@ export interface SearchBook {
   traditional: boolean
 }
 
-export interface BookInfo {
+export interface BookInfo extends BookMeta {
   name: string
   author: string
   kind: string
@@ -63,8 +65,11 @@ function qimaoBook(b: { name: string; author: string; kind: string; wordCount: s
 }
 
 // 轻量内存缓存：详情页与阅读器共享，避免重复网络往返。
-const bookCache = new Map<string, BookInfo>()
-const tocCache = new Map<string, { chapters: Chapter[]; nextUrl: string }>()
+class BoundedMap<K,V> extends Map<K,V>{
+  set(k:K,v:V){super.set(k,v);if(this.size>80)this.delete(this.keys().next().value!);return this}
+}
+const bookCache = new BoundedMap<string, BookInfo>()
+const tocCache = new BoundedMap<string, { chapters: Chapter[]; nextUrl: string }>()
 class RecentContent extends Map<string, ContentResult> {
   set(key: string, value: ContentResult) {
     this.delete(key)
@@ -142,7 +147,7 @@ function applyTraditional<T>(obj: T, traditional: boolean): T {
   return out as T
 }
 
-async function requestViaRelay(url: string, charset: string): Promise<string> {
+async function requestViaRelay(url: string, charset: string,signal?:AbortSignal): Promise<string> {
   const target = relayRawUrl(url, charset)
   let text: string
   if (isNative) {
@@ -157,7 +162,7 @@ async function requestViaRelay(url: string, charset: string): Promise<string> {
     // 若再传原书源 charset（gb2312/gbk），会把 UTF-8 中文字节二次解码成乱码。
     text = decodeNativeData(resp.data, 'utf-8')
   } else {
-    const resp = await fetch(target, { headers: { Accept: 'text/html,*/*' } })
+    const resp = await fetch(target, {signal, headers: { Accept: 'text/html,*/*' } })
     if (!resp.ok) throw new Error('relay HTTP ' + resp.status)
     text = await resp.text()
   }
@@ -220,7 +225,7 @@ function withTimeout<T>(task: Promise<T>, ms: number, label: string): Promise<T>
   })
 }
 
-async function requestDirect(url: string, charset: string, referer: string, ua: string = UA): Promise<string> {
+async function requestDirect(url: string, charset: string, referer: string, ua: string = UA,signal?:AbortSignal): Promise<string> {
   if (isNative) {
     const resp = await withTimeout(CapacitorHttp.get({
       url,
@@ -234,6 +239,7 @@ async function requestDirect(url: string, charset: string, referer: string, ua: 
     return text
   }
   const ctrl = new AbortController()
+  signal?.addEventListener('abort',()=>ctrl.abort(),{once:true})
   const resp = await withTimeout(fetch(
     '/api/raw?url=' + encodeURIComponent(url) + '&charset=' + encodeURIComponent(charset),
     { signal: ctrl.signal }
@@ -260,19 +266,24 @@ function sourceCharset(source: RuleSet): string {
 // 顺序尝试而非竞速：竞速会让直连抢先返回一个"看起来像 HTML"的错误页/拦截页，
 // 解析后得到空白详情与空目录（用户反馈的「点书空白、章节没了」根因）。
 // 直连 3s 抢速度；中转 12s 保证真机慢网络下能回源成功；最后桌面 UA 再 3s 直连兜底。
-async function requestHtml(url: string, charset: string, source: RuleSet): Promise<string> {
+function requestHtml(url:string,charset:string,source:RuleSet,signal?:AbortSignal){
+  return guarded(source.bookSourceUrl,()=>fetchPage(url,charset,source,signal),signal)
+}
+async function fetchPage(url: string, charset: string, source: RuleSet,signal?:AbortSignal): Promise<string> {
   const referer = source.bookSourceUrl + '/'
   // 1) 直连（移动 UA），3s 快速失败
   try {
-    return await requestDirect(url, charset, referer)
+    return await requestDirect(url, charset, referer,UA,signal)
   } catch { /* 直连失败，转中转 */ }
+  if(signal?.aborted)throw new Error('已取消')
   // 2) 中转兜底，12s 宽松超时（真机慢网络也能拿到回源结果）
   try {
-    return await withTimeout(requestViaRelay(url, charset), RELAY_TIMEOUT_MS, 'relay')
+    return await withTimeout(requestViaRelay(url, charset,signal), RELAY_TIMEOUT_MS, 'relay')
   } catch { /* 中转失败，最后桌面 UA 兜底 */ }
+  if(signal?.aborted)throw new Error('已取消')
   // 3) 桌面 UA 直连兜底，弥补取消速读谷独立通道后丢失的双 UA 抗封能力
   try {
-    return await withTimeout(requestDirect(url, charset, referer, DESKTOP_UA), DIRECT_TIMEOUT_MS, 'desktop')
+    return await withTimeout(requestDirect(url, charset, referer, DESKTOP_UA,signal), DIRECT_TIMEOUT_MS, 'desktop')
   } catch {
     throw new Error('连接书源失败，请检查网络后重试')
   }
@@ -418,16 +429,16 @@ function withCleanCover<T extends object>(obj: T): T {
 }
 
 // 单个书源的搜索：带超时与重试。
-async function searchOneSource(source: BookSource, key: string): Promise<SearchBook[]> {
+async function searchOneSource(source: BookSource, key: string,signal?:AbortSignal): Promise<SearchBook[]> {
   // 七猫专用通道：按域名识别，绕过通用规则引擎与 HTML 抓取。
-  if (isQimao(source)) return (await qimaoSearch(key)).map(b => qimaoBook(b, source))
+  if (isQimao(source)) return (await guarded(source.id,()=>qimaoSearch(key),signal)).map(b => qimaoBook(b, source))
   const isFallback = false
   const attempts = 1
   let lastError: unknown
   for (let i = 0; i < attempts; i++) {
     try {
       const target = resolveSearchUrl(source, key)
-      const html = await requestHtml(target.url, target.charset, source)
+      const html = await requestHtml(target.url, target.charset, source,signal)
       const list = parseSearch(html, source) as unknown as Record<string, string>[]
       return list.map(item => withCleanCover(applyTraditional({
         ...item,
@@ -447,7 +458,7 @@ async function searchOneSource(source: BookSource, key: string): Promise<SearchB
 // 让搜索页实时显示各源状态与「来源」角标（参考千阅多源搜索）。
 export function searchWithProgress(
   key: string,
-  onUpdate: (states: SourceSearchState[], books: SearchBook[]) => void
+  onUpdate: (states: SourceSearchState[], books: SearchBook[]) => void,signal?:AbortSignal
 ): Promise<SearchBook[]> {
   const sources = getEnabledSources()
   const states: SourceSearchState[] = sources.map(s => ({ id: s.id, name: s.bookSourceName, status: 'pending', count: 0, ms: 0 }))
@@ -457,13 +468,13 @@ export function searchWithProgress(
     const sorted = books
       .slice()
       .sort((a, b) => searchRelevance(a, key) - searchRelevance(b, key))
-    onUpdate(states.map(s => ({ ...s })), sorted)
+    if(!signal?.aborted)onUpdate(states.map(s => ({ ...s })), sorted)
   }
   push([])
   return Promise.all(sources.map(async (source, si) => {
     const start = Date.now()
     try {
-      let books = await searchOneSource(source, key)
+      let books = await searchOneSource(source, key,signal)
       // 精准过滤：仅保留书名或作者命中关键词的结果。
       books = exactOnly(books, key)
       let added = 0
@@ -491,7 +502,7 @@ export async function search(key: string): Promise<SearchBook[]> {
 }
 
 // 分类结果内存缓存：同一分类短期内重复进入不再往返书源。
-const exploreCache = new Map<string, { at: number; books: SearchBook[] }>()
+const exploreCache = new BoundedMap<string, { at: number; books: SearchBook[] }>()
 const EXPLORE_TTL = 10 * 60 * 1000
 
 export async function explore(groupUrl: string, sourceId?: string, fresh = false): Promise<SearchBook[]> {
@@ -606,7 +617,7 @@ export async function getBook(url: string, sourceId?: string): Promise<BookInfo>
     if (!id) throw new Error('七猫书籍地址无效')
     const info = await qimaoBookInfo(id)
     const final: BookInfo = {
-      name: info.name, author: info.author, kind: info.kind, wordCount: info.wordCount,
+      ...info,name: info.name, author: info.author, kind: info.kind, wordCount: info.wordCount,
       lastChapter: info.lastChapter, intro: info.intro, coverUrl: cleanCoverUrl(info.coverUrl),
       tocUrl: full, bookUrl: full
     }
@@ -715,7 +726,8 @@ function chapterNumber(text: string): string {
 
 export function getContentChain(firstUrl: string, sourceId?: string, listener?: (r: ContentResult) => void) {
   const cached = contentCache.get(firstUrl)
-  if (cached) return Promise.resolve(cached)
+  if (cached){metric('内存命中');return Promise.resolve(cached)}
+  const start=performance.now()
   let job = jobs.get(firstUrl)
   if (!job) {
     const listeners = new Set<(value: ContentResult) => void>()
@@ -723,7 +735,7 @@ export function getContentChain(firstUrl: string, sourceId?: string, listener?: 
       const active = jobs.get(firstUrl)
       if (active) active.first = first
       for (const notify of listeners) notify(first)
-    }).finally(() => jobs.delete(firstUrl))
+    }).then(r=>{metric('正文就绪',start);return r}).finally(() => jobs.delete(firstUrl))
     job = { promise, listeners }
     jobs.set(firstUrl, job)
   }
@@ -746,10 +758,12 @@ async function readChain(
   const pinned = await library<ContentResult>('downloads','get',firstUrl).catch(() => null)
   const disk = pinned || await idbGetContent('complete:'+firstUrl)
   if (disk) {
+    metric('磁盘命中')
     contentCache.set(firstUrl, disk)
     if (onFirstPage) onFirstPage(disk)
     return disk
   }
+  metric('网络正文')
   let url = firstUrl
   let title = ''
   let baseNo = ''
@@ -760,7 +774,7 @@ async function readChain(
     if (seen.has(url)) throw new Error('书源分页循环，请尝试换源')
     seen.add(url)
     const r = await getContent(url, sourceId)
-    if (!r.content?.trim()) throw new Error('章节内容为空，请尝试换源')
+    if (!r.content?.replace(/<[^>]*>|&nbsp;|\s/g,'') || /�{4,}/.test(r.content)) throw new Error('章节内容为空，请尝试换源')
     title = title || r.title
     // 第一页到达即刻回调：Reader 先渲染首屏、关闭「加载正文…」，后续分页后台补全。
     // 不写入 contentCache（内容未完整），避免翻章时拿到半章。
@@ -776,6 +790,7 @@ async function readChain(
     if (i > 0 && inlineTitle && chapterNumber(inlineTitle) === baseNo) {
       content = content.replace(/<p[^>]*>\s*[\s\S]*?<\/p>/i, '')
     }
+    if(content.length>100&&parts.includes(content))throw new Error('分页正文重复，请换源或反馈错误')
     parts.push(content)
     if (!r.nextUrl) { complete = true; break }
     url = r.nextUrl
@@ -796,3 +811,24 @@ export async function fetchCover(url: string): Promise<string> {
 }
 
 export const SOURCE_NAMES = ALL_SOURCES.map(s => s.bookSourceName)
+
+export async function inspectSource(source:BookSource,key:string){
+  const start=performance.now()
+  let steps=0
+  try{
+    const b=(await searchOneSource(source,key))[0]
+    if(!b)throw new Error('没有样本，请换关键词')
+    steps++
+    const info=await getBook(b.bookUrl,source.id)
+    if(!info.name)throw new Error('详情缺书名')
+    steps++
+    const c=(await getToc(b.bookUrl,source.id)).chapters[0]
+    if(!c)throw new Error('目录为空')
+    steps++
+    const part=await getContentChain(c.chapterUrl,source.id)
+    if(!part.content)throw new Error('正文为空')
+    return {steps:4,ms:Math.round(performance.now()-start),note:'搜索、详情、目录、正文通过'}
+  }catch(e){
+    return {steps,ms:Math.round(performance.now()-start),note:['搜索','详情','目录','正文'][steps]+'未通过，'+String(e).slice(0,90)}
+  }
+}

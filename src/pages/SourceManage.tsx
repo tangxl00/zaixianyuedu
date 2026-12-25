@@ -3,7 +3,8 @@ import {
   ALL_SOURCES, importSources, removeSource, updateSource,
   type BookSource
 } from '../booksource/registry'
-import { clearSourceCache, probeSource, type SourceProbe } from '../api'
+import {limited as schedule} from '../health'
+import { inspectSource,clearSourceCache, probeSource, type SourceProbe } from '../api'
 import { loadSourceEnabled, saveSourceEnabled } from '../store'
 import {
   SOURCE_PACK_URL, getCloudSyncState, syncCloudSources, markSourceEdited, markSourceRemoved,
@@ -52,6 +53,20 @@ function toArray(raw: unknown): unknown[] {
 export default function SourceManage() {
   const [sources, setSources] = useState<BookSource[]>(() => [...ALL_SOURCES])
   const [sourceState, setSourceState] = useState<Record<string, boolean>>(() => loadSourceEnabled())
+  const [quality,setQuality]=useState<Record<string,Awaited<ReturnType<typeof inspectSource>>>>({})
+  async function fullTest(){
+    const key=prompt('输入用于检测的书名，依次验证搜索、详情、目录与首章','西游记')?.trim()
+    if(!key)return
+    setTesting(true)
+    const checks:typeof quality={}
+    const list=sources.filter(isOn)
+    for(const [i,s] of list.entries()){
+      setTestProgress({done:i,total:list.length})
+      checks[s.id]=await inspectSource(s,key)
+      setQuality({...checks})
+    }
+    setTesting(false)
+  }
   const [latency, setLatency] = useState<Record<string, SourceProbe>>({})
   const [testing, setTesting] = useState(false)
   const [testProgress, setTestProgress] = useState({ done: 0, total: 0 })
@@ -112,7 +127,7 @@ export default function SourceManage() {
     const results: Record<string, SourceProbe> = {}
     let done = 0
     await Promise.all(sources.map(async s => {
-      results[s.id] = await probeSource(s)
+      results[s.id] = await schedule(()=>probeSource(s))
       done++
       setTestProgress({ done, total: sources.length })
     }))
@@ -306,7 +321,12 @@ export default function SourceManage() {
       )}
 
       <div className="sm-list">
-        {sources.map(s => {
+        <button className="btn" disabled={testing} onClick={fullTest}>完整检测已启用书源</button>
+        <button className="btn" onClick={()=>location.hash='/mine?feedback=source'}>反馈书源问题</button>
+        {[...sources].sort((a,b)=>{
+          const score=(id:string)=>(quality[id]?.steps||0)*1000000+(latency[id]?.state==='ok'?100000:0)-Math.min(99999,quality[id]?.ms||latency[id]?.ms||99999)
+          return score(b.id)-score(a.id)
+        }).map(s => {
           const locked = !!s.builtin
           const on = isOn(s)
           const p = latency[s.id]
@@ -344,6 +364,7 @@ export default function SourceManage() {
                     )}
                   </div>
                 </div>
+                {quality[s.id]&&<div className="muted">{quality[s.id].steps}/4 · {quality[s.id].ms}ms · {quality[s.id].note}</div>}
                 <div className="source-url">{s.bookSourceUrl}</div>
                 <div className="source-foot">
                   <span className="source-tag">{s.bookSourceGroup || '小说'}</span>

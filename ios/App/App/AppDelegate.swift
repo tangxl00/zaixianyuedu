@@ -1,16 +1,26 @@
 import UIKit
+import MediaPlayer
+import AVFoundation
+import WebKit
 import Capacitor
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
     var window: UIWindow?
+    let media = ReaderControls()
+
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // Override point for customization after application launch.
         // 显式引用，确保手写 Swift 插件类进入链接产物，使 Capacitor 6 通过
         // NSClassFromString("NeuralTtsPlugin") 能找到它（否则端侧朗读会被误判为不支持）。
         _ = NeuralTtsPlugin.self
+        DispatchQueue.main.async {
+            if let vc = self.window?.rootViewController as? CAPBridgeViewController, let web = vc.webView {
+                self.media.attach(web)
+            }
+        }
         return true
     }
 
@@ -49,4 +59,71 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
     }
 
+}
+
+final class ReaderControls: NSObject, WKScriptMessageHandler {
+    private weak var web: WKWebView?
+    private var volume: NSKeyValueObservation?
+    private var commands: [(MPRemoteCommand,Any)] = []
+    private var active = false
+    private let audio = AVAudioSession.sharedInstance()
+
+    func send(_ action:String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.web?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('reader-control',{detail:'\(action)'}))")
+        }
+    }
+    func attach(_ web:WKWebView) {
+        self.web = web
+        web.configuration.userContentController.add(self,name:"readerMedia")
+        let nc = NotificationCenter.default
+        nc.addObserver(forName:AVAudioSession.routeChangeNotification, object:audio,queue:.main) { [weak self] event in
+            if event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { self?.send("pause") }
+        }
+        nc.addObserver(forName:AVAudioSession.interruptionNotification, object:audio,queue:.main){ [weak self] event in
+            if event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue { self?.send("pause") }
+        }
+    }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame,let data = message.body as? [String:Any] else {return}
+        let enable = data["active"] as? Bool == true
+        let flip = data["volume"] as? Bool == true
+        if flip && volume == nil {
+            if !enable {try? audio.setCategory(.ambient)}
+            try? audio.setActive(true)
+            volume = audio.observe(\.outputVolume,options:[.old,.new]) { [weak self] _, change in
+                if let a = change.oldValue,let b = change.newValue,a != b {
+                    self?.send(b > a ? "volumeup":"volumedown")
+                }
+            }
+        } else if !flip {volume = nil}
+        if !enable {
+            if active {
+                commands.forEach { $0.0.removeTarget($0.1) }
+                commands.removeAll()
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+                UIApplication.shared.endReceivingRemoteControlEvents()
+                active = false
+            }
+            if !flip {try? audio.setActive(false,options:.notifyOthersOnDeactivation)}
+            return
+        }
+        if !active {
+            active = true
+            try? audio.setCategory(.playback,mode:.spokenAudio)
+            UIApplication.shared.beginReceivingRemoteControlEvents()
+            let center = MPRemoteCommandCenter.shared()
+            for (command,action) in [(center.playCommand,"play"),(center.pauseCommand,"pause"),(center.nextTrackCommand,"nexttrack"),(center.previousTrackCommand,"previoustrack"),(center.stopCommand,"stop")] {
+                let token = command.addTarget { [weak self] _ in self?.send(action);return .success }
+                commands.append((command,token))
+            }
+        }
+        try? audio.setActive(true)
+        let playing = data["playing"] as? Bool == true
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+            MPMediaItemPropertyTitle:data["title"] as? String ?? "读书",
+            MPMediaItemPropertyArtist:data["chapter"] as? String ?? "",
+            MPNowPlayingInfoPropertyPlaybackRate:playing ? 1.0 : 0.0
+        ]
+    }
 }

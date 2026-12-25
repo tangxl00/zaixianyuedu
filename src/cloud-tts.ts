@@ -170,6 +170,7 @@ function playUrl(url: string, token: number): Promise<CloudSpeakResult> {
       if (currentAudio === audio) currentAudio = null
       resolve({ ok, error, durationMs: Date.now() - t0 })
     }
+    audio.onpause=()=>{if(!done&&!audio.ended&&currentAudio===audio&&token===currentToken)window.dispatchEvent(new Event('reader-interrupt'))}
     audio.onended = () => finish(true)
     audio.onerror = () => finish(false, '云端音频播放失败')
     audio.src = url

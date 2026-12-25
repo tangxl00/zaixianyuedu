@@ -1,3 +1,5 @@
+import {metric} from '../health'
+import {readBody} from '../library'
 import { useNavigate } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { getToc, getContentChain } from '../api'
@@ -16,15 +18,18 @@ export default function Splash({ onDone }: Props) {
   const doneRef = useRef(onDone)
   doneRef.current = onDone
 
+  const [progress,setProgress]=useState(0)
   const [status, setStatus] = useState('正在整理书架')
   const nav = useNavigate()
   useEffect(() => {
     let alive = true
     const book = loadShelf().sort((a,b) => (b.lastReadAt || b.addedAt) - (a.lastReadAt || a.addedAt))[0]
+    setProgress(1)
     const warm = async () => {
-      if (!book || book.local) return
+      if(!book)return
+      if(book.local){setStatus('正在读取本地原文');if(!await readBody(book))throw new Error('缺少原文');return}
       setStatus('正在准备《'+book.name+'》')
-      const toc = getToc(book.url,book.sourceId)
+      const toc = getToc(book.url,book.sourceId).then(t=>{if(alive)setProgress(2);return t})
       // 已知章节地址时不等待目录。首屏退出后目录请求仍会完成。
       if (book.lastReadUrl) {
         void toc.catch(() => {})
@@ -43,6 +48,7 @@ export default function Splash({ onDone }: Props) {
       setLeaving(true)
       closing = window.setTimeout(() => {
         if (!alive) return
+        metric('启动',start)
         doneRef.current()
         window.dispatchEvent(new Event('reader-ready'))
         if (loadSettings().autoResume && book?.lastReadUrl && (!location.hash || location.hash === '#/')) {
@@ -52,6 +58,7 @@ export default function Splash({ onDone }: Props) {
     }
     const deadline = window.setTimeout(finish, SPLASH_MS - 300)
     void warm().then(() => {
+      if(alive)setProgress(3)
       if (alive) setStatus(book?.lastReadUrl ? '已准备好继续阅读' : '开卷 · 即刻启程')
     }).catch(() => { if (alive) setStatus('进入书架') }).finally(() => {
       if (alive) window.setTimeout(finish, Math.max(0, 850 - (performance.now()-start)))
@@ -70,7 +77,7 @@ export default function Splash({ onDone }: Props) {
       </div>
       <div className="splash-title">读书</div>
       <div className="splash-sub" role="status">{status}</div>
-      <div className="splash-progress"><i /></div>
+      <div className="splash-progress" role="progressbar" aria-label="准备阅读" aria-valuenow={progress} aria-valuemax={3}><i style={{animation:"none",width:(progress*100/3)+"%",transform:"none",transition:"width .2s"}}/></div>
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import { Icon } from '../components/Icon'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { clearReadHistory, loadReadHistory, type ReadRecord } from '../store'
@@ -31,7 +32,7 @@ export default function ReadingHistory() {
 
       {records.length === 0 ? (
         <div className="empty small">
-          <div className="empty-icon">◷</div>
+          <div className="empty-icon"><Icon name="clock"/></div>
           <p>暂无阅读记录</p>
           <span>开始阅读后会自动记录</span>
         </div>

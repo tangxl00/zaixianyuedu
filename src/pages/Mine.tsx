@@ -1,3 +1,6 @@
+import { Icon } from '../components/Icon'
+import {diagnostics} from '../health'
+import {exportFile} from '../backup'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ALL_SOURCES } from '../booksource/registry'
@@ -16,6 +19,14 @@ import {
 } from '../store'
 
 export default function Mine() {
+  const [appearance,setAppearance]=useState(loadSettings)
+  useEffect(()=>{
+    const refresh=()=>{const s=loadSettings();setAppearance(s);setNight(s.globalNight)}
+    window.addEventListener('zyyue-settings',refresh)
+    if(location.hash.includes('feedback=source'))requestAnimationFrame(()=>document.querySelector('.feedback-panel')?.scrollIntoView())
+    return()=>window.removeEventListener('zyyue-settings',refresh)
+  },[])
+  function adjust(change:Partial<typeof appearance>){saveSettings({...loadSettings(),...change})}
   const [records, setRecords] = useState<ReadRecord[]>([])
   const [night, setNight] = useState(() => loadSettings().globalNight)
   const [cacheMsg, setCacheMsg] = useState('')
@@ -24,7 +35,7 @@ export default function Mine() {
   const [updateInfo, setUpdateInfo] = useState<{ hasUpdate: boolean; release: ReleaseInfo } | null>(null)
   const [updateMsg, setUpdateMsg] = useState('')
   const [dismissedVersion, setDismissedVersion] = useState('')
-  const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const [feedbackOpen, setFeedbackOpen] = useState(location.hash.includes('feedback=source'))
   const [feedbackText, setFeedbackText] = useState('')
   const [feedbackKind, setFeedbackKind] = useState('建议')
   const [feedbackSending, setFeedbackSending] = useState(false)
@@ -129,7 +140,7 @@ export default function Mine() {
 
   function toggleNight() {
     const s = loadSettings()
-    const next = { ...s, globalNight: !s.globalNight, theme: (!s.globalNight ? 'night' : 'sepia') as typeof s.theme }
+    const next = { ...s, nightMode:'manual' as const,globalNight: !s.globalNight, theme: (!s.globalNight ? s.nightTheme : 'sepia') as typeof s.theme }
     saveSettings(next)
     setNight(next.globalNight)
     window.dispatchEvent(new Event('zyyue-settings'))
@@ -169,49 +180,57 @@ export default function Mine() {
       <div className="mine-group">
         <div className="group-title">阅读</div>
         <button className="mine-row" onClick={() => nav('/history')}>
-          <span className="row-ico">◷</span><span>阅读记录</span><span className="row-count">{records.length}</span><span className="row-arrow">›</span>
+          <span className="row-ico"><Icon name="clock"/></span><span>阅读记录</span><span className="row-count">{records.length}</span><span className="row-arrow"><Icon name="right"/></span>
         </button>
         {appConfig.features.stats && <button className="mine-row" onClick={() => nav('/stats')}>
-          <span className="row-ico">▥</span><span>阅读统计</span><span className="row-count">{loadReadStats().totalSeconds > 0 ? Math.floor(loadReadStats().totalSeconds / 3600) + '小时' : '暂无数据'}</span><span className="row-arrow">›</span>
+          <span className="row-ico"><Icon name="chart"/></span><span>阅读统计</span><span className="row-count">{loadReadStats().totalSeconds > 0 ? Math.floor(loadReadStats().totalSeconds / 3600) + '小时' : '暂无数据'}</span><span className="row-arrow"><Icon name="right"/></span>
         </button>}
         <button className="mine-row" onClick={() => nav('/notes')}>
-          <span className="row-ico">✎</span><span>笔记与书签</span><span className="row-count">{loadNotes().length} 条</span><span className="row-arrow">›</span>
+          <span className="row-ico"><Icon name="notes"/></span><span>笔记与书签</span><span className="row-count">{loadNotes().length} 条</span><span className="row-arrow"><Icon name="right"/></span>
         </button>
       </div>
 
       <div className="mine-group">
-        <button className="mine-row" onClick={()=>nav('/library')}><span className="row-ico">↓</span><span>离线与备份</span><span className="row-count">下载 · 导出 · 恢复</span><span className="row-arrow">›</span></button>
+        <button className="mine-row" onClick={()=>nav('/library')}><span className="row-ico"><Icon name="download"/></span><span>离线与备份</span><span className="row-count">下载 · 导出 · 恢复</span><span className="row-arrow"><Icon name="right"/></span></button>
         <button className="mine-row" onClick={()=>{const s=loadSettings();saveSettings({...s,autoResume:!s.autoResume});setRecords(loadReadHistory())}}>
-          <span className="row-ico">↗</span><span>启动后直接续读</span><span className="row-count">{loadSettings().autoResume?'已开启':'已关闭'}</span>
+          <span className="row-ico"><Icon name="right"/></span><span>启动后直接续读</span><span className="row-count">{loadSettings().autoResume?'已开启':'已关闭'}</span>
         </button>
       </div>
       {appConfig.features.sync && <div className="mine-group">
         <div className="group-title">数据</div>
         <button className="mine-row" onClick={() => nav('/sync')}>
-          <span className="row-ico">☁</span><span>云端同步</span><span className="row-count">{loadSettings().syncCode ? '已设置同步码' : '未启用'}</span><span className="row-arrow">›</span>
+          <span className="row-ico"><Icon name="cloud"/></span><span>云端同步</span><span className="row-count">{loadSettings().syncCode ? '已设置同步码' : '未启用'}</span><span className="row-arrow"><Icon name="right"/></span>
         </button>
       </div>}
 
       <div className="mine-group">
         <div className="group-title">设置</div>
         <button className="mine-row" onClick={toggleNight}>
-          <span className="row-ico">◐</span><span>昼夜模式</span><span className="row-count">{night ? '夜间' : '日间'}</span><span className="row-switch">{night ? '●' : '○'}</span>
+          <span className="row-ico"><Icon name="night"/></span><span>昼夜模式</span><span className="row-count">{night ? '夜间' : '日间'}</span><span className="row-switch">{night&&<Icon name="check"/>}</span>
         </button>
+        <details className="advanced"><summary>自动切换、夜间配色与触感</summary>
+          <label>外观<select value={appearance.nightMode} onChange={e=>adjust({nightMode:e.target.value as typeof appearance.nightMode})}>
+            <option value="manual">手动</option><option value="clock">定时</option><option value="system">跟随系统</option></select></label>
+          {appearance.nightMode==='clock'&&<label>夜间时段 <input type="time" value={appearance.nightFrom} onChange={e=>adjust({nightFrom:e.target.value})}/>至<input type="time" value={appearance.nightTo} onChange={e=>adjust({nightTo:e.target.value})}/></label>}
+          <label>夜间阅读<select value={appearance.nightTheme} onChange={e=>adjust({nightTheme:e.target.value as typeof appearance.nightTheme,...(night?{theme:e.target.value as typeof appearance.theme}:{})})}>
+            <option value="night">黑夜</option><option value="deepcyan">深青</option><option value="colorful">暖黑</option></select></label>
+          <label>轻触振动（需设备支持）<input type="checkbox" checked={appearance.haptic} onChange={()=>adjust({haptic:!appearance.haptic})}/></label>
+        </details>
         <button className="mine-row" onClick={() => nav('/sources')}>
-          <span className="row-ico">⛁</span><span>书源管理</span><span className="row-count">{getEnabledSources().length}/{ALL_SOURCES.length} 启用</span><span className="row-arrow">›</span>
+          <span className="row-ico"><Icon name="shelf"/></span><span>书源管理</span><span className="row-count">{getEnabledSources().length}/{ALL_SOURCES.length} 启用</span><span className="row-arrow"><Icon name="right"/></span>
         </button>
         <button className="mine-row" onClick={doClear}>
-          <span className="row-ico">♲</span><span>清理目录缓存</span><span className="row-count">{cacheMsg || '保留书籍与记录'}</span><span className="row-arrow">›</span>
+          <span className="row-ico"><Icon name="delete"/></span><span>清理目录缓存</span><span className="row-count">{cacheMsg || '保留书籍与记录'}</span><span className="row-arrow"><Icon name="right"/></span>
         </button>
         <button className="mine-row" onClick={() => void doClearContent()}>
-          <span className="row-ico">▤</span><span>清理正文缓存</span><span className="row-count">{contentCacheCount + ' 章 · ≤50MB'}</span><span className="row-arrow">›</span>
+          <span className="row-ico"><Icon name="delete"/></span><span>清理正文缓存</span><span className="row-count">{contentCacheCount + ' 章 · ≤50MB'}</span><span className="row-arrow"><Icon name="right"/></span>
         </button>
       </div>
 
       <div className="mine-group">
         <div className="group-title">帮助</div>
         <button className="mine-row" onClick={() => { setFeedbackOpen(v => !v); setFeedbackMsg('') }}>
-          <span className="row-ico">✉</span><span>建议反馈</span><span className="row-count">{feedbackOpen ? '收起' : '想法和问题直达开发者'}</span><span className="row-arrow">›</span>
+          <span className="row-ico"><Icon name="mail"/></span><span>建议反馈</span><span className="row-count">{feedbackOpen ? '收起' : '想法和问题直达开发者'}</span><span className="row-arrow"><Icon name="right"/></span>
         </button>
         <button className="mine-row" onClick={() => {
           const next = !diagOn
@@ -219,9 +238,9 @@ export default function Mine() {
           setDiagOn(next)
           setDiagCount(next ? loadPageDiag().length : 0)
         }}>
-          <span className="row-ico">⚙</span><span>分页诊断日志</span>
+          <span className="row-ico"><Icon name="settings"/></span><span>分页诊断日志</span>
           <span className="row-count">{diagOn ? (diagCount ? `已开启 · ${diagCount} 条` : '已开启 · 阅读后记录') : '已关闭'}</span>
-          <span className="row-arrow">›</span>
+          <span className="row-arrow"><Icon name="right"/></span>
         </button>
         {feedbackOpen && (
           <div className="feedback-panel">
@@ -250,14 +269,22 @@ export default function Mine() {
 
       <div className="mine-group version-group">
         <div className="group-title">版本</div>
+        <details className="advanced"><summary>历史更新记录</summary>
+          <p>v2.2.0 预览 · 阅读排版、预加载、本地书库、听书和统计</p>
+          <p>v2.1.3 · 书源与阅读体验更新</p>
+          <a href="https://github.com/tangxl00/zaixianyuedu/releases" target="_blank" rel="noreferrer">全部正式版本</a>
+        </details>
+        <button className="mine-row" onClick={()=>void exportFile(new File([JSON.stringify({version:APP_VERSION,...diagnostics(),pagination:loadPageDiag().map(({ch,...rest})=>rest)},null,2)],'诊断.json',{type:'application/json'})).catch(()=>setCacheMsg('导出未完成'))}>
+          <span>导出诊断日志</span><small>本次正文命中率 {diagnostics().hitRate}</small>
+        </button>
         <button className="mine-row update-row" onClick={onCheckUpdate} disabled={checking}>
-          <span className="row-ico update-ico">⤓</span>
+          <span className="row-ico update-ico"><Icon name="download"/></span>
           <span className="update-labels">
             <span className="update-primary">{checking ? '正在检查…' : '检查更新'}</span>
             <span className="update-secondary">当前 v{APP_VERSION} · 中转加速，GitHub 归档</span>
           </span>
           {updateInfo?.hasUpdate && <span className="update-badge">有更新</span>}
-          <span className="row-arrow">›</span>
+          <span className="row-arrow"><Icon name="right"/></span>
         </button>
         {updateInfo && (
           <div className="update-panel">
@@ -266,7 +293,7 @@ export default function Mine() {
                 <div className="update-panel-title">发现新版本 v{updateInfo.release.version}</div>
                 <div className="update-versions">
                   <span>当前版本 v{APP_VERSION}</span>
-                  <span className="update-arrow">→</span>
+                  <span className="update-arrow"><Icon name="right"/></span>
                   <span className="update-new">最新版本 v{updateInfo.release.version}</span>
                 </div>
                 <div className="update-panel-body">{updateInfo.release.body}</div>

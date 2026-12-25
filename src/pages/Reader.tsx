@@ -1,3 +1,11 @@
+import {terminateTtsText,splitTtsText,splitTtsTextWithRoles,roleMapStorageKey,loadRoleMap,saveRoleMap,type RoleState} from '../reader/Speech'
+import {decorateContent} from '../reader/Notes'
+import {THEMES,FONTS,LAYOUT_PRESETS,PAGE_MODES,type LayoutPreset} from '../reader/Typography'
+import {LayoutExtras,Gestures,Status,useFont,formatBody,replaceText} from '../reader/Preferences'
+import {Catalog} from '../components/Catalog'
+import {metric} from '../health'
+import {useMedia} from '../reader/Media'
+import {gesture,tapAction} from '../reader/Gesture'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { contentCache, getContentChain, getToc, searchWithProgress, type Chapter, type ContentResult, type SearchBook, type SourceSearchState } from '../api'
@@ -36,61 +44,6 @@ function stripPunctuationOnlyParagraphs(html: string): string {
   })
   return changed ? doc.body.innerHTML : html
 }
-
-// 爱阅记 12 套主题配色，bg/fg 直取 IPA themes.ict 的 101/100 色号，sub 取 102。
-// 旧 key（paper/sepia/pink）保留为同色别名，兼容历史存档。
-const THEMES: { key: ThemeName; label: string; bg: string; fg: string; sub: string }[] = [
-  { key: 'white', label: '白色恋人', bg: '#FFFFFF', fg: '#0F1215', sub: '#767676' },
-  { key: 'paper', label: '白灰', bg: '#F3F3F9', fg: '#414441', sub: '#72706B' },
-  { key: 'sepia', label: '浅杏', bg: '#F7F1DF', fg: '#34322E', sub: '#82622C' },
-  { key: 'orange', label: '橘色撩心', bg: '#F4EBD0', fg: '#685210', sub: '#CAB679' },
-  { key: 'apricot', label: '阅-浅杏', bg: '#F7F1DF', fg: '#34322E', sub: '#FDE293' },
-  { key: 'green', label: '阅-浅绿', bg: '#D4EDD0', fg: '#17500E', sub: '#37832B' },
-  { key: 'teal', label: '阅-青绿', bg: '#B5EECD', fg: '#414C41', sub: '#266F45' },
-  { key: 'brown', label: '阅-土棕', bg: '#D5C6AC', fg: '#494C49', sub: '#82622C' },
-  { key: 'gray', label: '阅-白灰', bg: '#EAEAEF', fg: '#414441', sub: '#72706B' },
-  { key: 'graywhite', label: '阅-灰白', bg: '#EBEBEB', fg: '#5A5A5A', sub: '#8A8A8A' },
-  { key: 'blue', label: '蓝色传说', bg: '#FFF6EF', fg: '#415062', sub: '#3B8EDD' },
-  { key: 'deepcyan', label: '阅-深青', bg: '#123340', fg: '#9AD6ED', sub: '#67AEC9' },
-  { key: 'colorful', label: '流光溢彩', bg: '#1C1A18', fg: '#FFE2C7', sub: '#FFBA00' },
-  { key: 'night', label: '黑夜琉璃', bg: '#000000', fg: '#C6C6C6', sub: '#65696D' },
-  { key: 'pink', label: '浅杏粉', bg: '#F8F0D8', fg: '#59333F', sub: '#FDE293' }
-]
-
-// 爱阅记 6 套阅读布局（readLayouts.irl）：字号/行距/段距/标题字号/字间距/首行缩进。
-// 数值按 iPhone 逻辑点映射到本项目 px 体系。
-interface LayoutPreset { name: string; fontSize: number; lineHeight: number; paraGap: number; titleSize: number; letterSpacing: number; padTop: number }
-const LAYOUT_PRESETS: LayoutPreset[] = [
-  { name: '超大', fontSize: 26, lineHeight: 1.75, paraGap: 14, titleSize: 30, letterSpacing: 1.2, padTop: 12 },
-  { name: '常规', fontSize: 18, lineHeight: 1.7, paraGap: 12, titleSize: 24, letterSpacing: 0, padTop: 10 },
-  { name: '简洁', fontSize: 16, lineHeight: 1.7, paraGap: 10, titleSize: 20, letterSpacing: 0, padTop: 8 },
-  { name: '超紧凑', fontSize: 14, lineHeight: 1.5, paraGap: 3, titleSize: 16, letterSpacing: 0, padTop: 4 },
-  { name: '宽松', fontSize: 20, lineHeight: 1.8, paraGap: 16, titleSize: 26, letterSpacing: 0.5, padTop: 10 }
-]
-
-// 字体名按 iOS / Android 双端系统字体族名排序，覆盖中文正文字形。
-// 黑体=无衬线、宋体=衬线、楷体/仿宋用系统楷体族；缺失时回退到衬线，保证切换可见。
-// 内置思源字体子集（GB2312 常用字 3755 个），@font-face 注册族名。
-// 不再依赖系统字体名——Android/iOS WebView 中宋体/楷体/仿宋普遍缺失导致切换无变化。
-const FONTS: { key: FontName; label: string; css: string; test: string }[] = [
-  { key: 'sans', label: '黑体', test: '黑体', css: 'ZYHei, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif' },
-  { key: 'serif', label: '宋体', test: '宋体', css: 'ZYSong, "Songti SC", "SimSun", serif' },
-  { key: 'kai', label: '楷体', test: '楷体', css: 'ZYKai, "Kaiti SC", "KaiTi", serif' },
-  { key: 'fangsong', label: '仿宋', test: '仿宋', css: 'ZYFangSong, "STFangsong", "FangSong", serif' }
-]
-
-// 与爱阅记「阅读翻页模式」九项一一对应
-const PAGE_MODES: { key: PageMode; label: string }[] = [
-  { key: 'simulate', label: '仿真' },
-  { key: 'scrollChapter', label: '上下滑动(分章)' },
-  { key: 'scrollContinuous', label: '上下滑动(连续)' },
-  { key: 'cover', label: '左右覆盖' },
-  { key: 'slide', label: '左右平移' },
-  { key: 'coverVertical', label: '上下覆盖' },
-  { key: 'slideVertical', label: '上下平移' },
-  { key: 'fade', label: '渐进淡出' },
-  { key: 'none', label: '无动画' }
-]
 
 import { splitOversized, fillRemaining, locateTextPoint, sliceParagraph } from '../paginate'
 
@@ -133,6 +86,11 @@ export default function Reader() {
   const prefetchTimerRef = useRef<number | null>(null)
   const [settings, setSettings] = useState<Settings>(() => loadSettings())
   const layoutStart = useRef<Settings|null>(null)
+  useEffect(()=>{
+    const refresh=()=>setSettings(loadSettings())
+    window.addEventListener('reader-appearance',refresh)
+    return ()=>window.removeEventListener('reader-appearance',refresh)
+  },[])
   const [chrome, setChrome] = useState(false)
   const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout' | 'flip' | 'brightness' | 'source' | 'tts' | 'notes'>('none')
   // 听书：端侧神经 TTS（Kokoro）逐段合成；倍速、定时、音色、起点在本地状态维护。
@@ -198,7 +156,7 @@ export default function Reader() {
   const ttsRateRef = useRef(tts.rate)
   const ttsVoiceRef = useRef(tts.voice)
   const ttsSpeakRef = useRef(false)
-  useEffect(() => { ttsSpeakRef.current = tts.speaking }, [tts.speaking])
+  useEffect(() => { flushReadingTime();ttsSpeakRef.current = tts.speaking }, [tts.speaking])
   // 划线笔记：本章笔记随章节切换刷新；选区浮条在用户长按/选中文字后出现。
   const [notes, setNotes] = useState<Note[]>([])
   const [pendingText, setPendingText] = useState('')
@@ -271,7 +229,7 @@ export default function Reader() {
         const text = book && await readBody(book)
         if (!alive) return
         if (!text) throw new Error('本机没有这本书的正文，请重新导入原文件')
-        const list = parseLocalChapters(text, bookUrl)
+        const list = parseLocalChapters(text, bookUrl,book?.titlePattern)
         const found = list.findIndex(c => c.chapterUrl === initialUrl)
         setIdx(found >= 0 ? found : Math.min(initialIdx,list.length-1))
         setChapters(list)
@@ -320,6 +278,7 @@ export default function Reader() {
     }
     const cached = contentCache.get(targetUrl)
     if (cached) {
+      metric('内存命中')
       setData(cached)
 
       setLoading(false)
@@ -336,6 +295,10 @@ export default function Reader() {
     })
       .then(d => {
         if (!alive) return
+        const expected=chapterNo(current?.chapterName||'')
+        const got=chapterNo(d.title)
+        const previous=contentCache.get(chapters[idx-1]?.chapterUrl)
+        if((got&&expected&&got!==expected)||(previous&&previous.content===d.content))showToast('疑似错章或重复章节，请检查目录或换源')
         contentCache.set(targetUrl, d)
         setPartial(false)
         setData(d)
@@ -414,7 +377,7 @@ export default function Reader() {
       // 留 8px 安全余量：测量与渲染的亚像素取整、末段 margin 会让末行贴边，
       // 少排一行确保任何页的末行都完整落在页码栏上方，不被 overflow:hidden 裁切。
       const innerH = Math.max(120, measureEl.clientHeight - parseFloat(cs.paddingTop || '0') - parseFloat(cs.paddingBottom || '0') - 8)
-      const w = measureEl.clientWidth
+      const w = vp.clientWidth
       // 数值相同就返回同一对象，避免 measure 抖动引起无意义的重渲染/重分页。
       // 关键：分页缓存键含 w 不含 h——高度抖动（safe-area/字体）不清缓存，
       // 才能真正消除「首次铺满、翻章回来按另一高度重算导致留白」；旋转屏改 w 自然失效。
@@ -445,13 +408,15 @@ export default function Reader() {
   // 笔记高亮在此处注入统一正文：分页测量与最终渲染都基于 highlightedContent，
   // <mark> 仅改变背景色不改变行高，正文不越界红线不受影响。
   const highlightedContent = useMemo(
-    () => (data ? decorateContent(stripPunctuationOnlyParagraphs(data.content), notes) : ''),
-    [data, notes]
+    () => (data ? decorateContent(formatBody(stripPunctuationOnlyParagraphs(data.content),settings), notes) : ''),
+    [data,notes,settings.replaceRules,settings.scriptMode]
   )
 
   const isScrollMode = settings.pageMode === 'scrollChapter' || settings.pageMode === 'scrollContinuous'
   const isContinuous = settings.pageMode === 'scrollContinuous'
 
+  const custom=useFont(settings.customFont)
+  const spread=!isScrollMode&&settings.spread&&viewport.w>=900&&viewport.w>viewport.h
   // 把正文按段落切分成"一屏一页"。
   // 测量容器与 page-sheet 完全同构：同样的 --reader-pad-*、同样的 article 包裹、同样的字体；
   // 因此 scrollHeight 超过可用高度即判定越界，正文不可能越过底部页码栏（红线）。
@@ -484,7 +449,7 @@ export default function Reader() {
     }
     // 版式和可用高度变化后按原文位置重新排版。
     const cacheKey = [
-      highlightedContent, fontEpoch, viewport.w, viewport.h, settings.padX, settings.fontWeight, settings.titleSize, settings.titleBold,
+      highlightedContent,spread,settings.padRight,settings.titleGap,custom, fontEpoch, viewport.w, viewport.h, settings.padX, settings.fontWeight, settings.titleSize, settings.titleBold,
       settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle,
       settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing,
       settings.padTop, settings.showStatusBar
@@ -514,27 +479,41 @@ export default function Reader() {
       rawBlocks.push(el.outerHTML)
     })
     const blocks: string[] = []
-    for (const raw of rawBlocks) blocks.push(...splitOversized(raw, article, viewport.h))
+    let aborted=false
+    const calculate=async()=>{
+    let frame=performance.now()
+    for (const raw of rawBlocks) {
+      blocks.push(...splitOversized(raw, article, viewport.h))
+      if(performance.now()-frame>14){await new Promise(requestAnimationFrame);if(aborted)return;frame=performance.now()}
+    }
     article.innerHTML = ''
-    const result: string[] = []
+    const single: string[] = []
     let currentParts: string[] = []
     let diagSplit = 0
     let diagNoSplit = 0
     for (const block of blocks) {
+      if(performance.now()-frame>14){await new Promise(requestAnimationFrame);if(aborted)return;frame=performance.now()}
       article.insertAdjacentHTML('beforeend', block)
       if (article.scrollHeight > viewport.h && currentParts.length) {
         // 先把放不下的段落拆到当前页剩余空间，能填则填，消除页底大片空白。
         const split = fillRemaining(block, article, viewport.h)
+        if(!split&&currentParts.length>1&&currentParts[currentParts.length-1].includes('chapter-title')){
+          const title=currentParts.pop()!
+          single.push(currentParts.join(''))
+          article.innerHTML=title+block
+          if(article.scrollHeight<=viewport.h){currentParts=[title,block];continue}
+          single.push(title);currentParts=[block];article.innerHTML=block;continue
+        }
         if (split) {
           diagSplit++
           currentParts.push(split.head)
-          result.push(currentParts.join(''))
+          single.push(currentParts.join(''))
           currentParts = [split.tail]
           article.innerHTML = ''
           article.insertAdjacentHTML('beforeend', split.tail)
         } else {
           diagNoSplit++
-          result.push(currentParts.join(''))
+          single.push(currentParts.join(''))
           currentParts = [block]
           article.innerHTML = ''
           article.insertAdjacentHTML('beforeend', block)
@@ -543,8 +522,12 @@ export default function Reader() {
         currentParts.push(block)
       }
     }
-    if (currentParts.length) result.push(currentParts.join(''))
-    if (!result.length) result.push(highlightedContent)
+    if (currentParts.length) single.push(currentParts.join(''))
+    if(!single.length)single.push(highlightedContent)
+    const result:string[]=[]
+    for(let i=0;i<single.length;i+=spread?2:1){
+      result.push(spread?'<section>'+single[i]+'</section><section>'+(single[i+1]||'')+'</section>':single[i])
+    }
     article.innerHTML = ''
     pagesCacheRef.current.set(cacheKey, result)
     // 缓存上限：长时间连读会累积每章一份，限制 60 章防止内存无界增长。
@@ -554,7 +537,10 @@ export default function Reader() {
     }
     writeDiag(result, 0, diagSplit, diagNoSplit)
     applyPages(result)
-  }, [highlightedContent, viewport.h, viewport.w, fontEpoch, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing, settings.padTop, settings.showStatusBar, settings.padX, settings.fontWeight,settings.titleSize,settings.titleBold,bookUrl,idx,current])
+    }
+    void calculate().catch(()=>{if(!aborted)setError('排版失败，请调整字号或重试')})
+    return ()=>{aborted=true}
+  }, [highlightedContent, spread,settings.padRight,settings.titleGap,custom,viewport.h, viewport.w, fontEpoch, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing, settings.padTop, settings.showStatusBar, settings.padX, settings.fontWeight,settings.titleSize,settings.titleBold,bookUrl,idx,current])
 
   // 上下滑动(连续)：把下一章正文拼到当前章后面，滚动到底即可连续阅读。
   const [continuousHtml, setContinuousHtml] = useState('')
@@ -657,7 +643,7 @@ export default function Reader() {
   const flushReadingTime = useCallback(() => {
     const secs = Math.floor(elapsedRef.current)
     if (secs > 0) {
-      addReadingTime(bookUrl, bookName || '未命名', secs)
+      addReadingTime(bookUrl, bookName || '未命名', secs,ttsSpeakRef.current)
       elapsedRef.current -= secs
     }
     lastTickRef.current = Date.now()
@@ -667,7 +653,7 @@ export default function Reader() {
     if (!bookUrl) return
     lastTickRef.current = Date.now()
     const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') { lastTickRef.current = Date.now(); return }
+      if (!ttsSpeakRef.current && document.visibilityState !== 'visible') { lastTickRef.current = Date.now(); return }
       const now = Date.now()
       elapsedRef.current += Math.min(60, (now - lastTickRef.current) / 1000)
       lastTickRef.current = now
@@ -709,195 +695,6 @@ export default function Reader() {
     return unsub
   }, [])
 
-  // ===== TTS 听书 =====
-  // 按句读把长段落切成短句：本地 int8 Kokoro 合成耗时随字数线性增长，
-  // 实测 76 字 ~50 秒。整段送入会逼近原生 180 秒超时并让韵律变机械。
-  // 切分只在中文句末标点处断开；超长句再按逗号/分号细分；保留标点以维持语调。
-  const TTS_CHUNK_MAX = 120
-  // 行末无终止标点时补句号：换行/段落边界在 TTS 里几乎不产生停顿，
-  // 不补的话下一段会被连读，段落感丢失。逗号顿号本身带短停顿，不补。
-  const TTS_END_STOP_RE = /[。！？!?…；;：:.]$/
-  const TTS_END_SOFT_RE = /[，,、—~～·]$/
-  function terminateTtsText(text: string): string {
-    if (!text) return text
-    if (TTS_END_STOP_RE.test(text) || TTS_END_SOFT_RE.test(text)) return text
-    return text + '。'
-  }
-  function splitTtsText(text: string): string[] {
-    const speakable = /[\u3400-\u9fffA-Za-z0-9\u3040-\u30ff\uac00-\ud7af]/
-    const sentences = text.match(/[^。！？!?；;]+[。！？!?；;]?/g) || [text]
-    const out: string[] = []
-    let buf = ''
-    const flush = () => { if (buf.trim() && speakable.test(buf)) { out.push(buf.trim()); buf = '' } }
-    for (const s of sentences) {
-      if (buf.length + s.length <= TTS_CHUNK_MAX) { buf += s; continue }
-      flush()
-      if (s.length <= TTS_CHUNK_MAX) { buf = s; continue }
-      // 单句超长：按更细的逗号切开，仍超限则硬切。
-      const clauses = s.match(/[^，,、：:]+[，,、：:]?/g) || [s]
-      for (const c of clauses) {
-        if (buf.length + c.length > TTS_CHUNK_MAX) flush()
-        if (c.length > TTS_CHUNK_MAX) {
-          for (let i = 0; i < c.length; i += TTS_CHUNK_MAX) {
-            const part = c.slice(i, i + TTS_CHUNK_MAX)
-            if (speakable.test(part)) out.push(part.trim())
-          }
-        } else buf += c
-      }
-    }
-    flush()
-    return out
-  }
-
-  // ===== 分角色朗读：参考番茄小说，按对话引导词识别说话人并锁定音色 =====
-  // 规则：① "某某说/道/问/答/喊/笑道：" 等引导词后，引号内对话归该角色；
-  //       ② 角色名首次出现时从音色池分配一个固定 sid，全章稳定（同一角色不会变声）；
-  //       ③ 代词（他/她/众人…）跟随最近角色，不新建；无引导词的引号对话也跟随最近角色；
-  //       ④ 旁白用用户选的默认音色；引号符号不送合成（模型会读成停顿/噪声）。
-  // 引导词只匹配动词短语，角色名从动词位置向前回溯提取。
-  // 旧正则把角色名吞进捕获组，导致「因笑道」→「因」、「宝玉便问道」→「宝玉便」、
-  // 「只见王熙凤说道」→「只见王熙凤」，同一角色被分到多个音色而跳变。
-  const ROLE_VERB_RE = /(?:低声|大声|轻声|喃喃|嘟囔|冷笑|微笑|笑道|喝道|吼道|叫道|喊道|问道|答道|说道|说|道|问|答|喊|叫|笑|喝|吼)(?:道)?[：:，,]?/g
-  // 副词/虚词前缀：以这些词开头的候选不是人名，剥离后再校验。
-  const ROLE_NAME_PREFIX_RE = /^(?:只见得|只见|却见|但见|随即|随后|于是|然后|接着|忽然|突然|连忙|急忙|悄悄|缓缓|慢慢|淡淡|冷冷|微微|低声|大声|轻声|喃喃|嘟囔|冷笑|微笑|一面|一边|因为|因|便|就|遂|乃|又|却|即|方|才|忙|急|那|这)/
-  // 候选名尾部粘连的副词：如「宝玉便问道」回溯到「宝玉便」。
-  // 同时覆盖动作单字结尾（「李景隆压低声音」回溯到「李景隆压」→ 剥离「压」），
-  // 这些字几乎不会出现在中文人名末字，避免同一人物被拆成多个角色而换音色。
-  const ROLE_NAME_SUFFIX_RE = /(?:便|就|遂|乃|又|却|即|方|才|忙|急|也|都|还|已|正|压|看|望|盯|瞧|瞥|指|拍|摇|点|皱|咬|哼|笑|喊|叫|问|答|说|道|嘟|囔|愣|挑|眉|转|抬|低|着|了)$/
-  // 主语后常跟动作尾巴，如「宝玉看罢，因笑道」，剥离后得到「宝玉」。
-  const ROLE_ACTION_TAIL_RE = /(?:看罢|听了|说完|走后|回来|进去|出来|起身|点头|摇头|叹道|回道|答道|喝道|喊道|叫道|问道|说道)$/
-  function normalizeRoleName(raw: string): string {
-    let n = raw.trim()
-    let prev = ''
-    while (n !== prev) { prev = n; n = n.replace(ROLE_NAME_PREFIX_RE, '') }
-    prev = ''
-    while (n !== prev) { prev = n; n = n.replace(ROLE_ACTION_TAIL_RE, '') }
-    prev = ''
-    while (n !== prev) { prev = n; n = n.replace(ROLE_NAME_SUFFIX_RE, '') }
-    // 中文人名通常 2-4 字；1 字候选（「因」「便」）丢弃，超长多半是整句误吞。
-    return /^[\u3400-\u9fff]{2,4}$/.test(n) ? n : ''
-  }
-  /** 从动词起点向前回溯连续汉字取候选；近处只有副词时跨一个标点再找主语。 */
-  function roleNameBefore(text: string, verbStart: number): string {
-    let i = verbStart
-    while (i > 0 && /[\u3400-\u9fff]/.test(text[i - 1])) i--
-    const near = normalizeRoleName(text.slice(i, verbStart))
-    if (near) return near
-    let j = i
-    while (j > 0 && !/[\u3400-\u9fff]/.test(text[j - 1])) j--
-    let k = j
-    while (k > 0 && /[\u3400-\u9fff]/.test(text[k - 1])) k--
-    return normalizeRoleName(text.slice(k, j))
-  }
-  const PRONOUN_RE = /^(他|她|它|他们|她们|它们|这人|那人|对方|两人|众人|有人|自己|双方)$/
-  const QUOTE_STRIP_RE = /[""“”‘’「」『』'']/g
-  function isOpenQuote(c: string): boolean { return c === '"' || c === '“' || c === '‘' || c === '「' || c === '『' }
-  function isCloseQuote(c: string, open: string): boolean {
-    const pairs: Record<string, string> = { '"': '"', '“': '”', '‘': '’', '「': '」', '『': '』' }
-    return c === (pairs[open] || open)
-  }
-  type RoleState = { map: Map<string, number>; cursor: number; lastSid: number; key: string }
-
-  // 角色→音色映射按书持久化：跨章、重新进入阅读器、重新点朗读都复用同一分配，
-  // 从根本上消除「同一人物忽男忽女」。key 含书 URL 与音色表指纹，音色表变化时自然作废。
-  const ROLE_MAP_KEY = 'zyyue.ttsRoleMap.v1'
-  function roleMapStorageKey(): string {
-    const sig = getCloudVoices().map(v => v.sid + ':' + v.gender).join('|')
-    return bookUrl + '::' + sig
-  }
-  function loadRoleMap(key: string): Map<string, number> {
-    try {
-      const all = JSON.parse(localStorage.getItem(ROLE_MAP_KEY) || '{}') as Record<string, Record<string, number>>
-      const m = all[key]
-      return m && typeof m === 'object' ? new Map(Object.entries(m)) : new Map()
-    } catch { return new Map() }
-  }
-  function saveRoleMap(key: string, map: Map<string, number>): void {
-    try {
-      const all = JSON.parse(localStorage.getItem(ROLE_MAP_KEY) || '{}') as Record<string, Record<string, number>>
-      all[key] = Object.fromEntries(map)
-      localStorage.setItem(ROLE_MAP_KEY, JSON.stringify(all))
-    } catch { /* ignore */ }
-  }
-
-  /** 同一角色的长短称呼（凤姐/凤姐儿）共用音色，避免变声。映射持久化到本机。 */
-  function findRoleSid(name: string, voicePool: number[], st: RoleState): number {
-    const hit = st.map.get(name)
-    if (hit !== undefined) return hit
-    for (const [existing, sid] of st.map) {
-      if (existing === name || Math.abs(existing.length - name.length) > 2) continue
-      if (name.startsWith(existing) || existing.startsWith(name)) {
-        st.map.set(name, sid)
-        saveRoleMap(st.key, st.map)
-        return sid
-      }
-    }
-    const assigned = voicePool[st.cursor % voicePool.length]
-    st.cursor++
-    st.map.set(name, assigned)
-    saveRoleMap(st.key, st.map)
-    return assigned
-  }
-
-  /** 从一段文本里切出带音色标记的短句。roleState 跨段落共享以保证全章音色稳定。 */
-  function splitTtsTextWithRoles(text: string, narratorSid: number, voicePool: number[], st: RoleState): { text: string; sid: number }[] {
-    if (!tts.roleRead || voicePool.length < 2) {
-      return splitTtsText(text).map(t => ({ text: t, sid: narratorSid }))
-    }
-    const out: { text: string; sid: number }[] = []
-    type Event = { pos: number; kind: 'lead' | 'dialogue'; end: number; name?: string }
-    const events: Event[] = []
-    // 先标记引号区间：引导词必须在引号外，否则对话里的「你且说说」会被误当说话提示。
-    const quoteRanges: { start: number; end: number }[] = []
-    let qStart = -1
-    let qOpen = ''
-    for (let i = 0; i < text.length; i++) {
-      const c = text[i]
-      if (qStart < 0) {
-        if (isOpenQuote(c)) { qStart = i + 1; qOpen = c }
-      } else if (isCloseQuote(c, qOpen)) {
-        if (i > qStart) quoteRanges.push({ start: qStart, end: i })
-        qStart = -1
-        qOpen = ''
-      }
-    }
-    const inQuote = (p: number) => quoteRanges.some(r => p >= r.start && p < r.end)
-    // 引导词事件：只匹配动词短语，角色名从动词位置向前回溯提取。
-    ROLE_VERB_RE.lastIndex = 0
-    let m: RegExpExecArray | null
-    while ((m = ROLE_VERB_RE.exec(text)) !== null) {
-      if (inQuote(m.index)) continue
-      const name = roleNameBefore(text, m.index)
-      if (name) events.push({ pos: m.index, kind: 'lead', end: m.index + m[0].length, name })
-    }
-    // 对话事件：引号内区间随最近的引导词音色走。
-    for (const r of quoteRanges) events.push({ pos: r.start, kind: 'dialogue', end: r.end })
-    events.sort((a, b) => a.pos - b.pos || b.end - a.end)
-    // 按事件点切分正文为片段：引导词/对话用角色音色，其余旁白用默认音色。
-    let cursor = 0
-    type Seg = { text: string; sid: number }
-    const segs: Seg[] = []
-    for (const ev of events) {
-      if (ev.pos > cursor) segs.push({ text: text.slice(cursor, ev.pos), sid: narratorSid })
-      let sid = st.lastSid
-      if (ev.kind === 'lead') {
-        const name = ev.name || ''
-        if (name && !PRONOUN_RE.test(name)) sid = findRoleSid(name, voicePool, st)
-        st.lastSid = sid
-      }
-      segs.push({ text: text.slice(ev.pos, ev.end), sid })
-      cursor = Math.max(cursor, ev.end)
-    }
-    if (cursor < text.length) segs.push({ text: text.slice(cursor), sid: narratorSid })
-    for (const seg of segs) {
-      const clean = seg.text.replace(QUOTE_STRIP_RE, '').trim()
-      if (!clean) continue
-      splitTtsText(clean).forEach(t => out.push({ text: t, sid: seg.sid }))
-    }
-    return out
-  }
-
-  // 朗读单元 = 分页后的每个 <p> 内的短句。逐句朗读才能把高亮精确落到"听到的句子"。
   function buildTtsQueue(scope: 'chapter' | 'page', engine: TtsEngine = ttsEngineRef.current) {
     const q: { text: string; page: number; idx: number; sent: number; sid: number; sentText: string }[] = []
     const from = scope === 'page' ? pageRef.current : 0
@@ -911,7 +708,7 @@ export default function Reader() {
     const narratorGender = list.find(v => v.sid === narratorSid)?.gender
     const opposite = list.filter(v => v.sid !== narratorSid && narratorGender && v.gender && v.gender !== narratorGender).map(v => v.sid)
     const voicePool = opposite.length ? opposite : list.map(v => v.sid).filter(s => s !== narratorSid)
-    const rkey = roleMapStorageKey()
+    const rkey = roleMapStorageKey(bookUrl)
     const roleState: RoleState = { map: loadRoleMap(rkey), cursor: 0, lastSid: narratorSid, key: rkey }
     // cursor 从已分配数量继续，避免新角色与历史映射撞到同一个音色。
     roleState.cursor = roleState.map.size
@@ -927,15 +724,49 @@ export default function Reader() {
         // 句读切分：本地引擎合成 76 字需 ~50 秒，整段 500 字会逼近 90 秒超时。
         // 按中文句读切成短句逐句合成，既压低单次耗时，也让引擎在句边界正确停顿。
         // 每段上限 120 字，超长句再按逗号细分。sent 记录句序号供逐句高亮定位。
-        const pieces = splitTtsTextWithRoles(text, narratorSid, voicePool, roleState)
+        const pieces = splitTtsTextWithRoles(text, narratorSid, voicePool, roleState,tts.roleRead)
         pieces.forEach((piece, sent) => {
-          q.push({ text: piece.text, page: pi, idx, sent, sid: piece.sid, sentText: piece.text })
+          q.push({ text: replaceText(piece.text,settings.dictionary), page: pi, idx, sent, sid: piece.sid, sentText: piece.text })
         })
       })
     }
     return q
   }
 
+  const autoListen=useRef(false)
+  const remaining=useRef(0)
+  const [chapterTimer,setChapterTimer]=useState(0)
+  const [favorite,setFavorite]=useState<number[]>(()=>JSON.parse(localStorage.getItem('zyyue.voices')||'[]'))
+  const [recent,setRecent]=useState<number[]>(()=>JSON.parse(localStorage.getItem('zyyue.recentVoice')||'[]'))
+  const [role,setRole]=useState('')
+  const [roleVoice,setRoleVoice]=useState(tts.voice)
+  function speakFrom(x:number,y:number){
+    const p=paragraphAt(x,y)
+    if(!p||!articleRef.current)return false
+    const index=Array.from(articleRef.current.querySelectorAll('p')).indexOf(p as HTMLParagraphElement)
+    if(index<0)return false
+    stopTts()
+    const q=buildTtsQueue('page','cloud')
+    const pos=q.findIndex(it=>it.page===page&&it.idx===index)
+    if(pos<0)return false
+    ttsQueueRef.current=q;ttsPosRef.current=pos;void startTts()
+    return true
+  }
+  function skipAudio(delta:number){
+    if(!chapters[idx+delta])return
+    autoListen.current=true
+    go(idx+delta)
+  }
+  useEffect(()=>{
+    if(autoListen.current&&pages.length&&current&&data&&!partial&&!loading){
+      autoListen.current=false
+      void startTts('chapter',true)
+    }
+  },[pages,current,data,partial,loading])
+  useEffect(()=>{
+    if(ttsActiveIdx>=0&&isScrollMode)
+      articleRef.current?.querySelector('.tts-active')?.scrollIntoView({block:'center',behavior:'smooth'})
+  },[ttsActiveIdx,isScrollMode])
   function stopTts(keepQueue = false) {
     ttsTokenRef.current += 1
     void stopNeuralTts(); stopCloud()
@@ -950,7 +781,12 @@ export default function Reader() {
   async function speakAt(pos: number, token: number) {
     if (token !== ttsTokenRef.current) return
     const q = ttsQueueRef.current
-    if (pos >= q.length) { stopTts(); showToast('本章朗读完毕'); return }
+    if(pos>=q.length){
+      if(remaining.current>0 && --remaining.current===0){stopTts();showToast('已到设定章节');return}
+      if(chapters[idx+1])skipAudio(1)
+      else {stopTts();showToast('已朗读至末章')}
+      return
+    }
     const item = q[pos]
     ttsPosRef.current = pos
     if (item.page !== pageRef.current) {
@@ -982,7 +818,7 @@ export default function Reader() {
     speakAt(pos + 1, token)
   }
 
-  async function startTts(scopeArg?: 'chapter' | 'page') {
+  async function startTts(scopeArg?: 'chapter' | 'page',continuing=false) {
     // 立即给出点击反馈：后续 await 原生桥时用户能看到状态，不再表现为"没实装"。
     showToast('正在准备朗读…')
     // 用户手势内解锁 WebView 音频自动播放；后续异步 fetch 完成的播放不再被系统拦截。
@@ -992,6 +828,9 @@ export default function Reader() {
     ttsEngineRef.current = engine
     setTtsEngine(engine)
     if (!cloudAvailable()) { showToast('云端语音暂不可用，请检查网络后重试'); return }
+    if(!continuing)remaining.current=chapterTimer
+    const ids=[ttsVoiceRef.current,...recent.filter(x=>x!==ttsVoiceRef.current)].slice(0,5)
+    setRecent(ids);localStorage.setItem('zyyue.recentVoice',JSON.stringify(ids))
     const scope = scopeArg || tts.scope
     if (scopeArg || !ttsQueueRef.current.length) {
       const q = buildTtsQueue(scope, engine)
@@ -1009,7 +848,7 @@ export default function Reader() {
       prefetchCloud(first.text, first.sid, rateToPercent(ttsRateRef.current), `${token}:${ttsPosRef.current}`)
     }
     void speakAt(ttsPosRef.current, token)
-    if (tts.minutes > 0) {
+    if (tts.minutes > 0&&!continuing) {
       if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current)
       sleepTimerRef.current = window.setTimeout(() => { stopTts(); showToast(`已朗读 ${tts.minutes} 分钟，定时关闭`) }, tts.minutes * 60 * 1000)
     }
@@ -1301,40 +1140,12 @@ export default function Reader() {
       bookName: bookName || '未命名',
       chapterUrl: targetUrl,
       chapterName: current?.chapterName || data?.title || '正文',
-      text: pendingText,
+      text: pendingText,offset:(isScrollMode?0:starts.current[page]||0)+Math.max(0,(articleRef.current?.textContent||'').indexOf(pendingText)),
       comment: withComment ? noteDraft.trim() : '',
       color
     }))
     clearPendingSelection()
     showToast(withComment ? '笔记已保存' : '划线已保存')
-  }
-
-  function decorateContent(html: string, chapterNotes: Note[]): string {
-    if (!chapterNotes.length) return html
-    const doc = new DOMParser().parseFromString(html, 'text/html')
-    // 按文本出现顺序包裹，长句优先，避免短句先替换导致长句无法匹配。
-    const sorted = [...chapterNotes].filter(n => n.text).sort((a, b) => b.text.length - a.text.length)
-    for (const note of sorted) {
-      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
-      let node: Node | null = walker.nextNode()
-      let done = false
-      while (node && !done) {
-        const value = node.nodeValue || ''
-        const at = value.indexOf(note.text)
-        if (at < 0) { node = walker.nextNode(); continue }
-        const frag = doc.createDocumentFragment()
-        if (at > 0) frag.appendChild(doc.createTextNode(value.slice(0, at)))
-        const mark = doc.createElement('mark')
-        mark.className = 'note-mark note-' + note.color
-        mark.setAttribute('data-note-id', note.id)
-        mark.textContent = note.text
-        frag.appendChild(mark)
-        if (at + note.text.length < value.length) frag.appendChild(doc.createTextNode(value.slice(at + note.text.length)))
-        node.parentNode?.replaceChild(frag, node)
-        done = true
-      }
-    }
-    return doc.body.innerHTML
   }
 
   // 换源：按书名并发搜索全部启用书源，实时收集各源的同名书。
@@ -1379,11 +1190,14 @@ export default function Reader() {
     if (!cn) return 0
     const digits: Record<string, number> = { 零: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 两: 2 }
     const raw = cn[1]
-    if (raw.length === 1) return digits[raw] || 0
-    if (raw.startsWith('十')) return 10 + (digits[raw[1]] || 0)
-    const shi = raw.indexOf('十')
-    if (shi > 0) return (digits[raw[shi - 1]] || 0) * 10 + (digits[raw[shi + 1]] || 0)
-    return digits[raw] || 0
+    let count=0,n=0
+    const units:Record<string,number>={十:10,百:100,千:1000,万:10000}
+    for(const ch of raw){
+      if(ch==='万'){count=(count+n||1)*10000;n=0}
+      else if(units[ch]){count+=(n||1)*units[ch];n=0}
+      else n=n*10+digits[ch]
+    }
+    return count+n
   }
 
   // 切换到其他书源：加载新源目录，按「章节序号 + 书名归一化」匹配当前历史章节，
@@ -1435,7 +1249,7 @@ export default function Reader() {
         switchShelfSource(bookUrl, next)
         const remapped = loadNotes().map(n=>{
           if(n.bookUrl!==b.bookUrl)return n
-          const match=t.chapters.find(c=>normChapter(c.chapterName)===normChapter(n.chapterName)) ||
+          const match=t.chapters.find(c=>normChapter(n.chapterName)&&normChapter(c.chapterName)===normChapter(n.chapterName)) ||
             t.chapters.find(c=>chapterNo(n.chapterName)>0 && chapterNo(c.chapterName)===chapterNo(n.chapterName))
           return match?{...n,chapterUrl:match.chapterUrl,chapterName:match.chapterName}:n
         })
@@ -1491,7 +1305,7 @@ export default function Reader() {
       // dir 一并写入动画状态，保证「回上一页」播放反向动画。
       setAnim({ origin: page, dir, seq: Date.now() })
       if (animTimer.current) window.clearTimeout(animTimer.current)
-      animTimer.current = window.setTimeout(() => setAnim(a => ({ ...a, origin: -1 })), 520)
+      animTimer.current = window.setTimeout(() => setAnim(a => ({ ...a, origin: -1 })), settings.flipMs+64)
       window.requestAnimationFrame(() => window.requestAnimationFrame(() => commit(p)))
     }
     if (dir === 1) {
@@ -1503,8 +1317,15 @@ export default function Reader() {
       if (page > 0) animateTo(page - 1)
       else go(idx - 1, true)
     }
-  }, [page, pageCount,partial, idx, go, bookUrl, chapters, chapterPercent, settings.pageMode, isScrollMode])
+  }, [page, pageCount,partial, idx, go, bookUrl, chapters, chapterPercent,settings.flipMs,settings.pageMode, isScrollMode])
 
+  useMedia(bookName,current?.chapterName||'',tts.speaking||ttsActiveIdx>=0,tts.speaking,settings.volumeKeyFlip&&panel==='none'&&!tts.speaking,action=>{
+    if(action==='volumeup'||action==='volumedown'){turn(action==='volumeup'?1:-1);return}
+    if(action==='pause'&&tts.speaking)stopTts(true)
+    if(action==='stop')stopTts()
+    if(action==='play'&&!tts.speaking)void startTts()
+    if(action==='nexttrack'||action==='previoustrack')skipAudio(action==='nexttrack'?1:-1)
+  })
   // ===== 自动翻页 =====
   useEffect(() => {
     const secs = settings.autoFlipSeconds || 0
@@ -1529,17 +1350,6 @@ export default function Reader() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [settings.volumeKeyFlip, turn])
-
-  // 打开目录时自动定位到当前章节。
-  useEffect(() => {
-    if (panel !== 'toc') return
-    const timer = window.setTimeout(() => {
-      const list = tocRef.current
-      const active = list?.querySelector('.panel-toc button.on')
-      active?.scrollIntoView({ block: 'center' })
-    }, 40)
-    return () => window.clearTimeout(timer)
-  }, [panel, targetUrl])
 
   // 轻提示：读到最后一章最后一页再翻时给出反馈，2 秒后自动消失。
   function showToast(msg: string) {
@@ -1566,7 +1376,7 @@ export default function Reader() {
 
   // 爱阅记 6 套布局预设：一键套用字号/行距/段距/标题/字间距/上边距。
   function applyPreset(p: LayoutPreset) {
-    patch({ ...p, layoutPreset: p.name } as Partial<Settings>)
+    patch({ ...p, padX:({'常规':22,'宽松':24,'大字':20,'紧凑':16} as Record<string,number>)[p.name]||22,padRight:-1,firstLineIndent:2,layoutPreset: p.name } as Partial<Settings>)
   }
 
   // 退出阅读：若该书尚未加入书架，弹出提示询问是否加入；随后退回上一层级界面。
@@ -1594,6 +1404,8 @@ export default function Reader() {
   // touchstart 必须 preventDefault：iOS WKWebView 的原生长按手势会先于 JS 建立文字选区，
   // 弹出蓝色手柄与「拷贝/查询/翻译」菜单；仅靠 user-select:none 拦不住。
   // preventDefault 会同时阻止 click 合成，因此点击（显示菜单）改由 touchend 直接驱动。
+  const [drag,setDrag]=useState(0)
+  const vertical=settings.pageMode.endsWith('Vertical')
   function onTouchStart(e: React.TouchEvent) {
     const t = e.touches[0]
     if (!t) return
@@ -1636,11 +1448,16 @@ export default function Reader() {
     }
     const s = touchStart.current
     if (!s) return
+    const dx=t.clientX-s.x,dy=t.clientY-s.y
+    const d=vertical?dy:dx
+    if(settings.pageMode!=='none'&&Math.abs(d)>6)setDrag(d)
+    else setDrag(0)
     // 手指移动超过 12px 视为翻页滑动，取消长按。
     if (Math.abs(t.clientX - s.x) > 12 || Math.abs(t.clientY - s.y) > 12) clearLongPressTimer()
   }
   function onTouchEnd(e: React.TouchEvent): 'flipped' | 'longpress' | 'tap' {
-    e.preventDefault()
+    if(e.cancelable)e.preventDefault()
+    setDrag(0)
     clearLongPressTimer()
     const s = touchStart.current
     touchStart.current = null
@@ -1677,25 +1494,29 @@ export default function Reader() {
     if (!t) return 'tap'
     const dx = t.clientX - s.x
     const dy = t.clientY - s.y
-    if (Math.abs(dx) >= 48 && Math.abs(dx) >= Math.abs(dy) * 1.4) {
-      turn(dx < 0 ? 1 : -1)
+    const direction=gesture(dx,dy,settings.dragThreshold,vertical)
+    if(direction){
+      turn(direction)
       return 'flipped'
     }
-    return 'tap'
+    return Math.hypot(dx,dy)>10?'flipped':'tap'
   }
 
   function onTapZoneTouchEnd(zone: 'left' | 'center' | 'right', e: React.TouchEvent) {
-    if (onTouchEnd(e) === 'tap') handleTap(zone)
+    if (onTouchEnd(e) === 'tap') handleTap(zone,e.changedTouches[0]?.clientX,e.changedTouches[0]?.clientY)
   }
 
-  const theme = useMemo(() => THEMES.find(t => t.key === settings.theme) || THEMES[0], [settings.theme])
-  const fontCss = FONTS.find(f => f.key === settings.fontName)?.css || FONTS[1].css
+  const baseTheme = useMemo(() => THEMES.find(t => t.key === settings.theme) || THEMES[0], [settings.theme])
+  const theme=settings.globalNight?baseTheme:{...baseTheme,bg:settings.paper||baseTheme.bg,fg:settings.color||baseTheme.fg}
+  const fontCss = custom || FONTS.find(f => f.key === settings.fontName)?.css || FONTS[1].css
   const pageClass = 'reader reader-' + settings.pageMode + ' font-' + settings.fontName
-  const tocItems = settings.invertChapter ? [...chapters].reverse() : chapters
   // 爱阅记布局参数以 CSS 变量注入：page-sheet 与 page-measure 同时继承，
   // 保证改字号/段距/字间距/上边距后测量与渲染仍完全同构（正文不越界红线）。
   const readerVars = {
     '--reader-pad-x': settings.padX+'px',
+    '--paper':theme.bg,'--ink':theme.fg,'--flip':settings.flipMs+'ms',
+    '--title-gap':settings.titleGap+'px',
+    '--right':(settings.padRight<0?settings.padX:settings.padRight)+'px',
     '--reader-weight': settings.fontWeight,
     '--reader-pad-top': `calc(${36 + settings.padTop}px + ${settings.showStatusBar ? 'var(--safe-top)' : '0px'})`,
     // 段距按字号折算为 em：设定值以 18px 基准字号定义，字号变化时同比缩放。
@@ -1758,7 +1579,8 @@ export default function Reader() {
   }
 
   // 菜单（顶部返回 + 底部菜单）唤起时，点击屏幕任意位置先收起菜单，不触发翻页。
-  function handleTap(zone: 'left' | 'center' | 'right') {
+  const lastTurn=useRef(-500)
+  function handleTap(zone: 'left' | 'center' | 'right',x=innerWidth/2,y=innerHeight/2) {
     // 长按触发时 touchend 后紧接着会派发 click；此时浮条刚弹出，不能被立刻关闭。
     if (longPressFired.current) { longPressFired.current = false; return }
     // 笔记浮条打开时，点击正文任意位置只关闭浮条，不触发翻页或控制栏。
@@ -1772,13 +1594,20 @@ export default function Reader() {
       setPanel('none')
       return
     }
-    if (zone === 'center') setChrome(true)
-    else turn(zone === 'left' ? -1 : 1)
+    const action=tapAction(x,y,settings.tapZones)
+    if(action==='menu')setChrome(true)
+    else if(settings.speakParagraph&&speakFrom(x,y))return
+    else if(action==='mark')toggleMark()
+    else if(action==='prev'||action==='next'){
+      if(settings.protectTap&&performance.now()-lastTurn.current<400)return
+      lastTurn.current=performance.now()
+      turn(action==='prev'?-1:1)
+    }
   }
 
   return (
     <div
-      className={pageClass}
+      className={pageClass+(spread?' spread':'')+(settings.showNav?'':' no-nav')}
       ref={viewportRef}
       onPointerDownCapture={e => {
         // 笔记浮条打开时，点击浮条以外的任何区域（正文/工具栏/顶部栏）都隐藏浮条。
@@ -1793,7 +1622,7 @@ export default function Reader() {
       {/* 顶部章节名常显：仅章节名，去掉「读书」前缀与右侧目录按钮 */}
       {(!settings.immersive || chrome || error) && <div className="reader-top reader-top-floating" onClick={e => e.stopPropagation()}>
         <button className="icon-btn reader-top-back" onClick={leaveReader} aria-label="返回"><Icon name="back"/></button>
-        <span className="reader-top-title">{current?.chapterName || data?.title || '正文'}</span>
+        <span className="reader-top-title">{(settings.showChapter||chrome)&&(current?.chapterName || data?.title || '正文')}</span><Status s={settings}/>
         <button className="icon-btn" aria-label="书签" onClick={toggleMark} aria-pressed={marks.some(m=>m.chapterUrl===current?.chapterUrl && m.bookmark?.page===page)}><Icon name="mark"/></button>
       </div>}
 
@@ -1808,19 +1637,22 @@ export default function Reader() {
           const v = sheetVisual(i)
           // 只渲染当前页与动画相关页，避免整章几十页同时挂载拖慢渲染。
           // key 必须稳定（仅用 i），否则重新挂载会丢失 CSS transition 的起始状态。
-          const keep = i === page || (anim.origin >= 0 && i === anim.origin) || (anim.origin >= 0 && i === page - 1) || (anim.origin >= 0 && i === page + 1)
+          const keep = Math.abs(i-page)<=1 || (anim.origin >= 0 && i === anim.origin) || (anim.origin >= 0 && i === page - 1) || (anim.origin >= 0 && i === page + 1)
           if (!keep) return null
+          const moving=drag!==0&&Math.abs(page-i)<=1
+          const shift=drag+(i-page)*(vertical?innerHeight:innerWidth)
+          const trans=moving?'translate'+(vertical?'Y':'X')+'('+shift+'px)'+(settings.pageMode==='simulate'&&i===page?' perspective(1200px) rotateY('+Math.max(-50,Math.min(50,drag*55/innerWidth))+'deg)':''):v.transform
           return (
             <div
               key={i}
-              className={'pg ' + v.cls}
+              className={'pg ' + v.cls+(moving&&i===page?' dragging':'')}
               style={{
-                transform: v.transform, WebkitTransform: v.transform, zIndex: v.z,
+                transform:trans,WebkitTransform:trans,zIndex:v.z,transition:moving?'none':undefined,
                 transformOrigin: v.origin,
                 fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, fontFamily: fontCss
               }}
             >
-              <div className="page-sheet" onClick={isScrollMode?()=>handleTap('center'):undefined}>
+              <div className="page-sheet" onClick={isScrollMode?e=>{if(!settings.speakParagraph||!speakFrom(e.clientX,e.clientY))handleTap('center')}:undefined}>
                 <article
                   ref={i === page ? articleRef : undefined}
                   className="article"
@@ -1836,15 +1668,15 @@ export default function Reader() {
       {/* 隐藏测量容器：与正文同宽同 padding，用于按屏切分段落 */}
       <div className="page-measure" ref={measureRef} style={{ fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, fontFamily: fontCss }} />
 
-      {!isScrollMode && <><div className="page-tap page-tap-left" onClick={() => handleTap('left')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={e => onTapZoneTouchEnd('left', e)} onContextMenu={preventNativeMenu} aria-label="上一页" />
-      <div className="page-tap page-tap-center" onClick={() => handleTap('center')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={e => onTapZoneTouchEnd('center', e)} onContextMenu={preventNativeMenu} aria-label="显示或隐藏控制栏" />
-      <div className="page-tap page-tap-right" onClick={() => handleTap('right')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={e => onTapZoneTouchEnd('right', e)} onContextMenu={preventNativeMenu} aria-label="下一页" /></>}
+      {!isScrollMode && <><div className="page-tap page-tap-left" onClick={e=>handleTap('left',e.clientX,e.clientY)} onTouchCancel={()=>{setDrag(0);clearLongPressTimer();touchStart.current=null}} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={e => onTapZoneTouchEnd('left', e)} onContextMenu={preventNativeMenu} aria-label="上一页" />
+      <div className="page-tap page-tap-center" onClick={e=>handleTap('center',e.clientX,e.clientY)} onTouchCancel={()=>{setDrag(0);clearLongPressTimer();touchStart.current=null}} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={e => onTapZoneTouchEnd('center', e)} onContextMenu={preventNativeMenu} aria-label="显示或隐藏控制栏" />
+      <div className="page-tap page-tap-right" onClick={e=>handleTap('right',e.clientX,e.clientY)} onTouchCancel={()=>{setDrag(0);clearLongPressTimer();touchStart.current=null}} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={e => onTapZoneTouchEnd('right', e)} onContextMenu={preventNativeMenu} aria-label="下一页" /></>}
 
       {/* 页码栏：仅居中页码，两侧为上一章/下一章；读到末页再翻会提示 */}
       {chapters.length > 0 && !settings.immersive && !chrome && (
         <div className="reader-page-bar" onClick={e => e.stopPropagation()}>
           <button className="reader-chapter-btn reader-chapter-text" disabled={idx <= 0} onClick={() => go(idx - 1, true)}>上一章</button>
-          <span className="reader-page-fraction">{page + 1}<em>/</em>{pageCount}</span>
+          <span className="reader-page-fraction">{page + 1}<em>/</em>{pageCount} {settings.showPercent&&<small> · {chapterPercent(idx).toFixed(1)}%</small>}</span>
           <button className={'reader-chapter-btn reader-chapter-text' + (idx >= chapters.length - 1 ? ' at-end' : '')} onClick={() => {
             if (idx >= chapters.length - 1) showToast('已是最后一页')
             else go(idx + 1)
@@ -1852,6 +1684,11 @@ export default function Reader() {
         </div>
       )}
 
+      {!chrome&&(tts.speaking||ttsActiveIdx>=0)&&<div className="mini-player">
+        <button onClick={()=>{setChrome(true);setPanel('tts')}}><Icon name="tts"/> {ttsActiveIdx+1} / {ttsQueueRef.current.length}</button>
+        <button onClick={()=>tts.speaking?stopTts(true):void startTts()}>{tts.speaking?'暂停':'继续'}</button>
+        <button onClick={()=>stopTts()}>结束</button>
+      </div>}
       {toast && <div className="reader-toast" role="status">{toast}</div>}
 
       {pendingText && (
@@ -1883,27 +1720,28 @@ export default function Reader() {
                 onChange={e=>setSeek(Number(e.target.value))}/>
               <button disabled={idx>=chapters.length-1} onClick={()=>go(idx+1)}>下一章</button>
             </div>
+            <label className="quick-light"><Icon name="sun"/><input type="range" min=".25" max="1.25" step=".05" value={settings.brightness} aria-label="快捷亮度" onChange={e=>patch({brightness:+e.target.value})}/></label>
             {seek!==null && <div className="mini-row"><button onClick={()=>jump(seek)}>跳到 {chapters[seek]?.chapterName}</button><button onClick={()=>setSeek(null)}>取消</button></div>}
             {previous && <button className="link" onClick={()=>{go(previous.idx);anchor.current=previous.offset;pendingPageRef.current=previous.page;setPrevious(null)}}>返回上次位置</button>}
           </>}
           <div className="chrome-grid reader-five">
             {([['toc','目录'],['tts','听书'],['notes','笔记'],['settings','排版']] as const).map(([key,label])=>
               <button key={key} className={panel===key?'on':''} onClick={()=>setPanel(panel===key?'none':key)}><Icon name={key}/>{label}</button>)}
-            <button onClick={()=>{if(panel==='layout')setPanel('none'); const base=loadSettings(); const night=base.theme!=='night'
-              const next={...base,theme:(night?'night':'sepia') as ThemeName,globalNight:night};setSettings(next);saveSettings(next)
-            }}><Icon name={settings.theme==='night'?'sun':'night'}/>{settings.theme==='night'?'白天':'夜间'}</button>
+            <button onClick={()=>{if(panel==='layout')setPanel('none'); const base=loadSettings(); const night=!base.globalNight
+              const next={...base,theme:(night?base.nightTheme:'sepia') as ThemeName,globalNight:night,nightMode:'manual' as const};setSettings(next);saveSettings(next)
+            }}><Icon name={settings.globalNight?'sun':'night'}/>{settings.globalNight?'白天':'夜间'}</button>
           </div>
           {panel === 'tts' && (
             <div className="reader-panel settings-panel tts-panel">
               <div className="panel-head">听书 <span className="muted">云端神经音色 · 预取后三章，跨章不间断</span></div>
               <div className="set-line">
                 <span>播放</span>
-                <button className="btn primary" onClick={() => tts.speaking ? stopTts() : void startTts()}>{tts.speaking ? '暂停' : '开始朗读'}</button>
+                <button className="btn primary" onClick={() => tts.speaking ? stopTts(true) : void startTts()}>{tts.speaking ? '暂停' : '开始朗读'}</button>
               </div>
               {tts.speaking && (
                 <div className="set-line">
                   <span>状态</span>
-                  <span className="small muted">云端神经语音 · 后 5 句 + 后三章已预合成，跨页跨章无等待</span>
+                  <span className="small muted">云端神经语音 · 正在预取后续语音</span>
                 </div>
               )}
               <div className="set-line">
@@ -1926,7 +1764,7 @@ export default function Reader() {
                       ttsVoiceRef.current = v.sid
                       setTts(t => ({ ...t, voice: v.sid }))
                       try { localStorage.setItem('zyyue.ttsSid.v1', String(v.sid)) } catch { /* ignore */ }
-                      if (tts.speaking) { stopTts(true); window.setTimeout(() => void startTts(), 60) }
+                      if (tts.speaking) { stopTts(); window.setTimeout(() => void startTts(), 60) }
                       else showToast(`已选音色：${v.label}（点「开始朗读」试听）`)
                     }}>{v.label}</button>
                   ))}
@@ -1941,7 +1779,7 @@ export default function Reader() {
                       try { localStorage.setItem('zyyue.ttsRoleRead.v1', next ? '1' : '0') } catch { /* ignore */ }
                       if (next !== tts.roleRead) {
                         setTts(t => ({ ...t, roleRead: next }))
-                        if (tts.speaking) { stopTts(true); window.setTimeout(() => void startTts(), 60) }
+                        if (tts.speaking) { stopTts(); window.setTimeout(() => void startTts(), 60) }
                         else showToast(next ? '已开启分角色朗读（对话按角色切换音色）' : '已关闭分角色朗读')
                       }
                     }}>{label}</button>
@@ -1973,7 +1811,23 @@ export default function Reader() {
                   ))}
                 </div>
               </div>
-              <div className="font-source-note">云端神经语音在线合成，无需下载模型。开启"分角色"后，"某某说/道/问"引导的对话按角色分配同性别音色、同一角色全书稳定不跳变，旁白用所选音色。逐句高亮跟随，朗读时预合成后三章，翻章无等待。</div>
+              <div className="advanced">
+                <label>点段朗读（中间区域保留菜单）<input type="checkbox" checked={settings.speakParagraph} onChange={()=>patch({speakParagraph:!settings.speakParagraph})}/></label>
+                <label>按章节停止<select value={chapterTimer} onChange={e=>{remaining.current=+e.target.value;setChapterTimer(+e.target.value)}}>
+                {[0,1,2,3,5,10].map(n=><option key={n} value={n}>{n?n+' 章':'连续朗读'}</option>)}</select></label>
+                <div className="mini-row"><button onClick={()=>{
+                  const ids=favorite.includes(tts.voice)?favorite.filter(x=>x!==tts.voice):[tts.voice,...favorite]
+                  localStorage.setItem('zyyue.voices',JSON.stringify(ids));setFavorite(ids)
+                }}>{favorite.includes(tts.voice)?'取消收藏':'收藏音色'}</button>
+                <button onClick={()=>{stopTts(true);unlockAudioAutoplay();const token=ttsTokenRef.current;syncCloudToken(token)
+                  void speakCloud('你好，欢迎听书。今天也读一段喜欢的文字。',tts.voice,rateToPercent(tts.rate),'listen',token).then(r=>{if(!r.ok)showToast('试听未完成')})}}>试听</button></div>
+                {[favorite,recent].map((list,i)=><div className="mini-row" key={i}>{i?'最近':'收藏'}{list.map(id=><button key={id} onClick={()=>{stopTts();ttsVoiceRef.current=id;setTts(t=>({...t,voice:id}));localStorage.setItem('zyyue.ttsSid.v1',String(id))}}>{voices.find(v=>v.sid===id)?.label}</button>)}</div>)}
+                <label>指定角色<input placeholder="角色名" value={role} onChange={e=>setRole(e.target.value)}/></label>
+                <label><select value={roleVoice} onChange={e=>setRoleVoice(+e.target.value)}>{voices.map(v=><option key={v.sid} value={v.sid}>{v.label}</option>)}</select>
+                <button disabled={!role.trim()} onClick={()=>{const key=roleMapStorageKey(bookUrl);saveRoleMap(key,loadRoleMap(key).set(role.trim(),roleVoice));stopTts();showToast('已保存，开启分角色后生效')}}>保存角色音色</button></label>
+                <textarea placeholder="发音纠正，每行 原词=同音字，例如 重庆=虫庆" value={settings.dictionary} onChange={e=>patch({dictionary:e.target.value})}/>
+              </div>
+              <div className="font-source-note">云端神经语音在线合成，无需下载模型。开启"分角色"后，"某某说/道/问"引导的对话按角色分配同性别音色、同一角色全书稳定不跳变，旁白用所选音色。逐句高亮跟随，朗读时预合成后三章，网络较慢时可能需要等待。</div>
             </div>
           )}
 
@@ -2004,23 +1858,11 @@ export default function Reader() {
               <div className="panel-head">
                 <span>目录 <span className="muted">共 {chapters.length} 章</span></span>
                 <button className="toc-order-btn" onClick={() => patch({ invertChapter: !settings.invertChapter })}>
-                  {settings.invertChapter ? '倒序 ↓' : '正序 ↑'}
+                  {settings.invertChapter ? '倒序' : '正序'}
                 </button>
               </div>
               <input className="r-input" placeholder="章节名或序号" value={tocQuery} onChange={e=>setTocQuery(e.target.value)}/>
-              <div className="panel-toc">
-                {tocItems.map((c, i) => {
-                  const realIdx = settings.invertChapter ? chapters.length - 1 - i : i
-                  if(tocQuery && !c.chapterName.includes(tocQuery) && String(realIdx+1)!==tocQuery) return null
-                  return (
-                    <button
-                      key={c.chapterUrl + i}
-                      className={realIdx === idx ? 'on' : ''}
-                      onClick={() => jump(realIdx)}
-                    >{c.chapterName}</button>
-                  )
-                })}
-              </div>
+              <Catalog book={bookUrl} chapters={chapters} idx={idx} query={tocQuery} invert={settings.invertChapter} jump={jump}/>
             </div>
           )}
 
@@ -2036,7 +1878,7 @@ export default function Reader() {
                 <span>字体</span>
                 <div className="font-row">
                   {FONTS.map(f => (
-                    <button key={f.key} className={settings.fontName === f.key ? 'on' : ''} style={{ fontFamily: f.css }} onClick={() => patch({ fontName: f.key })}>{f.test}</button>
+                    <button key={f.key} className={settings.fontName === f.key ? 'on' : ''} style={{ fontFamily: f.css }} onClick={() => patch({ fontName: f.key,customFont:'' })}>{f.test}</button>
                   ))}
                 </div>
               </div>
@@ -2055,7 +1897,7 @@ export default function Reader() {
                 <button onClick={()=>setPanel('brightness')}>亮度</button>
                 {!isLocal && <button onClick={openSource}>换源</button>}
               </div>
-              <button className="option-row" onClick={()=>patch({immersive:!settings.immersive})}>沉浸阅读 {settings.immersive?'✓':'关闭'}</button>
+              <button className="option-row" onClick={()=>patch({immersive:!settings.immersive})}>沉浸阅读 {settings.immersive?<Icon name="check"/>:'关闭'}</button>
             </div>
           )}
 
@@ -2063,9 +1905,9 @@ export default function Reader() {
             <div className="reader-panel settings-panel">
               <div className="panel-head">亮度</div>
               <div className="brightness-panel-row">
-                <span>☾</span>
+                <span><Icon name="night"/></span>
                 <input type="range" min="0.45" max="1" step="0.01" value={settings.brightness} onChange={e => patch({ brightness: Number(e.target.value) })} />
-                <span>☀</span>
+                <span><Icon name="sun"/></span>
                 <button onClick={() => patch({ brightness: 1 })}>常亮</button>
               </div>
             </div>
@@ -2073,6 +1915,7 @@ export default function Reader() {
 
           {panel === 'flip' && (
             <div className="reader-panel settings-panel">
+              <Gestures s={settings} patch={patch}/>
               <div className="panel-head">翻页方式</div>
               <div className="mode-grid">
                 {PAGE_MODES.map(m => (
@@ -2086,7 +1929,7 @@ export default function Reader() {
                 ))}
               </div>
               <button className={'option-row' + (settings.volumeKeyFlip ? ' on' : '')} onClick={() => patch({ volumeKeyFlip: !settings.volumeKeyFlip })}>
-                <span>音量键翻页</span><span className="option-check">{settings.volumeKeyFlip ? '✓' : ''}</span>
+                <span>音量键翻页</span><span className="option-check">{settings.volumeKeyFlip ? <Icon name="check"/> : ''}</span>
               </button>
               <div className="panel-hint">音量键翻页依赖系统把按键事件传给应用，部分机型可能不支持。</div>
             </div>
@@ -2099,7 +1942,7 @@ export default function Reader() {
                 {THEMES.map(t => (
                   <button key={t.key} className={settings.theme === t.key ? 'on' : ''} onClick={() => {
                     const dark = t.key === 'night' || t.key === 'colorful' || t.key === 'deepcyan'
-                    patch({ theme: t.key, globalNight: dark } as Partial<Settings>)
+                    patch({ theme: t.key, globalNight: dark,nightMode:'manual',paper:'',color:'' } as Partial<Settings>)
                   }}>
                     <i style={{ background: t.bg, color: t.fg, borderColor: t.sub }}>Aa</i><small>{t.label}</small>
                   </button>
@@ -2176,7 +2019,7 @@ export default function Reader() {
                 </div>
                 {([
                   ['行高','lineHeight',1.3,2.4,0.1],
-                  ['左右边距','padX',8,44,2],
+                  ['左边距','padX',8,44,2],
                   ['正文粗细','fontWeight',400,700,100],
                   ['标题字号', 'titleSize', 16, 36, 1],
                   ['加粗', 'titleBold', 0, 2, 1],
@@ -2195,10 +2038,11 @@ export default function Reader() {
                   </div>
                 ))}
               </div>
+              <LayoutExtras s={settings} patch={patch}/>
               <div className="layout-actions">
                 <button className="btn" onClick={() => setPanel('none')}>取消</button>
                 <button className="btn" onClick={() => patch({
-                  lineHeight:1.7, padX:22, fontWeight:400, titleSize: defaultSettings.titleSize, titleBold: defaultSettings.titleBold,
+                  lineHeight:1.7,padRight:-1,titleGap:18, padX:22, fontWeight:400, titleSize: defaultSettings.titleSize, titleBold: defaultSettings.titleBold,
                   letterSpacing: defaultSettings.letterSpacing, padTop: defaultSettings.padTop,
                   paraGap: defaultSettings.paraGap, showTitle: defaultSettings.showTitle,
                   showStatusBar: defaultSettings.showStatusBar,

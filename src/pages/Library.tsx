@@ -1,5 +1,5 @@
 import { useState,useRef,useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation,useNavigate } from 'react-router-dom'
 import { parseLocalChapters } from '../chapters'
 import { library,readBody } from '../library'
 import { exportFile, snapshot, restore } from '../backup'
@@ -11,6 +11,8 @@ type Entry = {name:string; url:string; completed:string[]; bytes:number}
 const mb=(n:number)=>(n/1048576).toFixed(2)+' MB'
 export default function Library() {
   const nav=useNavigate()
+  const urls:string[]=useLocation().state?.urls||[]
+  const [sizes,setSizes]=useState<Record<string,number>>({})
   const [books]=useState(loadShelf)
   const [entries,setEntries]=useState<Record<string,Entry>>({})
   const [cache,setCache]=useState(0)
@@ -34,7 +36,7 @@ export default function Library() {
       if(b.local){
         const raw=await readBody(b)
         if(!raw?.includes(q))continue
-        for(const c of parseLocalChapters(raw,b.url)){
+        for(const c of parseLocalChapters(raw,b.url,b.titlePattern)){
           push(b,c,(c.content||'').split('\n').map(p=>p.trim()).join(''))
           if(results.length>=50)break
         }
@@ -59,6 +61,9 @@ export default function Library() {
     const meta=await library<Record<string,Entry>>('downloads','get','index')
     setEntries(meta||{})
     setCache((await idbContentStats()).bytes)
+    const map:Record<string,number>={}
+    for(const b of books)if(b.local)map[b.url]=new Blob([await readBody(b)||'']).size
+    setSizes(map)
     setPrevious(!!(await library<string[]>('backup','getAllKeys')).length)
   }
   useEffect(()=>{void refresh().catch(e=>setMsg(String(e)));return()=>{stop.current=true}},[])
@@ -72,7 +77,8 @@ export default function Library() {
     await library('downloads','put','toc:'+b.url,toc)
     const start=range===0?0:Math.max(0,toc.chapters.findIndex(c=>c.chapterUrl===b.lastReadUrl))
     const list=toc.chapters.slice(start,range?start+range:undefined)
-    const item=entries[b.url] || {name:b.name,url:b.url,completed:[],bytes:0}
+    const index=await library<Record<string,Entry>>('downloads','get','index')||{}
+    const item=index[b.url] || {name:b.name,url:b.url,completed:[],bytes:0}
     const saved=new Set(item.completed)
     let failed=0
     for (const [i,c] of list.entries()) {
@@ -84,7 +90,7 @@ export default function Library() {
           saved.add(c.chapterUrl)
           item.completed=Array.from(saved)
           item.bytes+=new Blob([part.content]).size
-          await library('downloads','put','index',{...entries,[b.url]:item})
+          await library('downloads','put','index',{...index,[b.url]:item})
         } catch(e) {failed++; if(failed>=3)break}
       }
       setProgress((i+1)/list.length)
@@ -119,7 +125,7 @@ export default function Library() {
         {m.book.name} · {m.name}<p>{m.text}</p></button></div>)}
     </div>
     <div className="storage-card">
-      <h3>本地备份</h3><p>包含书架、阅读进度、笔记、书签、统计、设置和本地原文。网络下载和同步码不包含在内。请妥善保存备份文件。</p>
+      <h3>本地备份</h3><p>包含书架、阅读进度、笔记、书签、统计、设置和本地原文。包括自定义书源及听书偏好，可能含私人配置。下载、字体文件与同步码不包含在内，请妥善保管。</p>
       <button disabled={!!busy} className="btn primary" onClick={()=>run(()=>backup())}>导出备份</button>
       <button disabled={!!busy} className="btn" onClick={()=>input.current?.click()}>恢复备份</button>
       {previous && <button disabled={!!busy} className="btn" onClick={()=>run(()=>backup(true))}>导出合并前备份</button>}
@@ -134,12 +140,24 @@ export default function Library() {
       })}>导出笔记</button>
     </div>
     <div className="storage-card">
+      <h3>存储管理</h3>
+      <p>本地正文 {mb(Object.values(sizes).reduce((n,v)=>n+v,0))} · 笔记 {mb(new Blob([JSON.stringify(loadNotes())]).size)}</p>
+      <details><summary>查看本地书籍</summary>{books.filter(b=>b.local).map(b=><p key={b.url}>{b.name} · {mb(sizes[b.url]||0)}</p>)}</details>
       <h3>离线阅读</h3>
       <p>已下载 {mb(Object.values(entries).reduce((n,e)=>n+e.bytes,0))}　·　临时缓存 {mb(cache)}</p>
       <p>仅下载获准离线阅读的内容。请保持本页打开，暂停后再下载会跳过已保存章节。</p>
       <select aria-label="下载范围" disabled={!!busy} value={range} onChange={e=>setRange(Number(e.target.value))}>
         <option value={1}>当前章</option><option value={50}>从当前章起 50 章</option><option value={100}>从当前章起 100 章</option><option value={0}>整本</option>
       </select>
+      {urls.length>0&&<button className="btn primary" disabled={!!busy} onClick={()=>run(async()=>{
+          let failed=0
+          for(const b of books.filter(b=>!b.local&&urls.includes(b.url))){
+            if(stop.current)break
+            setBusy(b.name)
+            try{await download(b)}catch{failed++}
+          }
+          if(failed)setMsg(failed+' 本未能下载，可重新尝试')
+        },'批量下载')}>下载所选书籍</button>}
       {busy && busy!=='操作中' && <div>{busy}<progress value={progress} max={1}/><button className="btn" onClick={()=>{stop.current=true}}>暂停下载</button></div>}
       {!books.some(b=>!b.local) && <p>网络书籍加入书架后可在这里下载。</p>}
       {books.filter(b=>!b.local).map(b=><div className="mini-row" key={b.url}>{b.name}<button disabled={!!busy} onClick={()=>run(()=>download(b),b.name)}>下载</button></div>)}

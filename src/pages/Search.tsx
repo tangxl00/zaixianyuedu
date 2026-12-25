@@ -23,10 +23,13 @@ export default function Search() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialKey])
 
+  const controller=useRef<AbortController>()
+  useEffect(()=>()=>controller.current?.abort(),[])
   const sequence=useRef(0)
   async function doSearch(k: string) {
     const q = k.trim()
     if (!q) return
+    controller.current?.abort();controller.current=new AbortController()
     const id=++sequence.current
     setKey(q)
     addSearchHistory(q)
@@ -36,7 +39,7 @@ export default function Search() {
     setFilter('all')
     setResults([])
     try {
-      const final = await searchWithProgress(q, (states, books) => {if(id===sequence.current){setStates(states);setResults(books)}})
+      const final = await searchWithProgress(q, (states, books) => {if(id===sequence.current){setStates(states);setResults(books)}},controller.current.signal)
       if(id===sequence.current)setResults(final)
     } catch (e) {
       if(id!==sequence.current)return
@@ -56,7 +59,7 @@ export default function Search() {
       <div className="search-bar">
         <input
           value={key}
-          onChange={e => setKey(e.target.value)}
+          onChange={e=>{controller.current?.abort();sequence.current++;setLoading(false);setKey(e.target.value)}}
           onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void doSearch(key) }}
           placeholder="输入书名或作者，回车搜索"
           autoComplete="off"

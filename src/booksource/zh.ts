@@ -288,4 +288,8 @@ export function toSimplified(text: string): string {
   return out
 }
 
+const reverse=new Map(PAIRS.filter(([t,s])=>t.length===1&&s.length===1).map(([t,s])=>[s,t]))
+export function toTraditional(text:string){
+  return text.replace(/皇后|太后|王后|天后|后妃|后宫|后羿|夏后|[\u3400-\u9fff]/g,x=>reverse.get(x)||x)
+}
 export default toSimplified

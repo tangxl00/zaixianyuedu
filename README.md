@@ -3,8 +3,19 @@
 仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v2.1.3** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.1.3/zaixianyuedu-v2.1.3.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.1.3/zaixianyuedu-v2.1.3.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v2.2.0-preview.1** · [GitHub Actions 双端预览](https://github.com/tangxl00/zaixianyuedu/actions/workflows/mobile-preview.yml?query=branch%3Areader-experience-preview) · [正式版本](https://github.com/tangxl00/zaixianyuedu/releases)
+
+预览分支只生成独立 Android 调试包与未签名 iOS IPA，不发布 Release。iOS 需要使用自己的证书与描述文件签名。请先备份阅读数据，自定义书源配置可能包含私人信息。
 <!-- VERSION:END -->
+
+## 本版功能
+
+- 保留启动动画，并行准备目录与正文，按网络条件预取相邻章节。已下载章节可离线阅读。
+- 阅读器支持自定义字体、配色、个人排版、常用字繁简转换、净化、触控分区、横屏双页、书签与精确续读。长目录按可见区域渲染。
+- 发现支持多源合并、筛选、屏蔽、同作者作品和基于本地阅读记录的推荐。日期、状态、排行以书源提供的字段为准。完整检测会请求样本书的搜索、详情、目录与首章。
+- 听书支持逐句暂停、点段起读、跨章、角色音色、读音替换与系统播放控制。系统后台策略、音量键和外设行为会因设备而异。
+- 「我的」提供阅读日历与目标、听书统计、摘抄卡、分组筛选和导出。备份包含本地书籍与主要配置，不含同步码、字体文件和网络下载。云端同步仅合并书架、进度、笔记和统计。
+- [预览验收清单](PREVIEW.md) 按原始编号列出 172 项优化与验证范围。
 
 ## 技术栈
 
@@ -21,7 +32,7 @@
 
 **书架**
 - 宽度自适应一行三列宫格 / 列表模式切换，封面比例适中，一屏约三行
-- 按阅读时间或书名排序、本地 txt 导入、阅读进度显示、继续阅读
+- 最近阅读、搜索、分组、拖动、置顶、批量操作与撤销。TXT、文字 EPUB 批量导入，正文单独保存到 IndexedDB。
 - 新书退出阅读时提示加入书架；阅读记录按书去重，只保留最新章节
 
 **发现 / 搜索**

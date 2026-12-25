@@ -35,6 +35,20 @@ export default function Shelf() {
   const [manage,setManage] = useState(false)
   const [selected,setSelected] = useState<string[]>([])
   const press = useRef<number>()
+  const drag=useRef('')
+  function reorder(target:string){
+    const urls=visibleBooks.map(b=>b.url)
+    const src=urls.indexOf(drag.current),dest=urls.indexOf(target)
+    drag.current=''
+    if(src<0||dest<0||src===dest)return
+    urls.splice(dest,0,...urls.splice(src,1))
+    change(loadShelf().map(b=>urls.includes(b.url)?{...b,order:urls.indexOf(b.url)}:b))
+    doSort('manual')
+  }
+  function downloads(urls:string[]){
+    nav('/library',{state:{urls}})
+    setGroupTarget(null)
+  }
   const held = useRef(false)
   const start = useRef(0)
   function change(list: ShelfBook[]) { saveShelf(list); setBooks(list) }
@@ -183,7 +197,7 @@ export default function Shelf() {
     setNotice('正在导入…')
     const failed:string[] = []
     for (const file of files) {
-      try { await importBook(file) }
+      try { await importBook(file,settings.txtTitle) }
       catch(e) { failed.push(file.name+' '+String(e)) }
     }
     setBooks(loadShelf())
@@ -199,14 +213,15 @@ export default function Shelf() {
     (groupFilter==='全部'||(b.group||'未分组')===groupFilter) &&
     (!query || (b.name+b.author).toLowerCase().includes(query.trim().toLowerCase())))
     .sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(
-      settings.sortBy==='name'?a.name.localeCompare(b.name,'zh-CN'):
+      settings.sortBy==='manual'?(a.order??1e8)-(b.order??1e8):settings.sortBy==='name'?a.name.localeCompare(b.name,'zh-CN'):
       settings.sortBy==='added'?b.addedAt-a.addedAt:
-      settings.sortBy==='updated'?Number(!!b.hasUpdate)-Number(!!a.hasUpdate)||(b.lastCheckAt||0)-(a.lastCheckAt||0):
+      settings.sortBy==='updated'?Number(!!b.hasUpdate)-Number(!!a.hasUpdate)||(b.updatedAt||0)-(a.updatedAt||0):
       (b.lastReadAt||0)-(a.lastReadAt||0)||b.addedAt-a.addedAt))
   const gestures = (b:ShelfBook) => ({
     onPointerDown: () => {
       held.current=false
       clearTimeout(press.current)
+      if(manage)return
       press.current=window.setTimeout(()=>{held.current=true;setGroupTarget(b)},500)
     },
     onPointerUp:()=>clearTimeout(press.current),
@@ -248,6 +263,7 @@ export default function Shelf() {
         <button onClick={()=>{setSortOpen(true);setMenuOpen(false)}}>书架排序</button>
         <button onClick={()=>{void checkUpdates(true);setMenuOpen(false)}}>检查更新</button>
         <button onClick={()=>{void requestNotify();setMenuOpen(false)}}>{settings.updateNotify?'关闭':'开启'}追更提醒</button>
+        <button onClick={()=>{const txt=prompt('TXT 章节前缀，# 代表编号，如「卷#」。留空自动识别',settings.txtTitle);if(txt!==null)patch({txtTitle:txt.trim().slice(0,60)});setMenuOpen(false)}}>TXT 分章规则</button>
         <button onClick={()=>nav('/library')}>离线与备份</button>
       </div></>}
       <input ref={fileRef} type="file" accept=".txt,.epub,text/plain,application/epub+zip" multiple hidden onChange={importLocal}/>
@@ -256,7 +272,7 @@ export default function Shelf() {
       {hero && <div className="recent-book">
         <button {...gestures(hero)} className="recent-body">
           <span className="book-cover"><CoverImage name={hero.name} url={hero.coverUrl}/></span>
-          <span className="recent-meta"><small>最近阅读　·　{Math.round(hero.progress)}%</small><strong>{hero.name}</strong><span>{hero.lastReadName || '上次阅读位置'}</span><b>继续阅读　→</b></span>
+          <span className="recent-meta"><small>最近阅读　·　{Math.round(hero.progress)}%</small><strong>{hero.name}</strong><span>{hero.lastReadName || '上次阅读位置'}</span><b>继续阅读 <Icon name="right"/></b></span>
         </button>
         <button aria-label="管理最近阅读" className="icon-btn" onClick={()=>setGroupTarget(hero)}><Icon name="more"/></button>
       </div>}
@@ -268,6 +284,8 @@ export default function Shelf() {
           const group=prompt('输入目标分组')
           if(group?.trim() && group!=='全部') {change(loadShelf().map(b=>selected.includes(b.url)?{...b,group:group.trim()}:b)); setSelected([])}
         }}>分组</button>
+        <button disabled={!selected.length} onClick={()=>{change(loadShelf().map(b=>selected.includes(b.url)?{...b,finished:true,progress:100}:b));setSelected([])}}>标为已读</button>
+        <button disabled={!books.some(b=>selected.includes(b.url)&&!b.local)} onClick={()=>downloads(selected)}>下载</button>
         <button disabled={!selected.length} onClick={()=>remove(selected)}>移除 {selected.length}</button>
         <button onClick={()=>{setManage(false);setSelected([])}}>完成</button></div>}
       {!visibleBooks.length ? <div className="empty">
@@ -277,11 +295,12 @@ export default function Shelf() {
       </div> : <div className={'bookshelf cols-'+cols} style={{gridTemplateColumns:'repeat('+cols+', minmax(0,1fr))'}}
         onTouchStart={e=>{start.current=scrollY===0?e.touches[0].clientY:-1}}
         onTouchEnd={e=>{if(start.current>=0 && e.changedTouches[0].clientY-start.current>95 && !checking)void checkUpdates(true)}}>
-        {visibleBooks.map(b=><div className={'book-cell'+(selected.includes(b.url)?' picked':'')} key={b.url}>
+        {visibleBooks.map(b=><div className={'book-cell'+(selected.includes(b.url)?' picked':'')} key={b.url} data-book={b.url}>
+          {manage&&<button className="move-book" aria-label="拖动排序" style={{touchAction:'none'}} onPointerDown={e=>{drag.current=b.url;e.currentTarget.setPointerCapture(e.pointerId)}} onPointerUp={e=>reorder(document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-book]')?.getAttribute('data-book')||'')}><Icon name="toc"/></button>}
           <button className="book-open" {...gestures(b)}>
             <span className="book-cover"><CoverImage name={b.name} url={b.coverUrl}/>{b.hasUpdate && <i/>}</span>
             <span className="book-info"><strong>{b.name}</strong>{isList && <span>{b.author} · {b.lastReadName || '尚未开始'}</span>}
-            <small>{b.pinned?'置顶 · ':''}{b.lastReadUrl?'已读 '+Math.round(b.progress)+'%':'未读'}</small></span>
+            <small>{b.pinned?'置顶 · ':''}{b.finished?'已读完':b.lastReadUrl?'已读 '+Math.round(b.progress)+'%':'未读'}</small></span>
           </button>
           {!manage && <button className="book-opt" aria-label={'管理'+b.name} onClick={()=>setGroupTarget(b)}><Icon name="more"/></button>}
         </div>)}
@@ -294,13 +313,13 @@ export default function Shelf() {
         <div className="sheet-mask" onClick={() => setSortOpen(false)}>
           <div className="bottom-sheet" onClick={e => e.stopPropagation()}>
             <div className="sheet-title">书架排序</div>
-            <button className="sort-option" onClick={()=>doSort('recent')}>最近阅读 {settings.sortBy==='recent'?'✓':''}</button>
-            <button className="sort-option" onClick={()=>doSort('updated')}>有更新优先 {settings.sortBy==='updated'?'✓':''}</button>
+            <button className="sort-option" onClick={()=>doSort('recent')}>最近阅读 {settings.sortBy==='recent'?<Icon name="check"/>:''}</button>
+            <button className="sort-option" onClick={()=>doSort('updated')}>按更新时间 {settings.sortBy==='updated'?<Icon name="check"/>:''}</button>
             <button className={'sort-option' + (settings.sortBy === 'added' ? ' on' : '')} onClick={() => doSort('added')}>
-              <span>◷</span><span>按添加时间</span>{settings.sortBy === 'added' && <i>✓</i>}
+              <Icon name="clock"/><span>按添加时间</span>{settings.sortBy === 'added' && <i><Icon name="check"/></i>}
             </button>
             <button className={'sort-option' + (settings.sortBy === 'name' ? ' on' : '')} onClick={() => doSort('name')}>
-              <span>Ａ</span><span>按书名排序</span>{settings.sortBy === 'name' && <i>✓</i>}
+              <Icon name="settings"/><span>按书名排序</span>{settings.sortBy === 'name' && <i><Icon name="check"/></i>}
             </button>
             <button className="btn primary sheet-done" onClick={() => setSortOpen(false)}>取消</button>
           </div>
@@ -331,16 +350,19 @@ export default function Shelf() {
             <div className="mini-row">
               <button onClick={()=>update(groupTarget.url,{pinned:!groupTarget.pinned})}>{groupTarget.pinned?'取消置顶':'置顶'}</button>
               <button onClick={()=>{const name=prompt('修改书名',groupTarget.name);if(name?.trim())update(groupTarget.url,{name:name.trim()})}}>改名</button>
+              <button onClick={()=>{const author=prompt('作者',groupTarget.author);if(author!==null)update(groupTarget.url,{author:author.trim()})}}>作者</button>
+              <button onClick={()=>{const url=prompt('封面图片网址，留空使用自动封面',groupTarget.coverUrl);if(url!==null){if(url&&!/^https?:\/\//i.test(url))return alert('请输入图片网址');update(groupTarget.url,{coverUrl:url})}}}>封面</button>
+              {!groupTarget.local&&<button onClick={()=>downloads([groupTarget.url])}>缓存</button>}
               {!groupTarget.local && <button onClick={()=>nav('/book?'+new URLSearchParams({url:groupTarget.url,sourceId:groupTarget.sourceId||''}))}>详情</button>}
               <button onClick={()=>remove([groupTarget.url])}>移除</button>
             </div>
-            <button className="sort-option" onClick={()=>{const g=prompt('新分组名称')?.trim();if(g && g!=='全部')update(groupTarget.url,{group:g})}}>＋ 自定义分组</button>
+            <button className="sort-option" onClick={()=>{const g=prompt('新分组名称')?.trim();if(g && g!=='全部')update(groupTarget.url,{group:g})}}><Icon name="plus"/> 自定义分组</button>
             {['', ...groups.filter(g=>g!=='未分组')].map(g => (
               <button key={g || 'none'} className={'sort-option' + ((groupTarget.group || '') === g ? ' on' : '')} onClick={() => {
                 setBooks(setBookGroup(groupTarget.url, g))
                 setGroupTarget(null)
               }}>
-                <span>◧</span><span>{g || '未分组'}</span>{((groupTarget.group || '') === g) && <i>✓</i>}
+                <Icon name="shelf"/><span>{g || '未分组'}</span>{((groupTarget.group || '') === g) && <i><Icon name="check"/></i>}
               </button>
             ))}
             <button className="btn primary sheet-done" onClick={() => setGroupTarget(null)}>取消</button>

@@ -1,4 +1,9 @@
 const paths = {
+  clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2',
+  check:'m4 13 5 5L20 6', right:'m9 4 8 8-8 8', close:'M5 5l14 14M19 5 5 19',
+  cloud:'M7 19a5 5 0 1 1-.5-10A7 7 0 0 1 20 11a4 4 0 0 1-1 8Z',
+  download:'M12 3v12m-6-6 6 6 6-6M4 16v4h16v-4',
+  mail:'M3 5h18v14H3zM3 6l9 7 9-7', chart:'M4 19h16M6 15v-5m6 5V4m6 11v-8',
   search:'M20.5 20.5 16 16 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0',
   plus:'M12 4v16M4 12h16', more:'M4 12h.6M12 12h.6M20 12h.6',
   shelf:'M3 4v16M8 4v16M13 7v13M16 4l5 15', discover:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 8l-3 5-5 3 3-5Z',

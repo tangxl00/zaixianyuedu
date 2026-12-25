@@ -17,6 +17,10 @@ export interface ShelfBook {
   content?: string // 旧版正文，迁移成功后移除
   bodyId?: string
   pinned?: boolean
+  order?:number
+  titlePattern?:string
+  updatedAt?:number
+  finished?:boolean
   offset?: number
   scrollRatio?: number
   // 更新检测：加入书架时记录的目录章节总数（用于判断非完本是否有新章）。
@@ -67,7 +71,7 @@ export interface Settings {
   globalNight: boolean
   shelfMode: 'grid' | 'list'
   columns: number
-  sortBy: 'added' | 'name' | 'recent' | 'updated'
+  sortBy: 'manual' | 'added' | 'name' | 'recent' | 'updated'
   immersive: boolean
   padX: number
   fontWeight: number
@@ -92,6 +96,32 @@ export interface Settings {
   volumeKeyFlip: boolean
   // 云端同步码：6-16 位大写字母数字，空串表示未启用。
   syncCode: string
+  nightMode: 'manual'|'system'|'clock'
+  nightFrom:string
+  nightTo:string
+  nightTheme:ThemeName
+  dailyGoal:number
+  haptic:boolean
+  txtTitle:string
+  padRight:number
+  titleGap:number
+  color:string
+  paper:string
+  customFont:string
+  scriptMode:'normal'|'simple'|'traditional'
+  replaceRules:string
+  dictionary:string
+  dragThreshold:number
+  flipMs:number
+  tapZones:string[]
+  protectTap:boolean
+  showClock:boolean
+  showPower:boolean
+  showPercent:boolean
+  showChapter:boolean
+  showNav:boolean
+  spread:boolean
+  speakParagraph:boolean
 }
 
 export const defaultSettings: Settings = {
@@ -120,7 +150,11 @@ export const defaultSettings: Settings = {
   updateNotify: false,
   autoFlipSeconds: 0,
   volumeKeyFlip: false,
-  syncCode: ''
+  syncCode: '',nightMode:'manual',nightFrom:'22:00',nightTo:'07:00',nightTheme:'night',
+  dailyGoal:30,haptic:false,txtTitle:'',padRight:-1,titleGap:18,color:'',paper:'',customFont:'',
+  scriptMode:'normal',replaceRules:'',dictionary:'',dragThreshold:42,flipMs:280,
+  tapZones:Array(3).fill(['prev','menu','next']).flat(),protectTap:false,
+  showClock:false,showPower:false,showPercent:true,showChapter:true,showNav:true,spread:true,speakParagraph:false
 }
 
 export interface ReadRecord {
@@ -284,7 +318,8 @@ export function markBookUpdate(url: string, total: number, lastChapter: string, 
   books[i].totalChapters = total
   books[i].lastKnownChapter = lastChapter
   books[i].lastCheckAt = Date.now()
-  books[i].hasUpdate = hasUpdate
+  if(hasUpdate)books[i].updatedAt=Date.now()
+  books[i].hasUpdate = hasUpdate || !!books[i].hasUpdate
   saveShelf(books)
 }
 
@@ -319,7 +354,7 @@ export function loadSettings(): Settings {
     }
     try { saveSettings(current) } catch { /* 旧数据迁移前可能没有空间 */ }
   }
-  return current
+  return {...defaultSettings,...current}
 }
 
 export function saveSettings(s: Settings): void {
@@ -407,6 +442,7 @@ export function clearCache(): number {
 // 按天与按书聚合，只存汇总值不存明细，避免长期使用撑爆 localStorage。
 export interface ReadStats {
   // YYYY-MM-DD -> 当日阅读秒数
+  listening?:Record<string,number>
   days: Record<string, number>
   // bookUrl -> 累计阅读秒数
   books: Record<string, number>
@@ -421,11 +457,12 @@ export function loadReadStats(): ReadStats {
   return readJSON<ReadStats>(READ_STATS_KEY, { days: {}, books: {}, bookNames: {}, totalSeconds: 0, updatedAt: 0 })
 }
 
-export function addReadingTime(bookUrl: string, bookName: string, seconds: number): void {
+export function addReadingTime(bookUrl: string, bookName: string, seconds: number, listening=false): void {
   if (!bookUrl || !Number.isFinite(seconds) || seconds <= 0) return
   const s = loadReadStats()
   const d = new Date()
   const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  if(listening){s.listening||={};s.listening[day]=(s.listening[day]||0)+seconds}
   s.days[day] = (s.days[day] || 0) + seconds
   s.books[bookUrl] = (s.books[bookUrl] || 0) + seconds
   if (bookName) s.bookNames[bookUrl] = bookName
@@ -445,6 +482,7 @@ export function clearReadStats(): void {
 export type NoteColor = 'yellow' | 'green' | 'blue' | 'pink'
 
 export interface Note {
+  offset?:number
   bookmark?: {page:number;offset?:number;ratio?:number}
   id: string
   bookUrl: string
@@ -525,14 +563,14 @@ export function buildSyncSnapshot(): SyncSnapshot {
 
 // 合并策略：以 bookUrl / 记录主键去重，按 lastRead / createdAt 取较新者；
 // 本地独有项保留，云端独有项并入，保证「换机恢复」不会丢任何一侧数据。
-export function applySyncSnapshot(s: SyncSnapshot): void {
+export function applySyncSnapshot(s: SyncSnapshot,prefer:'newest'|'local'|'remote'='newest'): void {
   if (!s || s.v !== 1) throw new Error('不支持的同步数据版本')
   // 书架：按 url 合并，取 addedAt / lastReadAt 较新者
   const shelfMap = new Map<string, ShelfBook>()
   for (const b of loadShelf()) shelfMap.set(b.url, b)
   for (const b of (s.shelf || [])) {
     const cur = shelfMap.get(b.url)
-    if (!cur || (b.lastReadAt || b.addedAt || 0) > (cur.lastReadAt || cur.addedAt || 0)) {
+    if (!cur || prefer==='remote' || (prefer==='newest' && (b.lastReadAt || b.addedAt || 0) > (cur.lastReadAt || cur.addedAt || 0))) {
       shelfMap.set(b.url, { ...b, bodyId: b.bodyId || cur?.bodyId, content: cur?.content || b.content })
     } else if (cur.local && b.bodyId) {
       // 恢复原文不应回退已同步的较新进度。
@@ -546,19 +584,20 @@ export function applySyncSnapshot(s: SyncSnapshot): void {
   for (const r of (s.history || [])) {
     const k = r.bookUrl
     const cur = hMap.get(k)
-    if (!cur || (r.time || 0) > (cur.time || 0)) hMap.set(k, r)
+    if (!cur || prefer==='remote'||(prefer==='newest' && (r.time || 0) > (cur.time || 0))) hMap.set(k, r)
   }
   localStorage.setItem(READ_HISTORY_KEY, JSON.stringify([...hMap.values()].sort((a,b) => b.time - a.time).slice(0, 100)))
   // 阅读统计：按天/按书取较大值，避免重复计时
   const local = loadReadStats()
   const remote = s.stats || { days: {}, books: {}, bookNames: {}, totalSeconds: 0, updatedAt: 0 }
   const merged: ReadStats = {
-    days: { ...remote.days },
+    days: { ...remote.days }, listening:{...remote.listening},
     books: { ...remote.books },
     bookNames: { ...remote.bookNames, ...local.bookNames },
     totalSeconds: Math.max(local.totalSeconds || 0, remote.totalSeconds || 0),
     updatedAt: Date.now()
   }
+  for(const [k,v] of Object.entries(local.listening||{}))merged.listening![k]=Math.max(v,merged.listening![k]||0)
   for (const [k, v] of Object.entries(local.days || {})) merged.days[k] = Math.max(v, merged.days[k] || 0)
   for (const [k, v] of Object.entries(local.books || {})) merged.books[k] = Math.max(v, merged.books[k] || 0)
   localStorage.setItem(READ_STATS_KEY, JSON.stringify(merged))
@@ -567,7 +606,7 @@ export function applySyncSnapshot(s: SyncSnapshot): void {
   for (const n of loadNotes()) nMap.set(n.id, n)
   for (const n of (s.notes || [])) {
     const cur = nMap.get(n.id)
-    if (!cur || (n.createdAt || 0) > (cur.createdAt || 0)) nMap.set(n.id, n)
+    if (!cur || prefer==='remote'||(prefer==='newest' && (n.createdAt || 0) > (cur.createdAt || 0))) nMap.set(n.id, n)
   }
   saveNotes([...nMap.values()])
 }

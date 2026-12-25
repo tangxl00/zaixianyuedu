@@ -1,3 +1,4 @@
+import { Icon } from '../components/Icon'
 import Results from '../components/Results'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -9,7 +10,11 @@ import { CoverImage } from '../components/CoverImage'
 
 // 分类与情绪标签走云端配置热更新（默认值为 app-config 内置兜底，见 src/app-config.ts）。
 
+import {rank,blocked} from '../discovery'
+import {loadShelf} from '../store'
 export default function Discover() {
+  const [mode,setMode]=useState('分类')
+  const [hide,setHide]=useState(blocked)
   const appConfig = useAppConfig()
   const CATEGORIES = appConfig.categories
   const MOOD_TAGS = appConfig.moodTags
@@ -80,10 +85,13 @@ export default function Discover() {
     return () => { alive = false }
   }, [category, sourceId, CATEGORIES,searchQuery])
 
+  const controller=useRef<AbortController>()
+  useEffect(()=>()=>controller.current?.abort(),[])
   const sequence=useRef(0)
   async function doSearch(q: string) {
     const value = q.trim()
     if (!value) return
+    controller.current?.abort();controller.current=new AbortController()
     const id=++sequence.current
     addSearchHistory(value)
     setHistoryOpen(false)
@@ -103,7 +111,7 @@ export default function Discover() {
         if(id!==sequence.current)return
         setSearchStates(states)
         setSearchResults(results)
-      })
+      },controller.current.signal)
       if(id===sequence.current)setSearchResults(final)
     } catch (e) {
       if(id!==sequence.current)return
@@ -126,6 +134,7 @@ export default function Discover() {
   },[])
 
   function closeSearch() {
+    controller.current?.abort()
     ++sequence.current
     setSearchLoading(false)
     setError('')
@@ -138,17 +147,19 @@ export default function Discover() {
     setKey('')
   }
 
+  const ranked=useMemo(()=>rank(books,mode),[books,mode,hide])
+  const suggestions=key.trim()?[...new Set([...history,...books.flatMap(b=>[b.name,b.author]),...loadShelf().flatMap(b=>[b.name,b.author])].filter(x=>x&&x.includes(key)&&x!==key))].slice(0,6):[]
   return (
     <section className="page discover-page">
       <div className="discover-search-wrap">
         <div className="discover-search">
-          <span className="search-glass">⌕</span>
+          <span className="search-glass"><Icon name="search"/></span>
           <input
             ref={inputRef}
             className="discover-search-input"
             value={key}
             onFocus={() => setHistoryOpen(true)}
-            onChange={e => setKey(e.target.value)}
+            onChange={e=>{controller.current?.abort();sequence.current++;setSearchLoading(false);setKey(e.target.value)}}
             onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void doSearch(key) }}
             placeholder="搜索书名 / 作者"
             autoComplete="off"
@@ -159,6 +170,7 @@ export default function Discover() {
         </div>
         {historyOpen && (
           <div className="history-panel">
+            {suggestions.length>0&&<div className="mini-row">联想 {suggestions.map(s=><button key={s} onClick={()=>void doSearch(s)}>{s}</button>)}</div>}
             <div className="history-head">
               <span>搜索历史</span>
               <button onClick={() => { clearSearchHistory(); setHistory([]) }}>清空</button>
@@ -222,10 +234,13 @@ export default function Discover() {
         </div>
       ) : (
         <>
+          <div className="category-tabs">{['分类','完结专区','热门榜','新书榜','最近更新','猜你喜欢'].map(x=><button key={x} className={mode===x?'on':''} onClick={()=>setMode(x)}>{x}</button>)}</div>
+          {mode==='热门榜'&&<small>按书源热度排列，未提供热度时保留分类顺序</small>}
+          {hide.length>0&&<button className="link" onClick={()=>{localStorage.removeItem('zyyue.blocked');setHide([])}}>恢复屏蔽（{hide.length}）</button>}
           {loading && <div className="loading">加载中…</div>}
-          {!loading && !error && books.length === 0 && <div className="empty small"><p>暂无书籍</p></div>}
+          {!loading && !error && ranked.length === 0 && <div className="empty small"><p>{mode==='猜你喜欢'?'暂无匹配的阅读记录':'当前分类未提供符合条件的书籍'}</p></div>}
           <div className="book-list">
-            {books.map(b => (
+            {ranked.map(b => (
               <div className="book-row" key={b.bookUrl} onClick={() => nav('/book?url=' + encodeURIComponent(b.bookUrl) + '&sourceId=' + encodeURIComponent(b.sourceId || sourceId) + '&name=' + encodeURIComponent(b.name))}>
                 <div className="row-cover"><CoverImage url={b.coverUrl} name={b.name} /></div>
                 <div className="row-info">

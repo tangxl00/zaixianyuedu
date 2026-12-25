@@ -349,7 +349,7 @@ function plausibleBookUrl(url: string, source: RuleSet): boolean {
 export function parseSearch(html: string, source: RuleSet): Record<string, string>[] {
   const sr = source.ruleSearch || {}
   return parseList(docFrom(html), sr.bookList || 'div.item', {
-    name: sr.name, author: sr.author, kind: sr.kind, wordCount: sr.wordCount,
+    status:sr.status,updateTime:sr.updateTime,published:sr.publishTime,popularity:sr.popularity,name: sr.name, author: sr.author, kind: sr.kind, wordCount: sr.wordCount,
     lastChapter: sr.lastChapter, intro: sr.intro, coverUrl: sr.coverUrl, bookUrl: sr.bookUrl
   }, source.bookSourceUrl).filter(x =>
     !!x.name && plausibleBookName(x.name) && plausibleBookUrl(x.bookUrl, source)
@@ -359,7 +359,7 @@ export function parseSearch(html: string, source: RuleSet): Record<string, strin
 export function parseExplore(html: string, source: RuleSet): Record<string, string>[] {
   const er = source.ruleExplore || {}
   return parseList(docFrom(html), er.bookList || 'div.item', {
-    name: er.name, author: er.author, kind: er.kind, wordCount: er.wordCount,
+    status:er.status,updateTime:er.updateTime,published:er.publishTime,popularity:er.popularity,name: er.name, author: er.author, kind: er.kind, wordCount: er.wordCount,
     lastChapter: er.lastChapter, intro: er.intro, coverUrl: er.coverUrl, bookUrl: er.bookUrl
   }, source.bookSourceUrl).filter(x => x.name && x.bookUrl)
 }
@@ -368,11 +368,13 @@ export function parseBookInfo(html: string, source: RuleSet, baseUrl: string): R
   const doc = docFrom(html)
   const br = source.ruleBookInfo || {}
   const out: Record<string, string> = {}
-  for (const key of ['name', 'author', 'kind', 'wordCount', 'lastChapter', 'intro', 'coverUrl', 'tocUrl']) {
+  for (const key of ['name', 'author', 'kind', 'wordCount', 'lastChapter', 'intro', 'coverUrl', 'tocUrl','status','updateTime','publishTime','popularity']) {
     out[key] = applyRule(doc, doc, br[key] || '', baseUrl)
   }
   out.coverUrl = absoluteUrl(out.coverUrl, baseUrl)
   out.tocUrl = out.tocUrl ? absoluteUrl(out.tocUrl, baseUrl) : baseUrl
+  for(const [key,meta] of [['status','status'],['updateTime','update_time'],['wordCount','word_count']])
+    out[key]||=doc.querySelector('meta[property="og:novel:'+meta+'"]')?.getAttribute('content')||''
   out.bookUrl = baseUrl
   return out
 }

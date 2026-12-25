@@ -184,7 +184,7 @@ export function parseQimaoBookUrl(url: string): string {
 }
 
 // ---------- 业务接口 ----------
-export interface QimaoBook {
+export interface QimaoBook extends importMeta {
   name: string
   author: string
   kind: string
@@ -208,7 +208,8 @@ function toBook(o: Record<string, any>): QimaoBook {
     name: String(o.original_title || o.title || ''),
     author: String(o.original_author || o.author || ''),
     kind: String(o.ptags || ''),
-    wordCount: num(o.words_num),
+    status:String(o.finish_txt||o.status_name||''),updateTime:String(o.latest_chapter_time||o.update_time||''),
+    published:String(o.publish_time||''),popularity:String(o.read_count||''),wordCount: num(o.words_num),
     intro: String(o.intro || ''),
     coverUrl: String(o.image_link || ''),
     bookUrl: qimaoBookUrl(id)
@@ -223,7 +224,8 @@ export async function qimaoSearch(key: string, page = 1): Promise<QimaoBook[]> {
   return books.map((b: Record<string, any>) => toBook(b)).filter((b: QimaoBook) => !!b.name && !!b.id)
 }
 
-export interface QimaoBookInfo {
+interface importMeta {status?:string;updateTime?:string;published?:string;popularity?:string}
+export interface QimaoBookInfo extends importMeta {
   name: string
   author: string
   kind: string
@@ -245,7 +247,8 @@ export async function qimaoBookInfo(id: string): Promise<QimaoBookInfo> {
     name: String(b.title || b.original_title || ''),
     author: String(b.author || b.original_author || ''),
     kind: cat || tags,
-    wordCount: num(b.words_num),
+    status:String(b.finish_txt||b.status_name||''),updateTime:String(b.latest_chapter_time||b.update_time||''),
+    published:String(b.publish_time||''),popularity:String(b.read_count||''),wordCount: num(b.words_num),
     lastChapter: String(b.latest_chapter_title || ''),
     intro: String(b.intro || ''),
     coverUrl: String(b.image_link || ''),

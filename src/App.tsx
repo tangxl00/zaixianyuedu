@@ -2,15 +2,15 @@ import { Icon } from './components/Icon'
 import { migrateBooks } from './library'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { loadSettings } from './store'
+import { loadSettings,saveSettings } from './store'
 import { syncCloudSources } from './booksource/cloud-sync'
 import { syncAppConfig } from './app-config'
 import { autoCheckUpdate, useUpdateState } from './update'
 import Shelf from './pages/Shelf'
-import Discover from './pages/Discover'
-import Mine from './pages/Mine'
-import Search from './pages/Search'
-import Detail from './pages/Detail'
+const Discover = lazy(()=>import('./pages/Discover'))
+const Mine = lazy(()=>import('./pages/Mine'))
+const Search = lazy(()=>import('./pages/Search'))
+const Detail = lazy(()=>import('./pages/Detail'))
 const Library = lazy(()=>import('./pages/Library'))
 const Reader = lazy(() => import('./pages/Reader'))
 const ReadingHistory = lazy(() => import('./pages/ReadingHistory'))
@@ -50,7 +50,7 @@ function BackArrow() {
   if (!show) return null
   const onBack = () => nav(-1)
   return (
-    <button className="back-arrow" onClick={onBack} aria-label="返回">‹</button>
+    <button className="back-arrow" onClick={onBack} aria-label="返回"><Icon name="back"/></button>
   )
 }
 
@@ -60,6 +60,40 @@ export default function App() {
   const [showSplash, setShowSplash] = useState(true)
   const [warning,setWarning] = useState("")
   const updateState = useUpdateState()
+  useEffect(()=>{
+    const media=matchMedia('(prefers-color-scheme: dark)')
+    let timeout=0
+    let haptic=false
+    function refresh(){
+      clearTimeout(timeout)
+      const s=loadSettings()
+      haptic=s.haptic
+      if(s.nightMode==='manual')return
+      const time=new Date().toTimeString().slice(0,5)
+      const dark=s.nightMode==='system'?media.matches:s.nightFrom<s.nightTo?
+        time>=s.nightFrom&&time<s.nightTo:time>=s.nightFrom||time<s.nightTo
+      if(s.globalNight!==dark||dark&&s.theme!==s.nightTheme){
+        saveSettings({...s,globalNight:dark,theme:dark?s.nightTheme:'sepia'})
+        setNight(dark)
+        window.dispatchEvent(new Event('reader-appearance'))
+        return
+      }
+      if(s.nightMode==='clock')timeout=window.setTimeout(refresh,60000-Date.now()%60000)
+    }
+    const tap=(e:MouseEvent)=>{if(haptic&&(e.target as Element)?.closest?.('button'))navigator.vibrate?.(8)}
+    window.addEventListener('zyyue-settings',refresh)
+    document.addEventListener('visibilitychange',refresh)
+    media.addEventListener('change',refresh)
+    document.addEventListener('click',tap)
+    refresh()
+    return ()=>{
+      clearTimeout(timeout)
+      window.removeEventListener('zyyue-settings',refresh)
+      document.removeEventListener('visibilitychange',refresh)
+      media.removeEventListener('change',refresh)
+      document.removeEventListener('click',tap)
+    }
+  },[])
 
   useEffect(() => {
     const onStorage = () => setNight(loadSettings().globalNight)
@@ -114,7 +148,7 @@ export default function App() {
     <div className={shellClass}>
       {showSplash && <Splash onDone={() => setShowSplash(false)} />}
       <BackArrow />
-      {warning && <button className="app-notice" onClick={()=>setWarning('')}>{warning} ×</button>}
+      {warning && <button className="app-notice" onClick={()=>setWarning('')}>{warning}<Icon name="close"/></button>}
       <main className={'main' + (fullscreen ? ' main-full' : '')}>
         <Suspense fallback={<div className="loading">正在打开…</div>}><Routes>
           <Route path="/" element={<Shelf />} />

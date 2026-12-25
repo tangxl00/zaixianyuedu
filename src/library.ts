@@ -90,7 +90,7 @@ async function epub(bytes: Uint8Array) {
   return chapters.join('\n')
 }
 
-export async function importBook(file: File) {
+export async function importBook(file: File, pattern="") {
   const bytes = new Uint8Array(await file.arrayBuffer())
   const content = /\.epub$/i.test(file.name) ? await epub(bytes) : decode(bytes)
   const name = file.name.replace(/\.(txt|epub)$/i,'')
@@ -101,7 +101,7 @@ export async function importBook(file: File) {
   if (existing && !existing.content && !existing.bodyId) existing.bodyId = bodyId
   else books.unshift({
     url: existing ? url + '/' + bodyId : url, name:existing ? name+'（副本）' : name,
-    author:'本地导入',coverUrl:'',local:true,bodyId,addedAt:Date.now(),lastReadUrl:'',lastReadName:'',progress:0,lastPage:0
+    titlePattern:/\.txt$/i.test(file.name)?pattern:'',author:'本地导入',coverUrl:'',local:true,bodyId,addedAt:Date.now(),lastReadUrl:'',lastReadName:'',progress:0,lastPage:0
   })
   try { saveShelf(books) } catch(e) { await library('books','delete',bodyId); throw e }
 }

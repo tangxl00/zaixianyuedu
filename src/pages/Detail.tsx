@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import {Catalog} from '../components/Catalog'
+import {status,timestamp} from '../discovery'
+import {search,type SearchBook} from '../api'
+import {useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { getBook, getToc, prefetchContent, type BookInfo, type Chapter } from '../api'
 import { addToShelf, loadShelf, removeFromShelf, loadSettings, saveSettings } from '../store'
 import { CoverImage } from '../components/CoverImage'
@@ -8,6 +11,9 @@ export default function Detail() {
   const [params] = useSearchParams()
   const url = params.get('url') || ''
   const sourceId = params.get('sourceId') || ''
+  const options:SearchBook[]=useLocation().state?.options||[]
+  const [tone,setTone]=useState('#22645420')
+  const [other,setOther]=useState<SearchBook[]>([])
   const [book, setBook] = useState<BookInfo | null>(null)
   const [chapters, setChapters] = useState<Chapter[]>([])
   const [query,setQuery]=useState('')
@@ -20,7 +26,7 @@ export default function Detail() {
   const [invert, setInvert] = useState(() => loadSettings().invertChapter)
   const nav = useNavigate()
 
-  const shownChapters = useMemo(() => invert ? [...chapters].reverse() : chapters, [chapters, invert])
+  const savedChapter=loadShelf().find(b=>b.url===url)?.lastReadUrl
 
   function toggleInvert() {
     const next = !invert
@@ -35,6 +41,7 @@ export default function Detail() {
   useEffect(() => {
     if (!url) return
     let alive = true
+    setBook(null);setChapters([]);setOther([]);setQuery('');setTone('#22645420')
     setError('')
     setTocError('')
     setInShelf(loadShelf().some(x=>x.url===url))
@@ -78,7 +85,17 @@ export default function Detail() {
 
   return (
     <section className="page detail">
-      <div className="detail-head">
+      <div className="detail-head" style={{background:'linear-gradient(135deg,'+tone+',transparent)'}} onLoadCapture={e=>{
+        const img=e.target
+        if(!(img instanceof HTMLImageElement))return
+        const canvas=document.createElement('canvas')
+        const ctx=canvas.getContext('2d')
+        if(ctx)try{
+          ctx.drawImage(img,0,0,1,1)
+          const [r,g,b]=ctx.getImageData(0,0,1,1).data
+          setTone('rgba('+[r,g,b,.21].join(',')+')')
+        }catch{setTone('hsl('+(book.name.charCodeAt(0)%360)+' 42% 64% / .2)')}
+      }}>
         <div className="detail-cover">
           <CoverImage url={book.coverUrl} name={book.name} />
         </div>
@@ -96,6 +113,14 @@ export default function Detail() {
           </div>
         </div>
       </div>
+      <div className="detail-meta">{status(book)} · {chapters.length} 章 · {timestamp(book.updateTime)?new Date(timestamp(book.updateTime)).toLocaleDateString()+' 更新':'更新时间未知'}</div>
+      <details><summary>{options.length||1} 个已知书源 · 切换</summary>
+        <div className="mini-row">{options.map(x=><button key={x.bookUrl} disabled={x.bookUrl===url} onClick={()=>nav('/book?'+new URLSearchParams({url:x.bookUrl,sourceId:x.sourceId}),{state:{options},replace:true})}>{x.sourceName}</button>)}
+          <button onClick={()=>nav('/search?key='+encodeURIComponent(book.name))}>查找其他书源</button></div>
+      </details>
+      {book.author&&<details onToggle={e=>{
+        if(e.currentTarget.open)void search(book.author).then(list=>setOther(list.filter(x=>x.author===book.author&&x.name!==book.name).slice(0,8))).catch(()=>setOther([]))
+      }}><summary>同作者作品</summary><div className="mini-row">{other.length?other.map(x=><button key={x.bookUrl} onClick={()=>nav('/book?'+new URLSearchParams({url:x.bookUrl,sourceId:x.sourceId}))}>{x.name}</button>):<button onClick={()=>nav('/search?key='+encodeURIComponent(book.author))}>搜索 {book.author}</button>}</div></details>}
       <div className="des-box">
         <div className={'des-text ' + (descOpen ? '' : 'clamp')}>{book.intro || '暂无简介'}</div>
         <button className="link" onClick={() => setDescOpen(!descOpen)}>{descOpen ? '收起' : '展开全部'}</button>
@@ -104,34 +129,17 @@ export default function Detail() {
         <h2>目录</h2>
         <div className="toc-head-right">
           <span className="muted">共 {chapters.length} 章</span>
-          <button className="toc-order-btn" onClick={toggleInvert}>{invert ? '倒序 ↓' : '正序 ↑'}</button>
+          <button className="toc-order-btn" onClick={toggleInvert}>{invert ? '倒序' : '正序'}</button>
         </div>
       </div>
       {tocError && <div className="error">{tocError} <button className="btn" onClick={()=>setRetry(retry+1)}>重试</button></div>}
       {!tocError && !chapters.length && <div className="loading">正在加载目录…</div>}
       <input type="search" className="r-input" placeholder="搜索章节名或序号" value={query} onChange={e=>{setQuery(e.target.value);setLimit(100)}}/>
-      <div className="toc-list">
-        {shownChapters.map((c,i)=>({c,realIdx:invert?chapters.length-1-i:i}))
-        .filter(({c,realIdx})=>!query||c.chapterName.includes(query)||String(realIdx+1)===query)
-        .slice(0,query?undefined:limit).map(({c,realIdx}) => {
-          return (
-            <div
-              key={c.chapterUrl + realIdx}
-              className="toc-item"
-              onClick={() => {
-                prefetchContent(c.chapterUrl,sourceId)
-                nav('/read?url=' + encodeURIComponent(c.chapterUrl) + '&book=' + encodeURIComponent(url)
-                  + '&idx=' + realIdx + '&name=' + encodeURIComponent(book.name)
-                  + '&sourceId=' + encodeURIComponent(sourceId)
-                  + '&cover=' + encodeURIComponent(book.coverUrl || ''))
-              }}
-            >
-              <span className="toc-idx">{realIdx + 1}</span>{c.chapterName}
-            </div>
-          )
-        })}
-      </div>
-      {!query && limit<chapters.length && <button className="btn" onClick={()=>setLimit(limit+100)}>显示更多章节</button>}
+      <Catalog chapters={chapters} idx={chapters.findIndex(c=>c.chapterUrl===savedChapter)} book={url} invert={invert} query={query} jump={i=>{
+        const c=chapters[i]
+        prefetchContent(c.chapterUrl,sourceId)
+        nav('/read?'+new URLSearchParams({url:c.chapterUrl,book:url,idx:String(i),sourceId,name:book.name,author:book.author||'',cover:book.coverUrl||''}))
+      }}/>
     </section>
   )
 }
