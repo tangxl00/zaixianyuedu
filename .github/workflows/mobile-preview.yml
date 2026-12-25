@@ -1,15 +1,15 @@
-name: Build Android and iOS preview
+name: Build Android and iOS
 on:
   workflow_dispatch:
   push:
-    branches: [reader-experience-preview]
+    branches: [reader-experience-preview, 'release/v*']
     paths-ignore:
       - '**.md'
       - 'sent-feedback-ids.json'
 permissions:
   contents: read
 concurrency:
-  group: mobile-preview-${{ github.ref}}
+  group: mobile-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   web:
@@ -25,6 +25,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - name: Check release branch version
+        if: startsWith(github.ref, 'refs/heads/release/v')
+        run: |
+          version=$(node -p "require('./package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "release/v$version"
       - run: npm run build
       - name: Test the mobile reader
         run: |
@@ -34,7 +40,7 @@ jobs:
           node tests/mobile.cjs
       - uses: actions/upload-artifact@v4
         with:
-          name: web-preview
+          name: web-dist
           path: dist/
           if-no-files-found: error
           retention-days: 3
@@ -59,26 +65,32 @@ jobs:
           packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
       - uses: actions/download-artifact@v4
         with:
-          name: web-preview
+          name: web-dist
           path: dist
       - run: npm ci --no-audit --no-fund
-      - name: Build signed debug APK under isolated preview package
+      - name: Build Android APK
         run: |
           npx cap sync android
           cd android
           mkdir -p app/libs
           curl --fail --location --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar -o app/libs/sherpa.aar
           echo '4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50  app/libs/sherpa.aar' | sha256sum -c -
-          bash gradlew --no-daemon -PpreviewBuild assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../reader-preview.apk
+          if [[ "$GITHUB_REF" == refs/heads/release/v* ]]; then
+            bash gradlew --no-daemon assembleRelease
+            cp app/build/outputs/apk/release/app-release-unsigned.apk ../reader-unsigned.apk
+            "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 ../reader-unsigned.apk
+          else
+            bash gradlew --no-daemon -PpreviewBuild assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../reader-preview.apk
+            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify ../reader-preview.apk
+          fi
           cd ..
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify reader-preview.apk
-          sha256sum reader-preview.apk > android.sha256
+          sha256sum reader-*.apk > android.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: Android-APK-${{ github.run_number}}
           path: |
-            reader-preview.apk
+            reader-*.apk
             android.sha256
           if-no-files-found: error
   ios:
@@ -95,7 +107,7 @@ jobs:
           cache: npm
       - uses: actions/download-artifact@v4
         with:
-          name: web-preview
+          name: web-dist
           path: dist
       - run: npm ci --no-audit --no-fund
       - name: Build unsigned IPA

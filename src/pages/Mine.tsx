@@ -270,8 +270,8 @@ export default function Mine() {
       <div className="mine-group version-group">
         <div className="group-title">版本</div>
         <details className="advanced"><summary>历史更新记录</summary>
-          <p>v2.2.0 预览 · 阅读排版、预加载、本地书库、听书和统计</p>
-          <p>v2.1.3 · 书源与阅读体验更新</p>
+          <p>v2.2.0 · 阅读排版、预加载、本地书库、听书和统计</p>
+          <p>v2.1.3 · 分页诊断与缓存优化</p>
           <a href="https://github.com/tangxl00/zaixianyuedu/releases" target="_blank" rel="noreferrer">全部正式版本</a>
         </details>
         <button className="mine-row" onClick={()=>void exportFile(new File([JSON.stringify({version:APP_VERSION,...diagnostics(),pagination:loadPageDiag().map(({ch,...rest})=>rest)},null,2)],'诊断.json',{type:'application/json'})).catch(()=>setCacheMsg('导出未完成'))}>
