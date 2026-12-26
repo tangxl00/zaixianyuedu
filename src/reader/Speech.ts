@@ -1,8 +1,6 @@
 import { getCloudVoices } from '../cloud-tts'
 // ===== TTS 听书 =====
-// 按句读把长段落切成短句：本地 int8 Kokoro 合成耗时随字数线性增长，
-// 实测 76 字 ~50 秒。整段送入会逼近原生 180 秒超时并让韵律变机械。
-// 切分只在中文句末标点处断开；超长句再按逗号/分号细分；保留标点以维持语调。
+// 将较长段落按标点拆分为短句，限制单次合成时间，并保留朗读语调。
 const TTS_CHUNK_MAX = 120
 // 行末无终止标点时补句号：换行/段落边界在 TTS 里几乎不产生停顿，
 // 不补的话下一段会被连读，段落感丢失。逗号顿号本身带短停顿，不补。
@@ -14,29 +12,46 @@ function terminateTtsText(text: string): string {
   return text + '。'
 }
 function splitTtsText(text: string): string[] {
-  const speakable = /[\u3400-\u9fffA-Za-z0-9\u3040-\u30ff\uac00-\ud7af]/
-  const sentences = text.match(/[^。！？!?；;]+[。！？!?；;]?/g) || [text]
   const out: string[] = []
-  let buf = ''
-  const flush = () => { if (buf.trim() && speakable.test(buf)) { out.push(buf.trim()); buf = '' } }
-  for (const s of sentences) {
-    if (buf.length + s.length <= TTS_CHUNK_MAX) { buf += s; continue }
-    flush()
-    if (s.length <= TTS_CHUNK_MAX) { buf = s; continue }
-    // 单句超长：按更细的逗号切开，仍超限则硬切。
-    const clauses = s.match(/[^，,、：:]+[，,、：:]?/g) || [s]
-    for (const c of clauses) {
-      if (buf.length + c.length > TTS_CHUNK_MAX) flush()
-      if (c.length > TTS_CHUNK_MAX) {
-        for (let i = 0; i < c.length; i += TTS_CHUNK_MAX) {
-          const part = c.slice(i, i + TTS_CHUNK_MAX)
-          if (speakable.test(part)) out.push(part.trim())
-        }
-      } else buf += c
+  const speakable = /[\u3400-\u9fffA-Za-z0-9\u3040-\u30ff\uac00-\ud7af]/
+  for (const sentence of text.match(/[^。！？!?；;]+[。！？!?；;]*/g) || []) {
+    let rest = sentence.trim()
+    while (rest.length > TTS_CHUNK_MAX) {
+      const head = rest.slice(0, TTS_CHUNK_MAX)
+      const split = head.search(/[，,、：:][^，,、：:]*$/)
+      // 尽可能在停顿处断开，硬切时保留完整的 UTF-16 字符。
+      const end = split > 0 ? split + 1 : head.length - (/[\uD800-\uDBFF]$/.test(head) ? 1 : 0)
+      const piece = rest.slice(0, end).trim()
+      if (speakable.test(piece)) out.push(piece)
+      rest = rest.slice(end).trim()
     }
+    if (speakable.test(rest)) out.push(rest)
   }
-  flush()
   return out
+}
+
+// 朗读时会去掉引号、折叠空格、补句号。用原文的 UTF-16 偏移定位，重复句从上一句末尾继续找。
+export function locateSpeechRanges(raw: string, pieces: {text: string}[]) {
+  const ignore = /[\s"“”‘’「」『』']/
+  const positions: number[] = []
+  let normalized = ''
+  for (let i = 0; i < raw.length; i++) {
+    if (ignore.test(raw[i])) continue
+    normalized += raw[i]
+    positions.push(i)
+  }
+  let cursor = 0
+  return pieces.map(({ text }, index) => {
+    let key = text.replace(/[\s"“”‘’「」『』']/g, '')
+    let start = normalized.indexOf(key, cursor)
+    if (start < 0 && index === pieces.length - 1 && key.endsWith('。')) {
+      key = key.slice(0, -1)
+      start = normalized.indexOf(key, cursor)
+    }
+    if (start < 0 || !key) return null
+    cursor = start + key.length
+    return { from: positions[start], to: positions[cursor - 1] + 1 }
+  })
 }
 
 // ===== 分角色朗读：参考番茄小说，按对话引导词识别说话人并锁定音色 =====

@@ -188,30 +188,63 @@ export function normalizeImportedSource(raw: unknown): BookSource | null {
   }
 }
 
-// 导入书源：同 id / 同域名覆盖，锁定源与内置源永不覆盖。
-export function importSources(raws: unknown[]): { added: number; updated: number; skipped: number } {
+type ImportAction = 'added' | 'updated' | 'skipped'
+export interface ImportRow { name: string; host: string; action: ImportAction; reason?: string }
+
+// 预览和写入使用相同的匹配与保护规则。只在用户确认后修改注册表。
+export function planSourceImport(raws: unknown[], current: BookSource[] = ALL_SOURCES) {
   const stat = { added: 0, updated: 0, skipped: 0 }
-  const builtinUrls = new Set(BUILTIN_SOURCES.map(s => s.bookSourceUrl))
+  const entries: ImportRow[] = []
+  const next = [...current]
+  const ids = new Map(next.map((s, i) => [s.id, i]))
+  const hosts = new Map(next.map((s, i) => [hostOf(s.bookSourceUrl), i]))
+  const seen = new Set<number>()
   for (const raw of raws) {
     const src = normalizeImportedSource(raw)
-    if (!src || src.builtin || builtinUrls.has(src.bookSourceUrl) || hostOf(src.bookSourceUrl) === hostOf(suduguu.bookSourceUrl)) {
-      stat.skipped++
-      continue
+    const name = src?.bookSourceName || '无效书源'
+    const host = src ? hostOf(src.bookSourceUrl) : ''
+    function record(action: ImportAction, reason?: string) {
+      stat[action]++
+      entries.push({ name, host, action, reason })
     }
-    const idx = ALL_SOURCES.findIndex(s => s.id === src.id || s.bookSourceUrl === src.bookSourceUrl || hostOf(s.bookSourceUrl) === hostOf(src.bookSourceUrl))
-    if (idx >= 0) {
-      if (ALL_SOURCES[idx].builtin || BUILTIN_SOURCES.some(b => b.id === ALL_SOURCES[idx].id)) {
-        stat.skipped++
-        continue
-      }
-      ALL_SOURCES[idx] = { ...ALL_SOURCES[idx], ...src, id: ALL_SOURCES[idx].id, builtin: false }
-      stat.updated++
+    if (!src) { record('skipped', '缺少网址'); continue }
+    try {
+      const url = new URL(src.bookSourceUrl)
+      if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw new Error()
+    } catch { record('skipped', '网址无效'); continue }
+
+    const byId = ids.get(src.id), byHost = hosts.get(host)
+    const idx = byId ?? byHost
+    if (BUILTIN_SOURCES.some(b => b.id === src.id || hostOf(b.bookSourceUrl) === host)) {
+      record('skipped', '内置书源')
+    } else if (byId !== undefined && byHost !== undefined && byId !== byHost) {
+      record('skipped', '标识与域名冲突')
+    } else if (idx !== undefined && seen.has(idx)) {
+      record('skipped', '重复书源')
+    } else if (idx !== undefined) {
+      const old = next[idx]
+      hosts.delete(hostOf(old.bookSourceUrl))
+      next[idx] = { ...old, ...src, id: old.id, builtin: false }
+      hosts.set(host, idx)
+      seen.add(idx)
+      record('updated')
     } else {
-      ALL_SOURCES.push(src)
-      stat.added++
+      ids.set(src.id, next.length)
+      hosts.set(host, next.length)
+      seen.add(next.length)
+      next.push(src)
+      record('added')
     }
   }
-  persistCustom()
+  return { stat, entries, next }
+}
+
+export function importSources(raws: unknown[]) {
+  const { stat, next } = planSourceImport(raws)
+  if (stat.added || stat.updated) {
+    saveCustomSources(next.filter(s => !s.builtin && !BUILTIN_SOURCES.some(b => b.id === s.id)))
+    ALL_SOURCES.splice(0, ALL_SOURCES.length, ...next)
+  }
   return stat
 }
 

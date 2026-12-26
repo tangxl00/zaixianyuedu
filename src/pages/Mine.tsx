@@ -1,13 +1,13 @@
 import { Icon } from '../components/Icon'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ALL_SOURCES } from '../booksource/registry'
 import { checkReadingCache, getEnabledSources, type ReadingCache } from '../api'
 import {
-  APP_VERSION, manualCheckUpdate, openGitHubDownload, openPlatformDownload,
-  pickPlatformAsset, preResolvePlatformUrl, useUpdateState, type ReleaseInfo
+  APP_VERSION, manualCheckUpdate, openPlatformDownload,
+  pickPlatformAsset, useUpdateState
 } from '../update'
-import { syncAppConfig, useAppConfig } from '../app-config'
+import { useAppConfig } from '../app-config'
 import { FEEDBACK_URL } from '../config'
 import { CACHE_LIMIT_MB } from '../content-idb'
 import {
@@ -15,7 +15,13 @@ import {
   loadSettings, saveSettings, type ReadRecord
 } from '../store'
 
+function subscribeSources(listener: () => void) {
+  window.addEventListener('zyyue-sources', listener)
+  return () => window.removeEventListener('zyyue-sources', listener)
+}
+
 export default function Mine() {
+  const enabledSources = useSyncExternalStore(subscribeSources, getEnabledSources)
   const [appearance,setAppearance]=useState(loadSettings)
   useEffect(()=>{
     const refresh=()=>{const s=loadSettings();setAppearance(s);setNight(s.globalNight)}
@@ -30,7 +36,7 @@ export default function Mine() {
   const [cacheBytes, setCacheBytes] = useState<number | null>(null)
   const [clearing, setClearing] = useState(false)
   const [checking, setChecking] = useState(false)
-  const [updateInfo, setUpdateInfo] = useState<{ hasUpdate: boolean; release: ReleaseInfo } | null>(null)
+  const [showCurrent, setShowCurrent] = useState(false)
   const [updateMsg, setUpdateMsg] = useState('')
   const [dismissedVersion, setDismissedVersion] = useState('')
   const [feedbackOpen, setFeedbackOpen] = useState(location.hash.includes('feedback=source'))
@@ -38,7 +44,9 @@ export default function Mine() {
   const [feedbackKind, setFeedbackKind] = useState('建议')
   const [feedbackSending, setFeedbackSending] = useState(false)
   const [feedbackMsg, setFeedbackMsg] = useState('')
-  const autoUpdate = useUpdateState()
+  const update = useUpdateState()
+  const showUpdate = update?.hasUpdate ? update.release.version !== dismissedVersion : showCurrent
+  const updateInfo = showUpdate ? update : null
   const appConfig = useAppConfig()
   const nav = useNavigate()
 
@@ -58,32 +66,17 @@ export default function Mine() {
     const timer = window.setTimeout(() => setCacheMsg(''), 2600)
     return () => window.clearTimeout(timer)
   }, [cacheMsg])
-  // 启动自动检测的结果直接展开更新面板；用户手动关闭后再检测到同一版本不重复弹出。
-  useEffect(() => {
-    if (autoUpdate?.hasUpdate && autoUpdate.release.version !== dismissedVersion) {
-      setUpdateInfo(autoUpdate)
-    }
-  }, [autoUpdate, dismissedVersion])
-
-  // 有更新时预解析下载地址（中转可用走中转，否则回退 GitHub 直链），
-  // 保证点击「立即更新」时能同步 window.open，不被 WebView 弹窗拦截。
-  useEffect(() => {
-    if (updateInfo?.hasUpdate) void preResolvePlatformUrl(updateInfo.release)
-  }, [updateInfo])
 
   async function onCheckUpdate() {
     if (checking) return
     setChecking(true)
     setUpdateMsg('')
-    setDismissedVersion('')
+    setShowCurrent(false)
     try {
-      // 手动检查必须把失败原因显示出来；云端配置刷新与之解耦，任何一方失败都不影响另一方。
-      // 成功时由下方更新面板展示结果（新版本详情或「已是最新」），不再重复写 updateMsg。
       const result = await manualCheckUpdate()
-      setUpdateInfo(result)
-      void syncAppConfig(true).catch(() => {})
+      setDismissedVersion('')
+      setShowCurrent(!result.hasUpdate)
     } catch (e) {
-      setUpdateInfo(previous => previous?.hasUpdate ? previous : null)
       setUpdateMsg('检查更新失败：' + (e instanceof Error ? e.message : String(e)))
     } finally {
       setChecking(false)
@@ -93,13 +86,7 @@ export default function Mine() {
   function doUpdate() {
     if (!updateInfo) return
     const ok = openPlatformDownload(updateInfo.release)
-    setUpdateMsg(ok ? '已打开当前系统安装包下载链接' : '当前系统暂无可用安装包')
-  }
-
-  function doGitHubDownload() {
-    if (!updateInfo) return
-    const ok = openGitHubDownload(updateInfo.release)
-    setUpdateMsg(ok ? '已打开 GitHub 备用直链' : '当前版本未提供 GitHub 备用直链')
+    setUpdateMsg(ok ? '已打开 GitHub 安装包下载链接' : '当前系统暂无可用安装包')
   }
 
   async function sendFeedback() {
@@ -213,7 +200,7 @@ export default function Mine() {
           </div>
         </div>
         <button className="mine-row" onClick={() => nav('/sources')}>
-          <span className="row-ico"><Icon name="shelf"/></span><span>书源管理</span><span className="row-count">{getEnabledSources().length}/{ALL_SOURCES.length} 启用</span><span className="row-arrow"><Icon name="right"/></span>
+          <span className="row-ico"><Icon name="shelf"/></span><span>书源管理</span><span className="row-count">{enabledSources.length}/{ALL_SOURCES.length} 启用</span><span className="row-arrow"><Icon name="right"/></span>
         </button>
         <button type="button" className="mine-row cache-row" onClick={doClear} disabled={clearing}>
           <span className="row-ico"><Icon name="delete"/></span>
@@ -261,7 +248,7 @@ export default function Mine() {
           <span className="row-ico update-ico"><Icon name="download"/></span>
           <span className="update-labels">
             <span className="update-primary">{checking ? '正在检查…' : '检查更新'}</span>
-            <span className="update-secondary">当前 v{APP_VERSION} · 中转加速，GitHub 归档</span>
+            <span className="update-secondary">当前 v{APP_VERSION} · 从 GitHub 下载</span>
           </span>
           {updateInfo?.hasUpdate && <span className="update-badge">有更新</span>}
           <span className="row-arrow"><Icon name="right"/></span>
@@ -281,8 +268,8 @@ export default function Mine() {
                   <button className="update-btn" onClick={doUpdate}>
                     立即更新 · {pickPlatformAsset(updateInfo.release)?.name || '当前系统安装包'}
                   </button>
-                  <button className="update-btn ghost" onClick={doGitHubDownload}>GitHub 备用直链</button>
-                  <button className="update-btn ghost" onClick={() => { setDismissedVersion(updateInfo.release.version); setUpdateInfo(null) }}>暂不更新</button>
+                  <button className="update-btn ghost" onClick={() => window.open(updateInfo.release.url, '_blank', 'noopener,noreferrer')}>查看 GitHub 发布页</button>
+                  <button className="update-btn ghost" onClick={() => setDismissedVersion(updateInfo.release.version)}>暂不更新</button>
                 </div>
               </>
             ) : (

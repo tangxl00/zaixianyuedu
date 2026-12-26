@@ -1,3 +1,4 @@
+import BackButton from '../components/BackButton'
 import { useState,useRef,useEffect } from 'react'
 import { useLocation,useNavigate } from 'react-router-dom'
 import { parseLocalChapters } from '../chapters'
@@ -116,7 +117,7 @@ export default function Library() {
     setMsg('请确认文件已保存到设备')
   }
   return <section className="page">
-    <div className="mobile-head"><div/><div className="head-title">离线与备份</div><div/></div>
+    <div className="mobile-head"><div className="head-left"><BackButton /></div><div className="head-title">离线与备份</div><div/></div>
     {msg && <div className="storage-card" role="status">{msg}</div>}
     <div className="storage-card">
       <h3>搜索本地与离线正文</h3>

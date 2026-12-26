@@ -1,3 +1,4 @@
+import BackButton from '../components/BackButton'
 import { Icon } from '../components/Icon'
 import {exportFile} from '../backup'
 import {quote} from '../reader/Quote'
@@ -49,7 +50,7 @@ export default function Notes() {
   return (
     <section className="page notes-page">
       <div className="mobile-head">
-        <div className="head-left" />
+        <div className="head-left"><BackButton /></div>
         <div className="head-title">笔记与书签</div>
         <div className="head-right">
           {notes.length > 0 && <button className="link" onClick={() => {

@@ -106,7 +106,6 @@ export interface Settings {
   customFont:string
   scriptMode:'normal'|'simple'|'traditional'
   replaceRules:string
-  dictionary:string
   dragThreshold:number
   flipMs:number
   tapZones:string[]
@@ -117,7 +116,6 @@ export interface Settings {
   showChapter:boolean
   showNav:boolean
   spread:boolean
-  speakParagraph:boolean
 }
 
 export const defaultSettings: Settings = {
@@ -148,9 +146,9 @@ export const defaultSettings: Settings = {
   volumeKeyFlip: false,
   syncCode: '',nightMode:'manual',nightTheme:'night',
   dailyGoal:30,txtTitle:'',padRight:-1,titleGap:18,color:'',paper:'',customFont:'',
-  scriptMode:'normal',replaceRules:'',dictionary:'',dragThreshold:42,flipMs:280,
+  scriptMode:'normal',replaceRules:'',dragThreshold:42,flipMs:280,
   tapZones:Array(3).fill(['prev','menu','next']).flat(),protectTap:false,
-  showClock:false,showPower:false,showPercent:true,showChapter:true,showNav:true,spread:true,speakParagraph:false
+  showClock:false,showPower:false,showPercent:true,showChapter:true,showNav:true,spread:true
 }
 
 export interface ReadRecord {
@@ -385,7 +383,6 @@ const DISCOVER_SEARCH_KEY = 'zyyue.discoverSearch.v1'
 export interface DiscoverSearchSnapshot {
   query: string
   results: import('./api').SearchBook[]
-  filter: string
   sourceId: string
   at: number
 }

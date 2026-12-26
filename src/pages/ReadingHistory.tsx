@@ -1,3 +1,4 @@
+import BackButton from '../components/BackButton'
 import { Icon } from '../components/Icon'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -23,7 +24,7 @@ export default function ReadingHistory() {
   return (
     <section className="page history-page">
       <div className="mobile-head">
-        <div className="head-left" />
+        <div className="head-left"><BackButton /></div>
         <div className="head-title">阅读记录</div>
         <div className="head-right">
           {records.length > 0 && <button className="link" onClick={clear}>清空</button>}

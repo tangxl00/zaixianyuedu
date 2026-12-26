@@ -1,15 +1,13 @@
 import { useSyncExternalStore } from 'react'
 import { Capacitor, registerPlugin } from '@capacitor/core'
-import { RELAY_BASE, RELAY_CODE } from './config'
 
-export const APP_VERSION = '2.2.1'
+export const APP_VERSION = '2.2.2'
 export const RELEASES_URL = 'https://github.com/tangxl00/zaixianyuedu/releases'
 
 export interface UpdateAsset {
   name: string
   size: number
   contentType: string
-  path: string
   downloadUrl: string
 }
 
@@ -34,17 +32,9 @@ interface UpdaterPluginType {
 
 const Updater = registerPlugin<UpdaterPluginType>('Updater')
 
-// GitHub Release API 直连兜底：中转元数据可能滞后（部署受阻 / 缓存未刷新），
-// 只看中转会漏报新版本，因此中转不可用或版本不高于本地时再查一次 GitHub。
+// 版本和安装包只使用本项目的 GitHub 正式发布。
 const GITHUB_LATEST_API = 'https://api.github.com/repos/tangxl00/zaixianyuedu/releases/latest'
-const CHECK_TIMEOUT_MS = 8000
 const GITHUB_TIMEOUT_MS = 12000
-const ASSET_PROBE_TIMEOUT_MS = 6000
-
-function relayUrl(path: string): string {
-  const separator = path.includes('?') ? '&' : '?'
-  return RELAY_BASE + path + separator + 'sharecode=' + encodeURIComponent(RELAY_CODE)
-}
 
 async function fetchJson(url: string, timeoutMs: number): Promise<any> {
   const controller = new AbortController()
@@ -62,38 +52,26 @@ async function fetchJson(url: string, timeoutMs: number): Promise<any> {
   }
 }
 
-// 中转 /api/update 已是 ReleaseInfo 形状，仅做字段校验与补齐。
-function normalizeRelayRelease(raw: any): ReleaseInfo {
-  if (!raw || !raw.version) throw new Error('更新信息格式错误')
-  return {
-    version: String(raw.version),
-    name: String(raw.name || ''),
-    body: String(raw.body || ''),
-    url: String(raw.url || RELEASES_URL),
-    publishedAt: String(raw.publishedAt || ''),
-    assets: Array.isArray(raw.assets) ? raw.assets : []
-  }
-}
-
-// GitHub Release API → ReleaseInfo。path 仍填中转资产路径，下载时先探中转、失败回退直链。
 function normalizeGitHubRelease(raw: any): ReleaseInfo {
-  const tag = String(raw && raw.tag_name ? raw.tag_name : '').replace(/^v/i, '')
-  if (!tag) throw new Error('GitHub 未返回版本号')
-  const assets: UpdateAsset[] = (Array.isArray(raw.assets) ? raw.assets : []).map((a: any) => {
-    const name = String(a.name || '')
-    return {
-      name,
-      size: Number(a.size) || 0,
-      contentType: String(a.content_type || 'application/octet-stream'),
-      path: '/api/asset?name=' + encodeURIComponent(name),
-      downloadUrl: String(a.browser_download_url || '')
-    }
-  })
+  const tag = String(raw?.tag_name || '')
+  if (raw?.draft || raw?.prerelease || !/^v\d+\.\d+\.\d+$/.test(tag)) {
+    throw new Error('未找到 GitHub 正式版')
+  }
+  const files: any[] = Array.isArray(raw.assets) ? raw.assets : []
+  const assets: UpdateAsset[] = []
+  for (const ext of ['apk', 'ipa']) {
+    const name = 'zaixianyuedu-' + tag + '.' + ext
+    const downloadUrl = RELEASES_URL + '/download/' + tag + '/' + name
+    const file = files.find(a => a?.name === name && a.state === 'uploaded' &&
+      a.browser_download_url === downloadUrl && Number.isSafeInteger(a.size) && a.size > 0)
+    if (file) assets.push({ name, size: file.size, downloadUrl,
+      contentType: String(file.content_type || 'application/octet-stream') })
+  }
   return {
-    version: tag,
-    name: String(raw.name || ''),
+    version: tag.slice(1),
+    name: String(raw.name || tag),
     body: String(raw.body || ''),
-    url: String(raw.html_url || RELEASES_URL),
+    url: RELEASES_URL + '/tag/' + tag,
     publishedAt: String(raw.published_at || ''),
     assets
   }
@@ -110,16 +88,7 @@ export function compareVersion(a: string, b: string): number {
   return 0
 }
 
-// 中转可直接给出可升级的版本。若其结果没有更新，必须查到 GitHub 最新发布才能确认。
 export async function checkUpdate(): Promise<UpdateCheckResult> {
-  let relay: ReleaseInfo | null = null
-  try {
-    relay = normalizeRelayRelease(await fetchJson(relayUrl('/api/update'), CHECK_TIMEOUT_MS))
-  } catch { /* 中转不可用时直连 GitHub */ }
-  if (relay && compareVersion(relay.version, APP_VERSION) > 0) {
-    return { hasUpdate: true, release: relay }
-  }
-
   let release: ReleaseInfo
   try {
     release = normalizeGitHubRelease(await fetchJson(GITHUB_LATEST_API, GITHUB_TIMEOUT_MS))
@@ -128,6 +97,7 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
   }
   const diff = compareVersion(release.version, APP_VERSION)
   if (diff < 0) throw new Error('版本信息尚未同步，请稍后重试')
+  if (diff > 0 && !pickPlatformAsset(release)) throw new Error('当前系统安装包尚未发布，请稍后重试')
   return { hasUpdate: diff > 0, release }
 }
 
@@ -135,7 +105,7 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
 const UPDATE_EVENT = 'zyyue-update-state'
 const AUTO_CHECK_INTERVAL = 60_000
 let cachedUpdate: UpdateCheckResult | null = null
-let checkingPromise: Promise<UpdateCheckResult | null> | null = null
+let checkingPromise: Promise<UpdateCheckResult> | null = null
 let lastAutoCheckAt = 0
 
 export function getCachedUpdate(): UpdateCheckResult | null {
@@ -151,96 +121,45 @@ export function useUpdateState(): UpdateCheckResult | null {
   return useSyncExternalStore(subscribeUpdate, getCachedUpdate, getCachedUpdate)
 }
 
-function publishUpdate(result: UpdateCheckResult): void {
+function publishUpdate(result: UpdateCheckResult | null): void {
   cachedUpdate = result
   window.dispatchEvent(new Event(UPDATE_EVENT))
 }
 
-// force=true 用于「我的」页手动检查；自动检查失败时静默保留上一次结果。
-export async function autoCheckUpdate(force = false): Promise<UpdateCheckResult | null> {
-  const now = Date.now()
-  if (!force && checkingPromise) return checkingPromise
-  if (!force && now - lastAutoCheckAt < AUTO_CHECK_INTERVAL) return cachedUpdate
-  lastAutoCheckAt = now
-  const task = checkUpdate()
-    .then((result) => { publishUpdate(result); return result })
-    .catch(() => null)
-    .finally(() => { checkingPromise = null })
-  checkingPromise = task
-  return task
-}
-
-// 手动检查：失败原因直接抛出给界面展示，不再静默吞掉（此前「点击检查更新没反应」的根因之一）。
-export async function manualCheckUpdate(): Promise<UpdateCheckResult> {
-  const result = await checkUpdate()
-  publishUpdate(result)
-  lastAutoCheckAt = Date.now()
-  return result
-}
-
-// 探测 URL 是否真正可下载：中转资产缺失/网关 502 时返回 false，交给 GitHub 直链兜底。
-async function probeUrl(url: string, timeoutMs: number): Promise<boolean> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    const resp = await fetch(url, { method: 'HEAD', signal: controller.signal, cache: 'no-store' })
-    return resp.ok
-  } catch {
-    return false
-  } finally {
-    clearTimeout(timer)
+// 启动检查与手动检查同时发生时，只请求一次 GitHub。
+function requestUpdate(): Promise<UpdateCheckResult> {
+  if (!checkingPromise) {
+    lastAutoCheckAt = Date.now()
+    checkingPromise = checkUpdate()
+      .then(result => { publishUpdate(result); return result })
+      .finally(() => { checkingPromise = null })
   }
+  return checkingPromise
 }
 
-// 解析资产真实下载地址：中转镜像可用则走中转（国内快、支持 Range），否则回退 GitHub 直链。
-export async function resolveAssetUrl(asset: UpdateAsset): Promise<string> {
-  const relay = relayUrl(asset.path)
-  if (await probeUrl(relay, ASSET_PROBE_TIMEOUT_MS)) return relay
-  if (asset.downloadUrl) return asset.downloadUrl
-  return relay
+export async function autoCheckUpdate(force = false): Promise<UpdateCheckResult | null> {
+  if (!force && !checkingPromise && Date.now() - lastAutoCheckAt < AUTO_CHECK_INTERVAL) return cachedUpdate
+  return requestUpdate().catch(() => null)
 }
 
-// 预先解析当前平台资产地址并缓存：点击「立即更新」时同步取用，
-// 避免 window.open 在异步等待后被 WebView 弹窗拦截。
-let resolvedPlatformUrl: { key: string; url: string } | null = null
-
-function platformAssetKey(release: ReleaseInfo): string {
-  const asset = pickPlatformAsset(release)
-  return asset ? release.version + '|' + asset.name : ''
-}
-
-export async function preResolvePlatformUrl(release: ReleaseInfo): Promise<string | null> {
-  const asset = pickPlatformAsset(release)
-  if (!asset) return null
-  const url = await resolveAssetUrl(asset)
-  resolvedPlatformUrl = { key: platformAssetKey(release), url }
-  return url
-}
-
-export function getResolvedPlatformUrl(release: ReleaseInfo): string | null {
-  const key = platformAssetKey(release)
-  if (!key || !resolvedPlatformUrl || resolvedPlatformUrl.key !== key) return null
-  return resolvedPlatformUrl.url
+// 手动检查失败后撤下旧下载入口，避免继续指向已撤回或缺少安装包的版本。
+export async function manualCheckUpdate(): Promise<UpdateCheckResult> {
+  try {
+    return await requestUpdate()
+  } catch (error) {
+    publishUpdate(null)
+    throw error
+  }
 }
 
 export async function downloadAndInstall(asset: UpdateAsset): Promise<'installed' | 'external'> {
   if (Capacitor.getPlatform() === 'android') {
-    const url = await resolveAssetUrl(asset)
-    const result = await Updater.download({ url, fileName: asset.name })
+    const result = await Updater.download({ url: asset.downloadUrl, fileName: asset.name })
     await Updater.install({ path: result.path })
     return 'installed'
   }
-  // 非安卓端优先走中转镜像，GitHub 直链仅作备用（跨境访问慢且易超时）。
-  window.open(await resolveAssetUrl(asset), '_blank')
+  window.open(asset.downloadUrl, '_blank', 'noopener,noreferrer')
   return 'external'
-}
-
-// GitHub 备用直链：中转不可用时由用户主动选择，不作为默认下载路径。
-export function openGitHubDownload(release: ReleaseInfo): boolean {
-  const asset = pickPlatformAsset(release)
-  if (!asset?.downloadUrl) return false
-  window.open(asset.downloadUrl, '_blank')
-  return true
 }
 
 // 自动识别当前平台，返回对应的安装包资产（Android=apk，iOS=ipa）。
@@ -250,13 +169,11 @@ export function pickPlatformAsset(release: ReleaseInfo): UpdateAsset | undefined
   return release.assets.find(a => a.name.toLowerCase().endsWith(ext))
 }
 
-// 直接打开当前平台安装包：优先用预解析好的地址（中转可用走中转，否则 GitHub 直链），
-// 未预解析时回退中转路径。返回是否成功打开。
+// 在点击事件中同步打开下载，避免被 WebView 视作异步弹窗。
 export function openPlatformDownload(release: ReleaseInfo): boolean {
   const asset = pickPlatformAsset(release)
   if (!asset) return false
-  const url = getResolvedPlatformUrl(release) || relayUrl(asset.path)
-  window.open(url, '_blank')
+  window.open(asset.downloadUrl, '_blank', 'noopener,noreferrer')
   return true
 }
 

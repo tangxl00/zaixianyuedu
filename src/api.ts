@@ -725,7 +725,23 @@ async function loadToc(url: string, sourceId?: string): Promise<{ chapters: Chap
   if (disk && disk.chapters.length > 0) { tocCache.set(full, disk); return disk }
   if (disk) dropDisk('toc', full)
   const html = await requestHtml(full, sourceCharset(source), source)
-  const r = parseToc(html, source, full)
+  let r = parseToc(html, source, full)
+  // 全本小说网等站点的详情页只给出目录链接。仅在规则明确且本页为空时跟随一次。
+  if (!r.chapters.length && source.ruleBookInfo?.tocUrl) {
+    const candidate = parseBookInfo(html, source, full).tocUrl
+    let toc: URL | undefined
+    try {
+      const detail = new URL(full)
+      const link = new URL(candidate, detail)
+      detail.hash = link.hash = ''
+      if (/^https?:$/.test(link.protocol) && link.origin === detail.origin &&
+          !link.username && !link.password && link.href !== detail.href) toc = link
+    } catch { /* 无效的目录链接，保留原页的空结果 */ }
+    if (toc) {
+      const page = await requestHtml(toc.href, sourceCharset(source), source)
+      r = parseToc(page, source, toc.href)
+    }
+  }
   const result = {
     chapters: r.chapters.map(c => applyTraditional(c as unknown as Chapter, !!source.traditional)) as Chapter[],
     nextUrl: r.nextUrl

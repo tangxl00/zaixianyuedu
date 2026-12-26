@@ -1,3 +1,4 @@
+import BackButton from '../components/BackButton'
 import { Icon } from '../components/Icon'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -66,7 +67,7 @@ export default function Stats() {
   return (
     <section className="page stats-page">
       <div className="mobile-head">
-        <div className="head-left" />
+        <div className="head-left"><BackButton /></div>
         <div className="head-title">阅读统计</div>
         <div className="head-right">
           {stats.totalSeconds > 0 && <button className="link" onClick={() => {

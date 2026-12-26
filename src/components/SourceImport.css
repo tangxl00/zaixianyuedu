@@ -1,0 +1,60 @@
+.source-import {
+  position:fixed; inset:0; width:100%; max-width:none; height:100%; max-height:none;
+  margin:0; padding:0; border:0; background:rgba(10,25,19,.43); color:var(--text);
+  z-index:98; overflow:hidden;
+}
+.source-import[open] { display:flex; align-items:flex-end; justify-content:center }
+.source-import::backdrop { background:transparent }
+.si-sheet {
+  width:100%; max-width:540px; max-height:90vh; max-height:90dvh; overflow:auto;
+  overscroll-behavior:contain; padding:12px 20px calc(22px + var(--safe-bottom));
+  background:var(--surface); border-radius:24px 24px 0 0;
+}
+.si-heading,.si-label,.si-choice { display:flex; align-items:center }
+.si-heading,.si-label { justify-content:space-between }
+.si-heading h2 { margin:0; font-size:20px; font-weight:650 }
+.si-heading .si-close,.si-label button,.si-choice { border:0; background:transparent; color:inherit; padding:0 }
+.si-heading .si-close { display:grid; place-items:center; width:44px; height:44px; margin-right:-9px; color:var(--muted) }
+.si-close svg { width:20px; height:20px }
+.si-label { font-size:14px; font-weight:600; min-height:44px }
+.si-label button { color:var(--accent); display:flex; align-items:center; gap:5px; font-weight:500; font-size:13px; min-height:44px }
+.si-sheet input:not([type=file]),.si-sheet textarea { width:100%; padding:13px 12px; border-radius:12px; font:inherit;
+  border:1px solid var(--line); color:var(--text); background:var(--bg); font-size:16px; line-height:1.5 }
+.si-sheet input::placeholder,.si-sheet textarea::placeholder { font-size:14px; color:var(--muted) }
+.si-sheet input:focus,.si-sheet textarea:focus { outline:2px solid var(--accent); outline-offset:1px }
+.si-sheet textarea { resize:vertical; max-height:30vh }
+.si-tip { font-size:12px; color:var(--muted); line-height:1.65; margin:10px 0 20px }
+.si-sheet .btn { width:100%; min-height:48px; font-size:15px; font-weight:600 }
+.si-sheet .btn.primary { color:white; background:#226454; border:0 }
+.si-file { display:flex; align-items:center; justify-content:center; gap:10px; padding:16px; margin-top:18px; width:100%; min-height:88px; border-radius:14px; background:var(--bg); color:var(--accent); border:1px dashed var(--accent); font-size:15px; overflow-wrap:anywhere }
+.si-error { font-size:13px; color:#b33527; line-height:1.5; margin:0 0 14px }
+.app-night .si-error { color:#ffa89e }
+.si-review { list-style:none; background:var(--bg); border-radius:14px; margin:16px 0 0; padding:18px 0; display:flex }
+.si-review li { display:grid; gap:5px; text-align:center; flex:1; font-size:13px; color:var(--muted) }
+.si-review li+li { border-left:1px solid var(--line) }
+.si-review b { font-size:22px; color:var(--text); font-variant-numeric:tabular-nums }
+.si-review li:first-child b { color:var(--accent) }
+.si-names { max-height:23vh; overflow:auto; margin:8px 0 12px; padding:0; list-style:none }
+.si-names li { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); font-size:14px }
+.si-names li > span { overflow-wrap:anywhere }
+.si-names small { display:block; color:var(--muted); margin-top:2px }
+.si-names em { color:var(--accent); flex:none; font-style:normal; font-size:12px }
+.si-actions { display:flex; gap:10px }
+.si-actions .btn:first-child { width:36%; flex:none }
+.si-choice { width:100%; text-align:left; padding:16px 0; gap:14px; border-bottom:1px solid var(--line) }
+.si-choice>span:first-child { width:44px; height:44px; display:grid; place-items:center; color:var(--accent); border-radius:14px; background:var(--tint) }
+.si-choice>span:nth-child(2) { font-size:16px; font-weight:600; flex:1 }
+.si-choice>span small { display:block; font-size:12px; font-weight:400; color:var(--muted); margin-top:4px }
+.si-choice>svg { width:16px; color:var(--muted) }
+.si-choice:nth-last-child(2) { border:0 }
+.si-sheet>.btn.ghost { margin-top:10px }
+.si-label svg { width:17px; height:17px }
+.si-heading .si-close { flex:none; width:60px; justify-items:end; padding-right:10px; margin-right:-10px }
+.si-sheet form { margin:0 }
+.si-heading h2 { line-height:1.4 }
+.si-sheet .btn { padding-inline:6px }
+@media (max-width:360px) {
+  .si-sheet { padding-inline:14px }
+  .si-heading h2 { font-size:18px }
+  .si-names em { max-width:45%; text-align:right }
+}

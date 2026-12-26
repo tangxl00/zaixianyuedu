@@ -8,51 +8,54 @@ interface Props {
   book: SearchBook
   onOpen: (book: SearchBook) => void
   sources?: SearchBook[]
-  onBlock?: (key: string) => void
 }
 
-export default function DiscoverBook({ book, onOpen, sources, onBlock }: Props) {
+export default function DiscoverBook({ book, onOpen, sources }: Props) {
   const [showOptions, setShowOptions] = useState(false)
   const state = status(book)
   const author = book.author || '佚名'
-  const source = sources && sources.length > 1 ? sources.length + ' 个书源' : book.sourceName
+  const source = sources && sources.length > 1 ? sources.length + ' 个书源' : book.sourceName || book.sourceId
 
   return (
     <div className="book-cell discover-cell">
       <button className="book-open" onClick={() => onOpen(book)}>
         <span className="book-cover">
           <span aria-hidden="true"><CoverImage name={book.name} url={book.coverUrl} /></span>
-          {state !== '状态未知' && <span className="discover-status">{state}</span>}
+          {!sources && state !== '状态未知' && <span className="discover-status">{state}</span>}
         </span>
         <span className="book-info">
           <strong>{book.name}</strong>
-          <small>{author}</small>
+          <small>{sources
+            ? [author, book.kind, book.wordCount, state !== '状态未知' && state].filter(Boolean).join(' · ')
+            : author}</small>
+          {sources && book.lastChapter && <span className="result-chapter">{book.lastChapter}</span>}
         </span>
       </button>
-      {sources && onBlock && (
+      {sources && (
         <>
           <button className="discover-options" aria-haspopup="dialog"
-            aria-label={book.name + '，' + source + '，选择来源或屏蔽'} onClick={() => setShowOptions(true)}>
+            aria-label={book.name + '，' + source + '，选择书源'} onClick={() => setShowOptions(true)}>
             <span>{source}</span><Icon name="more" />
           </button>
           {showOptions && <SourceOptions book={book} sources={sources} onOpen={onOpen}
-            onBlock={onBlock} onClose={() => setShowOptions(false)} />}
+            onClose={() => setShowOptions(false)} />}
         </>
       )}
     </div>
   )
 }
 
-function SourceOptions({ book, sources, onOpen, onBlock, onClose }: Required<Props> & { onClose: () => void }) {
+function SourceOptions({ book, sources, onOpen, onClose }: Required<Props> & { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const el = dialog.current!
     if (el.showModal) el.showModal()
     else el.setAttribute('open', '')
+    return () => el.close?.()
   }, [])
 
   return (
-    <dialog ref={dialog} className="discover-sheet" aria-label={book.name + '的书源与屏蔽选项'}
+    <dialog ref={dialog} className="discover-sheet" aria-label={book.name + '的可选书源'}
       onCancel={onClose} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
       <div className="bottom-sheet">
         <div className="sheet-title">{book.name}</div>
@@ -62,9 +65,6 @@ function SourceOptions({ book, sources, onOpen, onBlock, onClose }: Required<Pro
         {sources.map(row => <button key={row.sourceId + row.bookUrl} className="sort-option" onClick={() => onOpen(row)}>
           {row.sourceName || row.sourceId}<Icon name="right" />
         </button>)}
-        <h3>不感兴趣</h3>
-        <button className="sort-option" onClick={() => onBlock('书名 ' + book.name)}>屏蔽此书</button>
-        {book.author && <button className="sort-option" onClick={() => onBlock('作者 ' + book.author)}>屏蔽作者</button>}
         <button className="btn sheet-done" onClick={onClose}>取消</button>
       </div>
     </dialog>

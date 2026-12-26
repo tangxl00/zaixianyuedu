@@ -1,20 +1,19 @@
-import { useEffect, useRef, useState, type ChangeEvent, type TouchEvent } from 'react'
+import BackButton from '../components/BackButton'
+import { useEffect, useRef, useState, type TouchEvent } from 'react'
 import {
-  ALL_SOURCES, importSources, removeSource, updateSource,
+  ALL_SOURCES, removeSource, updateSource,
   type BookSource
 } from '../booksource/registry'
 import {limited as schedule} from '../health'
-import { inspectSource,clearSourceCache, probeSource, type SourceProbe } from '../api'
+import SourceImport from '../components/SourceImport'
+import { clearSourceCache, probeSource, type SourceProbe } from '../api'
 import { loadSourceEnabled, saveSourceEnabled } from '../store'
 import {
-  SOURCE_PACK_URL, getCloudSyncState, syncCloudSources, markSourceEdited, markSourceRemoved,
+  getCloudSyncState, syncCloudSources, markSourceEdited, markSourceRemoved,
   type CloudSyncState
 } from '../booksource/cloud-sync'
 
-const PACK_URL = SOURCE_PACK_URL
 const RULE_KEYS = ['ruleSearch', 'ruleExplore', 'ruleBookInfo', 'ruleToc', 'ruleContent'] as const
-
-type Modal = 'import' | null
 
 type TestSummary = {
   total: number
@@ -39,66 +38,43 @@ function latencyClass(p?: SourceProbe): string {
   return p.state === 'down' ? 'bad' : p.state === 'ok' ? '' : 'warn'
 }
 
-function toArray(raw: unknown): unknown[] {
-  if (Array.isArray(raw)) return raw
-  if (raw && typeof raw === 'object') {
-    const o = raw as Record<string, unknown>
-    if (Array.isArray(o.bookSources)) return o.bookSources
-    if (Array.isArray(o.sources)) return o.sources
-    return [raw]
-  }
-  return []
-}
-
 export default function SourceManage() {
   const [sources, setSources] = useState<BookSource[]>(() => [...ALL_SOURCES])
   const [sourceState, setSourceState] = useState<Record<string, boolean>>(() => loadSourceEnabled())
-  const [quality,setQuality]=useState<Record<string,Awaited<ReturnType<typeof inspectSource>>>>({})
-  async function fullTest(){
-    const key=prompt('输入用于检测的书名，依次验证搜索、详情、目录与首章','西游记')?.trim()
-    if(!key)return
-    setTesting(true)
-    const checks:typeof quality={}
-    const list=sources.filter(isOn)
-    for(const [i,s] of list.entries()){
-      setTestProgress({done:i,total:list.length})
-      checks[s.id]=await inspectSource(s,key)
-      setQuality({...checks})
-    }
-    setTesting(false)
-  }
   const [latency, setLatency] = useState<Record<string, SourceProbe>>({})
   const [testing, setTesting] = useState(false)
   const [testProgress, setTestProgress] = useState({ done: 0, total: 0 })
   const [testSummary, setTestSummary] = useState<TestSummary | null>(null)
-  const [modal, setModal] = useState<Modal>(null)
-  const [importUrl, setImportUrl] = useState(PACK_URL)
-  const [importText, setImportText] = useState('')
+  const [importing, setImporting] = useState(false)
   const [msg, setMsg] = useState('')
-  const [busy, setBusy] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [cloudState, setCloudState] = useState<CloudSyncState>(() => getCloudSyncState())
   const [openId, setOpenId] = useState<string | null>(null)
   const [editId, setEditId] = useState<string | null>(null)
   const [editForm, setEditForm] = useState({ name: '', url: '', searchUrl: '', group: '', rules: '' })
   const [deleteId, setDeleteId] = useState<string | null>(null)
-  const fileRef = useRef<HTMLInputElement>(null)
   const touchX = useRef<number | null>(null)
 
-  useEffect(() => { setSources([...ALL_SOURCES]) }, [])
+  useEffect(() => {
+    // 首次启动时，书源请求可能在进入管理页之后才完成。
+    const readSources = () => {
+      setSources([...ALL_SOURCES])
+      setCloudState(getCloudSyncState())
+    }
+    window.addEventListener('zyyue-sources', readSources)
+    readSources()
+    return () => window.removeEventListener('zyyue-sources', readSources)
+  }, [])
 
   function refresh() {
     clearSourceCache()
-    setSources([...ALL_SOURCES])
-    setCloudState(getCloudSyncState())
     window.dispatchEvent(new Event('zyyue-sources'))
   }
 
   async function syncFromCloud(force = false) {
     setSyncing(true)
     setMsg('')
-    const result = await syncCloudSources(force)
-    refresh()
+    const result = await syncCloudSources(force ? 'restore' : 'manual')
     setMsg(result.message)
     setSyncing(false)
   }
@@ -115,8 +91,7 @@ export default function SourceManage() {
     const next = { ...sourceState, [s.id]: !isOn(s) }
     setSourceState(next)
     saveSourceEnabled(next)
-    clearSourceCache()
-    window.dispatchEvent(new Event('zyyue-sources'))
+    refresh()
   }
 
   async function testSources() {
@@ -161,59 +136,13 @@ export default function SourceManage() {
     if (!testSummary) return
     let removed = 0
     for (const id of testSummary.deletableIds) {
-      if (removeSource(id)) removed++
+      if (removeSource(id)) { markSourceRemoved(id); removed++ }
     }
     const ids = new Set(testSummary.deletableIds)
     setLatency(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.has(id))))
     setTestSummary(null)
     refresh()
     setMsg(`已删除 ${removed} 个不可用书源，内置锁定源保留`)
-  }
-
-  function applyImport(raw: unknown, label: string) {
-    const list = toArray(raw)
-    if (!list.length) { setMsg(`${label}：没有找到书源数据`); return }
-    const stat = importSources(list)
-    refresh()
-    setMsg(`${label}：新增 ${stat.added}，更新 ${stat.updated}，跳过 ${stat.skipped}`)
-    setModal(null)
-    setImportText('')
-  }
-
-  async function importFromUrl() {
-    setBusy(true)
-    setMsg('')
-    try {
-      const url = importUrl.trim() || PACK_URL
-      const resp = await fetch(url, { cache: 'no-store' })
-      if (!resp.ok) throw new Error('HTTP ' + resp.status)
-      const text = await resp.text()
-      let json: unknown
-      try { json = JSON.parse(text) } catch { throw new Error('链接内容不是 JSON') }
-      applyImport(json, '链接导入')
-    } catch (e) {
-      setMsg('导入失败：' + String((e as Error).message || e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  function importFromFile(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      try { applyImport(JSON.parse(String(reader.result || '')), '文件导入') }
-      catch (err) { setMsg('文件解析失败：' + String((err as Error).message || err)) }
-    }
-    reader.onerror = () => setMsg('文件读取失败')
-    reader.readAsText(file, 'utf-8')
-    e.target.value = ''
-  }
-
-  function importFromText() {
-    try { applyImport(JSON.parse(importText), '粘贴导入') }
-    catch (e) { setMsg('JSON 解析失败：' + String((e as Error).message || e)) }
   }
 
   function onTouchStart(e: TouchEvent<HTMLDivElement>, id: string) {
@@ -285,14 +214,14 @@ export default function SourceManage() {
   return (
     <section className="page source-manage-page">
       <div className="mobile-head">
-        <div className="head-left" />
+        <div className="head-left"><BackButton /></div>
         <div className="head-title">书源管理</div>
         <div className="head-right" />
       </div>
 
       <div className="sm-toolbar">
         <button className="btn primary" disabled={syncing} onClick={() => void syncFromCloud()}>{syncing ? '同步中…' : '同步云端书源'}</button>
-        <button className="btn" onClick={() => setModal('import')}>导入书源</button>
+        <button className="btn" onClick={() => { setMsg(''); setImporting(true) }}>导入书源</button>
         <button className="btn" onClick={testSources} disabled={testing}>{testing ? '检测中…' : '检测书源延迟'}</button>
       </div>
       {msg && <div className="sm-msg">{msg}</div>}
@@ -321,10 +250,8 @@ export default function SourceManage() {
       )}
 
       <div className="sm-list">
-        <button className="btn" disabled={testing} onClick={fullTest}>完整检测已启用书源</button>
-        <button className="btn" onClick={()=>location.hash='/mine?feedback=source'}>反馈书源问题</button>
         {[...sources].sort((a,b)=>{
-          const score=(id:string)=>(quality[id]?.steps||0)*1000000+(latency[id]?.state==='ok'?100000:0)-Math.min(99999,quality[id]?.ms||latency[id]?.ms||99999)
+          const score=(id:string)=>(latency[id]?.state==='ok'?100000:0)-Math.min(99999,latency[id]?.ms||99999)
           return score(b.id)-score(a.id)
         }).map(s => {
           const locked = !!s.builtin
@@ -364,7 +291,6 @@ export default function SourceManage() {
                     )}
                   </div>
                 </div>
-                {quality[s.id]&&<div className="muted">{quality[s.id].steps}/4 · {quality[s.id].ms}ms · {quality[s.id].note}</div>}
                 <div className="source-url">{s.bookSourceUrl}</div>
                 <div className="source-foot">
                   <span className="source-tag">{s.bookSourceGroup || '小说'}</span>
@@ -376,32 +302,11 @@ export default function SourceManage() {
         })}
       </div>
 
-      <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={importFromFile} />
-
-      {modal === 'import' && (
-        <div className="shelf-dialog-mask" onClick={() => setModal(null)}>
-          <div className="sm-dialog" onClick={e => e.stopPropagation()}>
-            <div className="shelf-dialog-title">导入书源</div>
-            <div className="sm-field">
-              <label>书源 JSON 链接</label>
-              <input value={importUrl} onChange={e => setImportUrl(e.target.value)} placeholder="https://…/novel-sources.json" />
-            </div>
-            <div className="sm-dialog-actions">
-              <button className="btn primary" disabled={busy} onClick={importFromUrl}>{busy ? '导入中…' : '从链接导入'}</button>
-              <button className="btn" onClick={() => fileRef.current?.click()}>从文件导入</button>
-            </div>
-            <div className="sm-field">
-              <label>或直接粘贴 JSON</label>
-              <textarea rows={5} value={importText} onChange={e => setImportText(e.target.value)} placeholder='[{"bookSourceName":"...","bookSourceUrl":"https://..."}]' />
-            </div>
-            <div className="sm-dialog-actions">
-              <button className="btn" onClick={importFromText}>导入粘贴内容</button>
-              <button className="btn ghost" onClick={() => setModal(null)}>取消</button>
-            </div>
-            <div className="sm-tip">支持 Legado JSON 数组或单条书源；内置速读谷不会被覆盖。</div>
-          </div>
-        </div>
-      )}
+      {importing && <SourceImport sources={sources} onClose={() => setImporting(false)} onImported={stat => {
+        refresh()
+        setMsg(`导入完成，新增 ${stat.added}，更新 ${stat.updated}，跳过 ${stat.skipped}`)
+        setImporting(false)
+      }} />}
 
       {editSource && (
         <div className="shelf-dialog-mask" onClick={() => setEditId(null)}>

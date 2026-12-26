@@ -27,7 +27,7 @@ async function run(){
    if(u.origin+'/'===host && (/^\/(assets|fonts)\//.test(u.pathname)||u.pathname==='/')){
      return route.fulfill({path:path.join('dist',u.pathname==='/'?'index.html':u.pathname)})
    }
-   if(u.pathname==='/api/tts')return route.fulfill({body:Buffer.alloc(256),contentType:'audio/mpeg',headers:{'access-control-allow-origin':'*'}})
+   if(u.pathname==='/api/tts')return route.fulfill({body:Buffer.concat([Buffer.from([0xff,0xf3,0xa4,0xc4]),Buffer.alloc(252)]),contentType:'audio/mpeg',headers:{'access-control-allow-origin':'*'}})
    if(u.hostname==='www.sudugu520.com' || u.pathname==='/api/raw'){
      const dest=new URL(u.searchParams.get('url')||u)
      const file=dest.pathname
@@ -240,7 +240,7 @@ async function run(){
    await page.evaluate(()=>{
      window.audioUrls=[]
      window.Audio=class {
-       async play(){if(this.src){window.audioUrls.push(this.src);window.mockAudio=this}}
+       async play(){if(this.src?.startsWith('blob:')){window.audioUrls.push(this.src);window.mockAudio=this}}
        pause(){}
      }
    })
@@ -248,8 +248,9 @@ async function run(){
    await btn('听书').click()
    await btn('开始朗读').click()
    await page.waitForFunction(()=>window.audioUrls.length===1)
+   assert.equal(await page.locator('.tts-panel .advanced').count(),0)
    await btn('暂停').click()
-   await btn('开始朗读').click()
+   await btn('继续朗读').click()
    await page.waitForFunction(()=>window.audioUrls.length===2)
    assert.equal(await page.evaluate(()=>window.audioUrls[0]===window.audioUrls[1]),true)
    await page.evaluate(()=>window.mockAudio.onended())
@@ -275,19 +276,79 @@ async function run(){
    console.log('PASS TXT chapter prefix, cleanup, virtual 1200 chapter TOC and landscape spread')
    await require('./discover.cjs')(page,host,capture)
    const current=require('../package.json').version
-   let offline=false
-   await page.route(url=>url.pathname==='/api/update', r=>r.fulfill({json:{version:'2.1.3',assets:[]},headers:{'access-control-allow-origin':'*'}}))
-   await page.route(url=>url.hostname==='api.github.com' && url.pathname.endsWith('/releases/latest'), r=>
-     offline ? r.abort() : r.fulfill({json:{tag_name:'v'+current,assets:[]},headers:{'access-control-allow-origin':'*'}}))
+   const cors={'access-control-allow-origin':'*'}
+   const unexpectedUpdates=[]
+   await page.route(url=>['/api/update','/api/asset'].includes(url.pathname), r=>{
+     unexpectedUpdates.push(new URL(r.request().url()).pathname)
+     return r.abort()
+   })
+   let release={tag_name:'v'+current,assets:[]}
+   await page.route('https://api.github.com/repos/tangxl00/zaixianyuedu/releases/latest', r=>
+     release ? r.fulfill({json:release,headers:cors}) : r.abort())
    await page.goto(host+'#/mine')
    await page.locator('.update-primary').click()
    await page.locator('.update-ok').waitFor()
    assert.equal(await page.locator('.update-ok').innerText(),'已是最新版本 v'+current)
-   offline=true
+   release=null
    await page.locator('.update-primary').click()
    await page.locator('.update-msg').filter({hasText:'无法确认最新版本'}).waitFor()
    assert.equal(await page.locator('.update-ok').count(),0)
-   console.log('PASS stale relay with reachable and unreachable GitHub, no false latest version')
+
+   const tag='v'+(Number(current.split('.')[0])+1)+'.0.0'
+   const releases='https://github.com/tangxl00/zaixianyuedu/releases'
+   const assets=['apk','ipa'].map(ext=>{
+     const name='zaixianyuedu-'+tag+'.'+ext
+     return {name,state:'uploaded',size:1024,browser_download_url:releases+'/download/'+tag+'/'+name}
+   })
+   release={tag_name:tag,assets}
+   await page.evaluate(()=>{window.open=url=>{window.lastLink=url}})
+   await page.locator('.update-primary').click()
+   const download=page.locator('.update-actions .update-btn').first()
+   await download.click()
+   assert.equal(await page.evaluate(()=>window.lastLink),assets[1].browser_download_url)
+   await btn('查看 GitHub 发布页').click()
+   assert.equal(await page.evaluate(()=>window.lastLink),releases+'/tag/'+tag)
+   // 即使上次找到新版，下载地址不符合本仓库的正式发布路径也要撤下按钮。
+   release={tag_name:tag,assets:assets.map(a=>({...a,browser_download_url:'https://example.invalid/'+a.name}))}
+   await page.locator('.update-primary').click()
+   await page.locator('.update-msg').filter({hasText:'安装包尚未发布'}).waitFor()
+   assert.equal(await page.locator('.update-panel,.tab-update-dot').count(),0)
+   assert.deepEqual(unexpectedUpdates,[])
+   console.log('PASS GitHub latest, downloads, missing files and offline state')
+
+   // 模拟慢网。先打开书源页，再收到启动时发出的书源请求的响应。
+   const packUrl=process.env.VITE_SOURCE_PACK_URL||'https://tingshu-d2gjera4688800c8e-1519991450.ap-shanghai.app.tcloudbase.com/reader/novel-sources.json'
+   const source={id:'cloud-test',bookSourceName:'云端测试源',bookSourceUrl:'https://source.invalid'}
+   let sendFirst, count=0, pack=[source]
+   const first=new Promise(resolve=>{sendFirst=resolve})
+   await page.route(packUrl,async r=>{
+     if(++count===1)await first
+     return pack ? r.fulfill({json:pack,headers:cors}) : r.abort()
+   })
+   await page.evaluate(()=>{localStorage.removeItem('zyyue.cloudpack.lastAttempt.v1')})
+   await page.goto(host+'#/sources')
+   await page.reload()
+   await ready()
+   await page.locator('.sm-summary').waitFor()
+   assert.equal(await text(source.bookSourceName).count(),0)
+   sendFirst()
+   await text(source.bookSourceName).waitFor()
+   const sync=btn('同步云端书源')
+   pack=null
+   await sync.click()
+   await page.locator('.sm-msg').filter({hasText:'云端同步失败'}).waitFor()
+   assert.equal(await text(source.bookSourceName).count(),1)
+   pack=[{...source,bookSourceName:'重试成功的测试源'}]
+   await sync.click()
+   await text(pack[0].bookSourceName).waitFor()
+   assert.equal(count,3)
+   assert.equal(await text(source.bookSourceName).count(),0)
+   await sync.click()
+   await page.locator('.sm-msg').filter({hasText:'云端书源已是最新'}).waitFor()
+   assert.equal(count,4)
+   assert.deepEqual(unexpectedUpdates,[])
+   console.log('PASS delayed CloudBase rules, offline retention, immediate retry and no duplicates')
+   await require('./source-import.cjs')(page,pack[0],packUrl,capture)
    assert.deepEqual(errors,[])
  } catch(e) {
    await capture('failure')

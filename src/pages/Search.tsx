@@ -1,9 +1,9 @@
+import BackButton from '../components/BackButton'
 import Results from '../components/Results'
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { searchWithProgress, type SearchBook } from '../api'
 import { addSearchHistory } from '../store'
-import { CoverImage } from '../components/CoverImage'
 
 const HOT = ['捞尸人', '离婚后，前妻闺蜜找上我', '玄鉴', '欢迎登陆我的屠宰场']
 
@@ -12,11 +12,9 @@ export default function Search() {
   const initialKey = params.get('key') || ''
   const [key, setKey] = useState(initialKey)
   const [results, setResults] = useState<SearchBook[]>([])
-  const [filter, setFilter] = useState('all')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [searched, setSearched] = useState(false)
-  const nav = useNavigate()
 
   useEffect(() => {
     if (initialKey) void doSearch(initialKey)
@@ -36,7 +34,6 @@ export default function Search() {
     setLoading(true)
     setError('')
     setSearched(true)
-    setFilter('all')
     setResults([])
     try {
       const final = await searchWithProgress(q, (states, books) => {if(id===sequence.current){setStates(states);setResults(books)}},controller.current.signal)
@@ -52,9 +49,10 @@ export default function Search() {
   const [states,setStates]=useState<import("../api").SourceSearchState[]>([])
   return (
     <section className="page">
-      <div className="page-head">
-        <h1>搜索书籍</h1>
-        <span className="badge">多源同步搜索</span>
+      <div className="mobile-head">
+        <div className="head-left"><BackButton /></div>
+        <h1 className="head-title">搜索书籍</h1>
+        <div className="head-right"><span className="badge">多源同步搜索</span></div>
       </div>
       <div className="search-bar">
         <input
@@ -82,7 +80,7 @@ export default function Search() {
 
       {error && <div className="error">{error}</div>}
 
-      {searched && <Results books={results} filter={filter} select={setFilter} loading={loading} error={error} states={states} retry={()=>void doSearch(key)}/>}
+      {searched && <Results books={results} loading={loading} error={error} states={states} retry={()=>void doSearch(key)}/>}
     </section>
   )
 }

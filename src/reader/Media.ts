@@ -8,12 +8,14 @@ export function useMedia(title:string,chapter:string,active:boolean,playing:bool
     const receive=(e:Event)=>handler.current((e as CustomEvent<string>).detail||(e as Event&{action:string}).action)
     const interrupt=()=>handler.current('pause')
     window.addEventListener('reader-control',receive)
-    navigator.mediaDevices?.addEventListener('devicechange',interrupt)
+    // iOS 由 AVAudioSession 专门通知拔耳机和系统中断。激活播放会话也可能触发 devicechange。
+    const devices = Capacitor.getPlatform() === 'ios' ? undefined : navigator.mediaDevices
+    devices?.addEventListener('devicechange',interrupt)
     window.addEventListener('reader-interrupt',interrupt)
     return ()=>{
       window.removeEventListener('reader-control',receive)
       window.removeEventListener('reader-interrupt',interrupt)
-      navigator.mediaDevices?.removeEventListener('devicechange',interrupt)
+      devices?.removeEventListener('devicechange',interrupt)
       if(Capacitor.getPlatform()==='ios'){
         const ios=window as Window&{webkit?:{messageHandlers?:{readerMedia?:{postMessage:(o:object)=>void}}}}
         ios.webkit?.messageHandlers?.readerMedia?.postMessage({active:false,volume:false})

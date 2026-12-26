@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		9A0100010000000000000001 /* NeuralTtsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A0100020000000000000002 /* NeuralTtsPlugin.swift */; };
+		9A01000B000000000000000B /* ReaderSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A01000C000000000000000C /* ReaderSpeech.swift */; };
 		9A0100030000000000000003 /* BZ2Helper.m in Sources */ = {isa = PBXBuildFile; fileRef = 9A0100040000000000000004 /* BZ2Helper.m */; };
 		9A0100050000000000000005 /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; productRef = 9A0100060000000000000006 /* sherpa-onnx */; };
 		9A0100070000000000000007 /* libbz2.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 9A0100080000000000000008 /* libbz2.tbd */; };
@@ -23,6 +24,7 @@
 
 /* Begin PBXFileReference section */
 		9A0100020000000000000002 /* NeuralTtsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeuralTtsPlugin.swift; sourceTree = "<group>"; };
+		9A01000C000000000000000C /* ReaderSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSpeech.swift; sourceTree = "<group>"; };
 		9A0100040000000000000004 /* BZ2Helper.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = BZ2Helper.m; sourceTree = "<group>"; };
 		9A0100090000000000000009 /* BZ2Helper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = BZ2Helper.h; sourceTree = "<group>"; };
 		9A0100080000000000000008 /* libbz2.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libbz2.tbd; path = usr/lib/libbz2.tbd; sourceTree = SDKROOT; };
@@ -88,6 +90,7 @@
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				9A0100020000000000000002 /* NeuralTtsPlugin.swift */,
+				9A01000C000000000000000C /* ReaderSpeech.swift */,
 				9A0100040000000000000004 /* BZ2Helper.m */,
 				9A0100090000000000000009 /* BZ2Helper.h */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -231,6 +234,7 @@
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9A0100010000000000000001 /* NeuralTtsPlugin.swift in Sources */,
+				9A01000B000000000000000B /* ReaderSpeech.swift in Sources */,
 				9A0100030000000000000003 /* BZ2Helper.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -374,11 +378,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 22101;
+				CURRENT_PROJECT_VERSION = 22201;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 2.2.1;
+				MARKETING_VERSION = 2.2.2;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.zaixianyuedu.reader;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -395,11 +399,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 22101;
+				CURRENT_PROJECT_VERSION = 22201;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 2.2.1;
+				MARKETING_VERSION = 2.2.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.zaixianyuedu.reader;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";

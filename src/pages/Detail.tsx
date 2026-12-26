@@ -1,3 +1,4 @@
+import BackButton from '../components/BackButton'
 import { useEffect, useMemo, useState } from 'react'
 import {Catalog} from '../components/Catalog'
 import {status,timestamp} from '../discovery'
@@ -79,11 +80,17 @@ export default function Detail() {
     }
   }
 
-  if (error && !book) return <section className="page"><div className="error">{error}<button className="btn" onClick={()=>setRetry(retry+1)}>重试</button></div></section>
-  if (!book) return <section className="page"><div className="loading">加载中…</div></section>
+  const header = <div className="mobile-head">
+    <div className="head-left"><BackButton /></div>
+    <div className="head-title">书籍详情</div>
+    <div className="head-right" />
+  </div>
+  if (error && !book) return <section className="page">{header}<div className="error">{error}<button className="btn" onClick={()=>setRetry(retry+1)}>重试</button></div></section>
+  if (!book) return <section className="page">{header}<div className="loading">加载中…</div></section>
 
   return (
     <section className="page detail">
+      {header}
       <div className="detail-head" style={{background:'linear-gradient(135deg,'+tone+',transparent)'}} onLoadCapture={e=>{
         const img=e.target
         if(!(img instanceof HTMLImageElement))return

@@ -2,7 +2,7 @@ import { Icon } from './components/Icon'
 import { migrateBooks } from './library'
 import { checkReadingCache } from './api'
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { loadSettings,saveSettings } from './store'
 import { syncCloudSources } from './booksource/cloud-sync'
 import { syncAppConfig } from './app-config'
@@ -38,20 +38,6 @@ function TabBar({ hasUpdate }: { hasUpdate: boolean }) {
         {hasUpdate && <span className="tab-update-dot" />}
       </NavLink>
     </nav>
-  )
-}
-
-// 二级页面左上角返回箭头：阅读页走加入书架提示，其余页面返回上一级
-function BackArrow() {
-  const nav = useNavigate()
-  const location = useLocation()
-  const p = location.pathname
-  // 阅读页返回箭头内置于顶部菜单，随菜单显隐，这里不再渲染。
-  const show = p.startsWith('/library') || p.startsWith('/book') || p.startsWith('/search') || p.startsWith('/history') || p.startsWith('/sources') || p.startsWith('/stats') || p.startsWith('/notes') || p.startsWith('/sync')
-  if (!show) return null
-  const onBack = () => nav(-1)
-  return (
-    <button className="back-arrow" onClick={onBack} aria-label="返回"><Icon name="back"/></button>
   )
 }
 
@@ -122,7 +108,7 @@ export default function App() {
   }, [])
 
   // 应用配置走云端：发现分类/情绪标签/公告/功能开关等数据层参数热更新，
-  // 与书源同一中转链路；失败静默保留上次缓存，不影响任何界面可用性。
+  // 保留原有配置服务，失败时使用上次的缓存。
   useEffect(() => {
     void syncAppConfig()
     const onVisible = () => {
@@ -138,7 +124,6 @@ export default function App() {
   return (
     <div className={shellClass}>
       {showSplash && <Splash onDone={() => setShowSplash(false)} />}
-      <BackArrow />
       {warning && <button className="app-notice" onClick={()=>setWarning('')}>{warning}<Icon name="close"/></button>}
       <main className={'main' + (fullscreen ? ' main-full' : '')}>
         <Suspense fallback={<div className="loading">正在打开…</div>}><Routes>

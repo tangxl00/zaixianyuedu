@@ -17,9 +17,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // NSClassFromString("NeuralTtsPlugin") 能找到它（否则端侧朗读会被误判为不支持）。
         _ = NeuralTtsPlugin.self
         DispatchQueue.main.async {
-            if let vc = self.window?.rootViewController as? CAPBridgeViewController, let web = vc.webView {
-                self.media.attach(web)
-            }
+            guard let vc = self.window?.rootViewController as? CAPBridgeViewController else { return }
+            vc.loadViewIfNeeded()
+            if let web = vc.webView { self.media.attach(web) }
         }
         return true
     }
@@ -67,6 +67,7 @@ final class ReaderControls: NSObject, WKScriptMessageHandler {
     private var commands: [(MPRemoteCommand,Any)] = []
     private var active = false
     private let audio = AVAudioSession.sharedInstance()
+    private let speech = ReaderSpeech()
 
     func send(_ action:String) {
         DispatchQueue.main.async { [weak self] in
@@ -75,13 +76,20 @@ final class ReaderControls: NSObject, WKScriptMessageHandler {
     }
     func attach(_ web:WKWebView) {
         self.web = web
+        speech.attach(web)
         web.configuration.userContentController.add(self,name:"readerMedia")
         let nc = NotificationCenter.default
         nc.addObserver(forName:AVAudioSession.routeChangeNotification, object:audio,queue:.main) { [weak self] event in
-            if event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { self?.send("pause") }
+            if event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                self?.speech.interrupt()
+                self?.send("pause")
+            }
         }
         nc.addObserver(forName:AVAudioSession.interruptionNotification, object:audio,queue:.main){ [weak self] event in
-            if event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue { self?.send("pause") }
+            if event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
+                self?.speech.interrupt()
+                self?.send("pause")
+            }
         }
     }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -98,6 +106,7 @@ final class ReaderControls: NSObject, WKScriptMessageHandler {
             }
         } else if !flip {volume = nil}
         if !enable {
+            speech.interrupt()
             if active {
                 commands.forEach { $0.0.removeTarget($0.1) }
                 commands.removeAll()
@@ -118,8 +127,8 @@ final class ReaderControls: NSObject, WKScriptMessageHandler {
                 commands.append((command,token))
             }
         }
-        try? audio.setActive(true)
         let playing = data["playing"] as? Bool == true
+        if playing { try? audio.setActive(true) }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
             MPMediaItemPropertyTitle:data["title"] as? String ?? "读书",
             MPMediaItemPropertyArtist:data["chapter"] as? String ?? "",

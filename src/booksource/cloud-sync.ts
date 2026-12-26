@@ -1,11 +1,21 @@
-import { RELAY_BASE, RELAY_CODE } from '../config'
+/// <reference types="vite/client" />
 import { clearSourceCache } from '../api'
 import { importSources } from './registry'
 
-// 云端书源包：修改只发生在中转站 JSON，App 启动/回到前台自动拉取并覆盖规则，
-// 无需重新构建安装包。速读谷在 registry 内为 builtin，导入时永远跳过。
-export const SOURCE_PACK_URL =
-  RELAY_BASE + '/novel-sources.json?sharecode=' + encodeURIComponent(RELAY_CODE)
+// 只从 CloudBase 的书源接口同步规则。安装包与版本信息单独走 GitHub。
+const defaultSourcePack = 'https://tingshu-d2gjera4688800c8e-1519991450.ap-shanghai.app.tcloudbase.com/reader/novel-sources.json'
+function sourcePackUrl(value?: string): string {
+  if (!value?.trim()) return defaultSourcePack
+  try {
+    const url = new URL(value.trim())
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash) {
+      return url.href
+    }
+  } catch { /* 无效配置时保留默认书源地址 */ }
+  return defaultSourcePack
+}
+
+export const SOURCE_PACK_URL = sourcePackUrl(import.meta.env.VITE_SOURCE_PACK_URL)
 
 const HASH_KEY = 'zyyue.cloudpack.hash.v1'
 const SYNCED_KEY = 'zyyue.cloudpack.syncedAt.v1'
@@ -97,15 +107,25 @@ export function clearCloudOverrides(): void {
   localStorage.removeItem(EDITED_KEY)
 }
 
-/**
- * 拉取云端书源包并按内容指纹决定是否覆盖规则。
- * force=true 时忽略本地删除/编辑标记，恢复官方规则全集。
- */
-export async function syncCloudSources(force = false): Promise<CloudSyncResult> {
+type SyncMode = 'auto' | 'manual' | 'restore'
+let pendingSync: Promise<CloudSyncResult> | undefined
+
+// 只限制后台检查频率。手动重试与正在执行的同步共享请求，恢复操作单独执行。
+export async function syncCloudSources(mode: SyncMode = 'auto'): Promise<CloudSyncResult> {
+  if (pendingSync) {
+    if (mode !== 'restore') return pendingSync
+    await pendingSync
+  }
+  pendingSync = fetchAndApplySources(mode).finally(() => { pendingSync = undefined })
+  return pendingSync
+}
+
+async function fetchAndApplySources(mode: SyncMode): Promise<CloudSyncResult> {
+  const force = mode === 'restore'
   try {
     const now = Date.now()
     const last = Number(localStorage.getItem(ATTEMPT_KEY) || 0) || 0
-    if (!force && now - last < 60_000) {
+    if (mode === 'auto' && now >= last && now - last < 60_000) {
       return { ok: true, changed: false, count: 0, hash: '', message: '刚刚检查过，稍后再试' }
     }
     localStorage.setItem(ATTEMPT_KEY, String(now))

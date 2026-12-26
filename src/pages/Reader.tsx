@@ -1,7 +1,8 @@
-import {terminateTtsText,splitTtsText,splitTtsTextWithRoles,roleMapStorageKey,loadRoleMap,saveRoleMap,type RoleState} from '../reader/Speech'
+import BackButton from '../components/BackButton'
+import {locateSpeechRanges,terminateTtsText,splitTtsTextWithRoles,roleMapStorageKey,loadRoleMap,type RoleState} from '../reader/Speech'
 import {decorateContent} from '../reader/Notes'
 import {THEMES,FONTS,LAYOUT_PRESETS,PAGE_MODES,type LayoutPreset} from '../reader/Typography'
-import {LayoutExtras,Gestures,Status,useFont,formatBody,replaceText} from '../reader/Preferences'
+import {LayoutExtras,Gestures,Status,useFont,formatBody} from '../reader/Preferences'
 import {Catalog} from '../components/Catalog'
 import {metric} from '../health'
 import {useMedia} from '../reader/Media'
@@ -11,13 +12,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { contentCache, getContentChain, getToc, searchWithProgress, type Chapter, type ContentResult, type SearchBook, type SourceSearchState } from '../api'
 import { getAppConfig, useAppConfig } from '../app-config'
 import {
-  checkNeuralTts, getDefaultVoiceSid, getModelUrl, getNeuralStatus, getNeuralVoices, getSelectedModelId,
-  playNeural, prepareNeuralTts, setSelectedModelId, stopNeuralTts, subscribeNeuralStatus, synthNeural,
-  type NeuralTtsStatus, type NeuralVoice
-} from '../neural-tts'
-import {
-  cloudAvailable, getCloudDefaultSid, getCloudVoices, getPreferredEngine, prefetchCloud, prefetchChapterBatch,
-  rateToPercent, setPreferredEngine, speakCloud, stopCloud, syncCloudToken, unlockAudioAutoplay, type TtsEngine
+  getCloudDefaultSid, getCloudVoices, prefetchSpeech, speakSentence, stopSpeech, unlockAudioAutoplay
 } from '../cloud-tts'
 import {
   addNote, addReadingTime, addToShelf, defaultSettings, getChapterNotes, loadNotes, saveNotes,
@@ -31,7 +26,6 @@ import { Icon } from '../components/Icon'
 import { parseLocalChapters, CHAPTER_TITLE_RE, type LocalChapter } from '../chapters'
 
 // 书源正文常在章节开头带一个孤立标点段落（如单独的引号、破折号），
-// 排版上多占一行，端侧 Kokoro 又会因 OOV 无 token 返回空音频导致听书中断。
 // 在正文渲染前统一剔除这类无发音内容的 <p>，显示与朗读同时干净。
 function stripPunctuationOnlyParagraphs(html: string): string {
   const doc = new DOMParser().parseFromString(html, 'text/html')
@@ -90,12 +84,12 @@ export default function Reader() {
   },[])
   const [chrome, setChrome] = useState(false)
   const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout' | 'flip' | 'brightness' | 'source' | 'tts' | 'notes'>('none')
-  // 听书：端侧神经 TTS（Kokoro）逐段合成；倍速、定时、音色、起点在本地状态维护。
+  // 听书始终使用现有云端音色。仅在收到播放完成事件后前进。
   const [tts, setTts] = useState<{ speaking: boolean; rate: number; minutes: number; scope: 'chapter' | 'page'; voice: number; roleRead: boolean }>(() => {
-    let voice = getPreferredEngine() === 'cloud' ? getCloudDefaultSid() : getDefaultVoiceSid()
+    let voice = getCloudDefaultSid()
     try {
-      const saved = Number(localStorage.getItem('zyyue.ttsSid.v1'))
-      if (Number.isInteger(saved) && saved >= 0 && saved <= 102) voice = saved
+      const saved = localStorage.getItem('zyyue.ttsSid.v1')
+      if (saved !== null && getCloudVoices().some(v => v.sid === Number(saved))) voice = Number(saved)
     } catch { /* ignore */ }
     // 倍速优先取用户上次设置，未设置时走云端默认值。
     let rate = getAppConfig().ttsDefaultRate
@@ -107,53 +101,24 @@ export default function Reader() {
     try { roleRead = localStorage.getItem('zyyue.ttsRoleRead.v1') !== '0' } catch { /* ignore */ }
     return { speaking: false, rate, minutes: 0, scope: 'chapter', voice, roleRead }
   })
-  const appConfig = useAppConfig()
-  // 朗读引擎：云端神经语音默认，可手动切端侧；引擎决定音色表与播放链路。
-  const [ttsEngine, setTtsEngine] = useState<TtsEngine>(() => getPreferredEngine())
-  const ttsEngineRef = useRef<TtsEngine>(ttsEngine)
-  // 当前选中端侧模型（本地持久化）；音色表随引擎/模型变化。
-  const [ttsModel, setTtsModel] = useState<string>(() => getSelectedModelId())
-  const voices: NeuralVoice[] = useMemo(() => {
-    if (ttsEngine === 'cloud') return getCloudVoices()
-    const m = appConfig.ttsModels.find(x => x.id === ttsModel)
-    return m ? m.voices : appConfig.ttsVoices
-  }, [appConfig, ttsModel, ttsEngine])
-  const [neural, setNeural] = useState<NeuralTtsStatus>(() => getNeuralStatus())
+  const voices = useAppConfig().cloudTts.voices
+  const [ttsPreparing, setTtsPreparing] = useState(false)
+  const [ttsError, setTtsError] = useState('')
+  const autoListen = useRef(false)
   const [ttsActiveIdx, setTtsActiveIdx] = useState(-1)
   const sleepTimerRef = useRef<number | null>(null)
   // sid = 该句朗读使用的音色；分角色朗读时对话句用角色音色，旁白用默认音色。
-  const ttsQueueRef = useRef<{ text: string; page: number; idx: number; sent: number; sid: number; sentText: string }[]>([])
-  // 高亮定位：朗读队列的句文本已剥离引号/空白，渲染段落仍带引号。
-  // 用「忽略引号与所有空白」的字符映射定位区间，避免句索引与原文切分不一致导致只高亮半句。
-  const QUOTE_CHARS_RE = /[""“”‘’「」『』'']/
-  function locateSentRange(raw: string, sentText: string): { from: number; to: number } | null {
-    if (!sentText) return null
-    const norm = (s: string) => Array.from(s).filter(c => !/\s/.test(c) && !QUOTE_CHARS_RE.test(c))
-    const rc: string[] = []
-    const idxMap: number[] = []
-    for (let i = 0; i < raw.length; i++) {
-      const c = raw[i]
-      if (/\s/.test(c) || QUOTE_CHARS_RE.test(c)) continue
-      rc.push(c); idxMap.push(i)
-    }
-    const needle = norm(sentText)
-    if (!needle.length || needle.length > rc.length) return null
-    let start = -1
-    outer: for (let i = 0; i + needle.length <= rc.length; i++) {
-      for (let j = 0; j < needle.length; j++) if (rc[i + j] !== needle[j]) continue outer
-      start = i; break
-    }
-    if (start < 0) return null
-    const from = idxMap[start]
-    const to = idxMap[start + needle.length - 1] + 1
-    return { from, to }
-  }
+  type TtsItem = { text: string; page: number; idx: number; sent: number; sid: number; range: { from: number; to: number } | null }
+  const ttsQueueRef = useRef<TtsItem[]>([])
   const ttsPosRef = useRef(0)
   const ttsTokenRef = useRef(0)
   const ttsRateRef = useRef(tts.rate)
   const ttsVoiceRef = useRef(tts.voice)
   const ttsSpeakRef = useRef(false)
-  useEffect(() => { flushReadingTime();ttsSpeakRef.current = tts.speaking }, [tts.speaking])
+  useEffect(() => {
+    flushReadingTime()
+    ttsSpeakRef.current = tts.speaking && !ttsPreparing
+  }, [tts.speaking, ttsPreparing])
   // 划线笔记：本章笔记随章节切换刷新；选区浮条在用户长按/选中文字后出现。
   const [notes, setNotes] = useState<Note[]>([])
   const [pendingText, setPendingText] = useState('')
@@ -305,15 +270,12 @@ export default function Reader() {
         setData(d)
 
       })
-      .catch(e => { if (alive) {autoListen.current=false;setError(String((e as Error).message || e))} })
+      .catch(e => { if (alive) {setError(String((e as Error).message || e))} })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
   }, [targetUrl, bookUrl, current, chapters.length, idx, isLocal, sourceId, retry])
 
-  // 预缓存当前章之后的 3 章（朗读连续性的关键），延迟发起以免与当前章抢占网络。
-  // 内容到达后：若正在云端朗读，立即把这章的句子批量预合成到音频缓存，翻章即可无缝续读。
-  // 当前章首屏已渲染（不再 loading 且 data 到位）才允许预取；
-  // 依赖用布尔 ready 而非 data 对象身份，避免首屏→完整内容更新时重跑并清掉定时器。
+  // 首屏就绪后再预取相邻章节的正文，不在这里批量合成语音。
   const prefetchReady = !partial && !loading && !!data && !!targetUrl
   useEffect(() => {
     if (isLocal || chapters.length === 0 || !prefetchReady) return
@@ -323,30 +285,9 @@ export default function Reader() {
     const net = (navigator as Navigator & {connection?:{saveData?:boolean;effectiveType?:string}}).connection
     const slow = net?.saveData || net?.effectiveType?.includes('2g')
     const targets = [...chapters.slice(idx+1,idx+(slow?2:6)),...(slow?[]:chapters.slice(Math.max(0,idx-2),idx))].filter(c=>!contentCache.has(c.chapterUrl))
-    const applyChapterAudio = (d: ContentResult) => {
-      if (!ttsSpeakRef.current || ttsEngineRef.current !== 'cloud' || !cloudAvailable()) return
-      const doc = new DOMParser().parseFromString(d.content, 'text/html')
-      const items: { text: string; sid: number; ratePct: number }[] = []
-      const baseSid = ttsVoiceRef.current
-      const ratePct = rateToPercent(ttsRateRef.current)
-      Array.from(doc.body.querySelectorAll('p')).forEach(p => {
-        const text = terminateTtsText((p.textContent || '').replace(/\s+/g, ' ').trim())
-        if (!text || !/[\u3400-\u9fffA-Za-z0-9]/.test(text)) return
-        splitTtsText(text).forEach(t => items.push({ text: t, sid: baseSid, ratePct }))
-      })
-      if (items.length) prefetchChapterBatch(items.slice(0,4).map(i=>({...i,text:replaceText(i.text,settings.dictionary)})))
-    }
-    // 已在缓存的后 3 章也要补一次音频预合成（内容先于朗读到达的情况）。
-    const cachedTargets = chapters.slice(idx + 1, idx + 4).filter(c => contentCache.has(c.chapterUrl))
     if (prefetchTimerRef.current) window.clearTimeout(prefetchTimerRef.current)
     prefetchTimerRef.current = window.setTimeout(() => {
       void (async () => {
-        for (const c of cachedTargets) {
-          if (!alive) break
-          const d = contentCache.get(c.chapterUrl)
-          if (d) applyChapterAudio(d)
-        }
-        // 并发上限 2：既加快后 3 章到位，又不把当前章分页通道挤满。
         for (let i = 0; i < targets.length; i += 2) {
           if (!alive) break
           const batch = targets.slice(i, i + 2)
@@ -355,7 +296,6 @@ export default function Reader() {
               const d = await getContentChain(c.chapterUrl, sourceId)
               if (!alive) return
               contentCache.set(c.chapterUrl, d)
-              applyChapterAudio(d)
             } catch {
               // 预取失败不影响当前阅读，翻章时会重新请求。
             }
@@ -556,10 +496,15 @@ export default function Reader() {
   )
   const pageCount = displayPages.length
 
-  const go = useCallback((next: number, atEnd = false) => {
+  const go = useCallback((next: number, atEnd = false, listen = false) => {
     if (next < 0 || next >= chapters.length || next===idx) return
     // 翻章时停止当前章朗读，避免语音内容与章节脱节。
-    void stopNeuralTts(); stopCloud()
+    autoListen.current = listen
+    ttsTokenRef.current++
+    stopSpeech()
+    if (!listen) clearSleepTimer()
+    setTtsPreparing(listen)
+    setTtsError('')
     setTts(t => ({ ...t, speaking: false }))
     anchor.current=undefined
     ratio.current=atEnd?1:0
@@ -614,7 +559,7 @@ export default function Reader() {
       updateProgress(bookUrl,current,chapterPercent(idx),0,n,ratio.current)
     }
     const onScroll=()=>{
-      if(el.querySelector('.next-section') && el.scrollTop>=limit() && idx<chapters.length-1) {
+      if(!ttsSpeakRef.current && !autoListen.current && el.querySelector('.next-section') && el.scrollTop>=limit() && idx<chapters.length-1) {
         clearTimeout(timer)
         go(idx+1)
         return
@@ -640,7 +585,6 @@ export default function Reader() {
   }, [bookUrl, bookName])
 
   useEffect(() => {
-    if (!bookUrl) return
     lastTickRef.current = Date.now()
     const timer = window.setInterval(() => {
       if (!ttsSpeakRef.current && document.visibilityState !== 'visible') { lastTickRef.current = Date.now(); return }
@@ -655,7 +599,9 @@ export default function Reader() {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onHide)
       flushReadingTime()
-      void stopNeuralTts(); stopCloud()
+      ttsTokenRef.current++
+      autoListen.current = false
+      stopSpeech(true)
       if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current)
     }
   }, [bookUrl, flushReadingTime])
@@ -671,28 +617,20 @@ export default function Reader() {
     longPressFired.current = false
     if (longPressTimer.current) { window.clearTimeout(longPressTimer.current); longPressTimer.current = null }
     ttsTokenRef.current += 1
-    stopCloud()
+    stopSpeech()
+    setTtsError('')
+    setTtsPreparing(autoListen.current)
     ttsQueueRef.current = []
     ttsPosRef.current = 0
     setTtsActiveIdx(-1)
     setTts(t => ({ ...t, speaking: false }))
   }, [bookUrl, targetUrl])
 
-  // 端侧神经 TTS：进入阅读器检查插件与模型状态，并订阅下载/合成进度。
-  useEffect(() => {
-    const unsub = subscribeNeuralStatus(() => setNeural(getNeuralStatus()))
-    void checkNeuralTts().then(s => setNeural(s))
-    return unsub
-  }, [])
-
-  function buildTtsQueue(scope: 'chapter' | 'page', engine: TtsEngine = ttsEngineRef.current) {
-    const q: { text: string; page: number; idx: number; sent: number; sid: number; sentText: string }[] = []
+  function buildTtsQueue(scope: 'chapter' | 'page', roleRead = tts.roleRead) {
+    const q: TtsItem[] = []
     const from = scope === 'page' ? pageRef.current : 0
-    // 分角色音色池：按引擎直接取音色表，避免 setTtsEngine 异步更新导致用错音色。
     const narratorSid = ttsVoiceRef.current
-    const list = engine === 'cloud'
-      ? getCloudVoices()
-      : (appConfig.ttsModels.find(x => x.id === ttsModel)?.voices || appConfig.ttsVoices)
+    const list = getCloudVoices()
     // 性别一致池：角色音色全部取与旁白相反性别（不足时回退全池），
     // 避免「忽男忽女」——同一角色即使被识别成多个称呼，也只会落在同性别音色之间。
     const narratorGender = list.find(v => v.sid === narratorSid)?.gender
@@ -707,145 +645,159 @@ export default function Reader() {
       const ps = Array.from(doc.body.querySelectorAll('p'))
       ps.forEach((p, idx) => {
         const text = terminateTtsText((p.textContent || '').replace(/\s+/g, ' ').trim())
-        // Kokoro/VITS 词表不含纯标点/破折号/孤立引号：这类段落 tokenize 后为空，
-        // 引擎返回 0 samples（iOS 报 synthesis failed Code=4），会让朗读在第 0 段直接中断。
-        // 只把含实际可发音字符的段落入队，避免"点开始朗读没反应"。
+        // 纯标点没有可朗读内容。
         if (!text || !/[\u3400-\u9fffA-Za-z0-9\u3040-\u30ff\uac00-\ud7af]/.test(text)) return
-        // 句读切分：本地引擎合成 76 字需 ~50 秒，整段 500 字会逼近 90 秒超时。
-        // 按中文句读切成短句逐句合成，既压低单次耗时，也让引擎在句边界正确停顿。
-        // 每段上限 120 字，超长句再按逗号细分。sent 记录句序号供逐句高亮定位。
-        const pieces = splitTtsTextWithRoles(text, narratorSid, voicePool, roleState,tts.roleRead)
+        const pieces = splitTtsTextWithRoles(text, narratorSid, voicePool, roleState, roleRead)
+        const ranges = locateSpeechRanges(p.textContent || '', pieces)
         pieces.forEach((piece, sent) => {
-          q.push({ text: replaceText(piece.text,settings.dictionary), page: pi, idx, sent, sid: piece.sid, sentText: piece.text })
+          q.push({ text: piece.text, page: pi, idx, sent, sid: piece.sid, range: ranges[sent] })
         })
       })
     }
     return q
   }
 
-  const autoListen=useRef(false)
-  const remaining=useRef(0)
-  const [chapterTimer,setChapterTimer]=useState(0)
-  const [favorite,setFavorite]=useState<number[]>(()=>JSON.parse(localStorage.getItem('zyyue.voices')||'[]'))
-  const [recent,setRecent]=useState<number[]>(()=>JSON.parse(localStorage.getItem('zyyue.recentVoice')||'[]'))
-  const [role,setRole]=useState('')
-  const [roleVoice,setRoleVoice]=useState(tts.voice)
-  function speakFrom(x:number,y:number){
-    const p=paragraphAt(x,y)
-    if(!p||!articleRef.current)return false
-    const index=Array.from(articleRef.current.querySelectorAll('p')).indexOf(p as HTMLParagraphElement)
-    if(index<0)return false
-    stopTts()
-    const q=buildTtsQueue('page','cloud')
-    const pos=q.findIndex(it=>it.page===page&&it.idx===index)
-    if(pos<0)return false
-    ttsQueueRef.current=q;ttsPosRef.current=pos;void startTts()
-    return true
+  function skipAudio(delta: number) {
+    if (chapters[idx + delta]) go(idx + delta, false, true)
   }
-  function skipAudio(delta:number){
-    if(!chapters[idx+delta])return
-    autoListen.current=true
-    go(idx+delta)
-  }
-  useEffect(()=>{
-    if(autoListen.current&&pages.length&&current&&data&&!partial&&!loading){
-      autoListen.current=false
-      void startTts('chapter',true)
+
+  useEffect(() => {
+    if (!autoListen.current) return
+    if (error) { stopTts(); return }
+    if (pages.length && current && data && !partial && !loading) {
+      autoListen.current = false
+      startTts('chapter', true)
     }
-  },[pages,current,data,partial,loading])
-  useEffect(()=>{
-    if(ttsActiveIdx>=0&&isScrollMode)
-      articleRef.current?.querySelector('.tts-active')?.scrollIntoView({block:'center',behavior:'smooth'})
-  },[ttsActiveIdx,isScrollMode])
+  }, [pages, current, data, partial, loading, error])
+  useEffect(() => {
+    if (ttsActiveIdx >= 0 && isScrollMode)
+      articleRef.current?.querySelector('.tts-active-sent')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [ttsActiveIdx, isScrollMode])
+
+  function clearSleepTimer() {
+    if (sleepTimerRef.current !== null) window.clearTimeout(sleepTimerRef.current)
+    sleepTimerRef.current = null
+  }
+
+  function scheduleSleep(minutes: number) {
+    clearSleepTimer()
+    if (minutes > 0) sleepTimerRef.current = window.setTimeout(() => {
+      stopTts()
+      showToast('已到定时时间，朗读已停止')
+    }, minutes * 60 * 1000)
+  }
+
   function stopTts(keepQueue = false) {
-    autoListen.current=false
-    ttsTokenRef.current += 1
-    void stopNeuralTts(); stopCloud()
-    if (sleepTimerRef.current) { window.clearTimeout(sleepTimerRef.current); sleepTimerRef.current = null }
-    if (!keepQueue) { ttsQueueRef.current = []; ttsPosRef.current = 0; setTtsActiveIdx(-1) }
+    autoListen.current = false
+    ttsTokenRef.current++
+    stopSpeech()
+    clearSleepTimer()
+    if (!keepQueue) {
+      ttsQueueRef.current = []
+      ttsPosRef.current = 0
+      setTtsActiveIdx(-1)
+    }
+    setTtsPreparing(false)
+    setTtsError('')
     setTts(t => ({ ...t, speaking: false }))
   }
 
-  // 逐句播放 + 预取流水线：播放第 pos 句时后台已备好后 5 句音频，
-  // 段间停顿从"整句合成耗时"降到毫秒级切换（番茄小说式连续朗读的核心）。
-  // 队列覆盖整章所有页，跨页句子同样落在预取窗口内，翻页无额外等待。
   async function speakAt(pos: number, token: number) {
-    if (token !== ttsTokenRef.current) return
-    const q = ttsQueueRef.current
-    if(pos>=q.length){
-      if(remaining.current>0 && --remaining.current===0){stopTts();showToast('已到设定章节');return}
-      if(chapters[idx+1])skipAudio(1)
-      else {stopTts();showToast('已朗读至末章')}
-      return
-    }
-    const item = q[pos]
-    ttsPosRef.current = pos
-    if (item.page !== pageRef.current) {
-      pageRef.current = item.page
-      setPage(item.page)
-      if (bookUrl && chapters[idx]) updateProgress(bookUrl, chapters[idx], chapterPercent(idx), item.page,anchor.current=starts.current[item.page])
-    }
-    setTtsActiveIdx(pos)
-    const ratePct = rateToPercent(ttsRateRef.current)
-    // 预取窗口 = 后 5 句（不 await），与本句播放并行；内容寻址缓存让后三章预合成也可命中。
-    for (let k = 1; k <= 5; k++) {
-      const n = q[pos + k]
-      if (n) prefetchCloud(n.text, n.sid, ratePct, `${token}:${pos + k}`)
-    }
-    const res = await speakCloud(item.text, item.sid, ratePct, `${token}:${pos}`, token)
-    if (token !== ttsTokenRef.current) return
-    if (!res.ok) {
-      // 云端连续失败已熔断：提示网络问题并停止（端侧离线已移除，无降级链路）。
-      if (!cloudAvailable()) {
-        showToast('云端语音暂不可用，请检查网络后重试')
-        stopTts()
+    const queue = ttsQueueRef.current
+    while (pos < queue.length && token === ttsTokenRef.current) {
+      const item = queue[pos]
+      ttsPosRef.current = pos
+      setTtsActiveIdx(pos)
+      if (item.page !== pageRef.current) {
+        pageRef.current = item.page
+        setPage(item.page)
+        if (bookUrl && chapters[idx]) {
+          anchor.current = starts.current[item.page]
+          updateProgress(bookUrl, chapters[idx], chapterPercent(idx), item.page, anchor.current)
+        }
+      }
+
+      // 首句立即显示准备状态。后续句只在需要等待时更新提示，避免每句闪烁。
+      const timer = window.setTimeout(() => {
+        if (token === ttsTokenRef.current) setTtsPreparing(true)
+      }, 450)
+      const result = await speakSentence(item, ttsRateRef.current, () => {
+        window.clearTimeout(timer)
+        if (token !== ttsTokenRef.current) return
+        setTtsPreparing(false)
+        for (const next of queue.slice(pos + 1, pos + 3)) prefetchSpeech(next, ttsRateRef.current)
+      }).catch(() => ({ ok: false, error: 'audio' } as const))
+      window.clearTimeout(timer)
+      if (token !== ttsTokenRef.current) return
+      if (!result.ok) {
+        stopTts(true)
+        if (result.error === 'interrupted' || result.error === 'cancelled') return
+        const reasons = {
+          blocked: '播放受限，请点重试继续朗读。',
+          timeout: '等待语音超时，请检查网络后重试。',
+          network: '云端语音暂不可用，请检查网络后重试。',
+          audio: '语音播放失败，请重试或更换音色。'
+        }
+        setTtsError(reasons[result.error])
         return
       }
-      // 单句失败（空音频/超时/合成异常）只跳过该句继续，不能终止整章。
-      if (res.error) showToast(`跳过一句：${res.error.slice(0, 30)}`)
-      speakAt(pos + 1, token)
+      pos++
+    }
+    if (token !== ttsTokenRef.current) return
+    if (chapters[idx + 1]) skipAudio(1)
+    else { stopTts(); showToast('已朗读至末章') }
+  }
+
+  function startTts(scopeArg?: 'chapter' | 'page', continuing = false) {
+    if (!pages.length || partial || loading) {
+      setTtsError(partial || loading ? '正文还在加载，请稍后重试。' : '本页暂无可朗读内容。')
       return
     }
-    speakAt(pos + 1, token)
-  }
-
-  async function startTts(scopeArg?: 'chapter' | 'page',continuing=false) {
-    // 立即给出点击反馈：后续 await 原生桥时用户能看到状态，不再表现为"没实装"。
-    showToast('正在准备朗读…')
-    // 用户手势内解锁 WebView 音频自动播放；后续异步 fetch 完成的播放不再被系统拦截。
+    stopSpeech()
+    const token = ++ttsTokenRef.current
     unlockAudioAutoplay()
-    // 云端唯一引擎：端侧离线已移除。云端不可用时给出提示，不再降级到端侧。
-    const engine: TtsEngine = 'cloud'
-    ttsEngineRef.current = engine
-    setTtsEngine(engine)
-    if (!cloudAvailable()) { showToast('云端语音暂不可用，请检查网络后重试'); return }
-    if(!continuing)remaining.current=chapterTimer
-    const ids=[ttsVoiceRef.current,...recent.filter(x=>x!==ttsVoiceRef.current)].slice(0,5)
-    setRecent(ids);localStorage.setItem('zyyue.recentVoice',JSON.stringify(ids))
     const scope = scopeArg || tts.scope
     if (scopeArg || !ttsQueueRef.current.length) {
-      const q = buildTtsQueue(scope, engine)
-      if (!q.length) { showToast('本页暂无可朗读内容'); return }
-      ttsQueueRef.current = q
+      const queue = buildTtsQueue(scope)
+      if (!queue.length) {
+        stopTts()
+        setTtsError('本页暂无可朗读内容。')
+        return
+      }
+      ttsQueueRef.current = queue
       ttsPosRef.current = 0
     }
+    setTtsError('')
+    setTtsPreparing(true)
     setTts(t => ({ ...t, speaking: true, scope }))
-    const token = ++ttsTokenRef.current
-    // 云端模块持有独立的 currentToken，必须同步，否则每句都会被误判为 cancelled。
-    syncCloudToken(token)
-    // 首句也走预取：与首句播放并行，句间不再出现合成等待。
-    const first = ttsQueueRef.current[ttsPosRef.current]
-    if (first) {
-      prefetchCloud(first.text, first.sid, rateToPercent(ttsRateRef.current), `${token}:${ttsPosRef.current}`)
-    }
+    if (!continuing) scheduleSleep(tts.minutes)
     void speakAt(ttsPosRef.current, token)
-    if (tts.minutes > 0&&!continuing) {
-      if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current)
-      sleepTimerRef.current = window.setTimeout(() => { stopTts(); showToast(`已朗读 ${tts.minutes} 分钟，定时关闭`) }, tts.minutes * 60 * 1000)
-    }
   }
 
-  // 当前朗读段落 + 当前句加高亮 class，其余保持原样（逐句跟随，接近番茄小说的听书体验）。
+  // 重选旁白或分角色模式时，尽量从原段落的同一句继续。
+  function refreshVoices(roleRead: boolean) {
+    const current = ttsQueueRef.current[ttsPosRef.current]
+    if (!current) return
+    const queue = buildTtsQueue('chapter', roleRead)
+    const index = queue.findIndex(item => item.page === current.page && item.idx === current.idx && item.sent === current.sent)
+    const paragraph = queue.findIndex(item => item.page === current.page && item.idx === current.idx)
+    ttsQueueRef.current = queue
+    ttsPosRef.current = Math.max(0, index < 0 ? paragraph : index)
+    setTtsActiveIdx(queue.length ? ttsPosRef.current : -1)
+    if (tts.speaking) startTts(undefined, true)
+  }
+
+  const ttsRunning = tts.speaking || autoListen.current
+  const ttsAction = ttsRunning ? '暂停' : ttsError ? '重试' : ttsActiveIdx >= 0 ? '继续朗读' : '开始朗读'
+  const ttsProgress = (ttsActiveIdx + 1) + ' / ' + ttsQueueRef.current.length
+  const ttsStatus = ttsPreparing ? '正在准备朗读…'
+    : ttsError ? '已停止' : tts.speaking ? '正在朗读 · ' + ttsProgress : ttsActiveIdx >= 0 ? '已暂停 · ' + ttsProgress : '云端语音'
+  function toggleSpeech() {
+    if (ttsRunning) stopTts(true)
+    else startTts()
+  }
+
+  // 按原文偏移包裹文字，可以跨越段内的笔记标记。
   function decorateTtsHtml(html: string, pageIdx: number): string {
     if (ttsActiveIdx < 0) return html
     const item = ttsQueueRef.current[ttsActiveIdx]
@@ -854,15 +806,10 @@ export default function Reader() {
     const p = doc.body.querySelectorAll('p')[item.idx]
     if (!p) return html
     p.classList.add('tts-active')
-    // 句级高亮：用朗读队列实际播放的句文本（已剥离引号）在段落原文里做「忽略引号/空白」匹配，
-    // 得到字符区间后跨文本节点精确包 span。旧实现用 splitTtsText 重切并按 sent 索引取句，
-    // 与分角色切分结果不一致，导致定位失败、只高亮段落或半句。
-    const raw = p.textContent || ''
-    const range = locateSentRange(raw, item.sentText || item.text)
+    const range = item.range
     if (range) {
       const walker = p.ownerDocument.createTreeWalker(p, NodeFilter.SHOW_TEXT)
       let consumed = 0
-      let placed = false
       const nodes: { node: Text; start: number; end: number }[] = []
       let n: Node | null = walker.nextNode()
       while (n) {
@@ -884,9 +831,7 @@ export default function Reader() {
         span.className = 'tts-active-sent'
         mid.parentNode?.insertBefore(span, mid)
         span.appendChild(mid)
-        placed = true
       }
-      if (placed) return doc.body.innerHTML
     }
     return doc.body.innerHTML
   }
@@ -1310,11 +1255,11 @@ export default function Reader() {
     }
   }, [page, pageCount,partial, idx, go, bookUrl, chapters, chapterPercent,settings.flipMs,settings.pageMode, isScrollMode])
 
-  useMedia(bookName,current?.chapterName||'',autoListen.current||tts.speaking||ttsActiveIdx>=0,autoListen.current||tts.speaking,settings.volumeKeyFlip&&panel==='none'&&!tts.speaking,action=>{
+  useMedia(bookName,current?.chapterName||'',ttsRunning||ttsActiveIdx>=0,ttsRunning,settings.volumeKeyFlip&&panel==='none'&&!ttsRunning,action=>{
     if(action==='volumeup'||action==='volumedown'){turn(action==='volumeup'?1:-1);return}
     if(action==='pause'&&(tts.speaking||autoListen.current))stopTts(true)
     if(action==='stop')stopTts()
-    if(action==='play'&&!tts.speaking)void startTts()
+    if(action==='play'&&!ttsRunning)startTts()
     if(action==='nexttrack'||action==='previoustrack')skipAudio(action==='nexttrack'?1:-1)
   })
   // ===== 自动翻页 =====
@@ -1323,11 +1268,11 @@ export default function Reader() {
     if (secs <= 0 || !pageCount) return
     const timer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return
-      if (panel !== 'none') return // 面板打开时暂停，避免误触
+      if (panel !== 'none' || ttsRunning) return // 听书时跟随语音翻页
       turn(1)
     }, secs * 1000)
     return () => window.clearInterval(timer)
-  }, [settings.autoFlipSeconds, pageCount, panel, turn])
+  }, [settings.autoFlipSeconds, pageCount, panel, turn, ttsRunning])
 
   // ===== 音量键翻页 =====
   // Capacitor WebView 中物理音量键通常被系统吞掉不会派发 keydown；
@@ -1506,6 +1451,8 @@ export default function Reader() {
   const readerVars = {
     '--reader-pad-x': settings.padX+'px',
     '--paper':theme.bg,'--ink':theme.fg,'--flip':settings.flipMs+'ms',
+    '--tts-fill': ['night', 'deepcyan', 'colorful'].includes(theme.key)
+      ? 'rgba(116,211,179,.20)' : 'rgba(69,157,127,.19)',
     '--title-gap':settings.titleGap+'px',
     '--right':(settings.padRight<0?settings.padX:settings.padRight)+'px',
     '--reader-weight': settings.fontWeight,
@@ -1586,7 +1533,6 @@ export default function Reader() {
     }
     const action=tapAction(x,y,settings.tapZones)
     if(action==='menu')setChrome(true)
-    else if(settings.speakParagraph&&speakFrom(x,y))return
     else if(action==='mark')toggleMark()
     else if(action==='prev'||action==='next'){
       if(settings.protectTap&&performance.now()-lastTurn.current<400)return
@@ -1611,7 +1557,7 @@ export default function Reader() {
     >
       {/* 顶部章节名常显：仅章节名，去掉「读书」前缀与右侧目录按钮 */}
       {(!settings.immersive || chrome || error) && <div className="reader-top reader-top-floating" onClick={e => e.stopPropagation()}>
-        <button className="icon-btn reader-top-back" onClick={leaveReader} aria-label="返回"><Icon name="back"/></button>
+        <BackButton className="reader-top-back" onBack={leaveReader} />
         <span className="reader-top-title">{(settings.showChapter||chrome)&&(current?.chapterName || data?.title || '正文')}</span><Status s={settings}/>
         <button className="icon-btn" aria-label="书签" onClick={toggleMark} aria-pressed={marks.some(m=>m.chapterUrl===current?.chapterUrl && m.bookmark?.page===page)}><Icon name="mark"/></button>
       </div>}
@@ -1642,7 +1588,7 @@ export default function Reader() {
                 fontSize: settings.fontSize + 'px', lineHeight: settings.lineHeight, fontFamily: fontCss
               }}
             >
-              <div className="page-sheet" onClick={isScrollMode?e=>{if(!settings.speakParagraph||!speakFrom(e.clientX,e.clientY))handleTap('center')}:undefined}>
+              <div className="page-sheet" onClick={isScrollMode ? () => handleTap('center') : undefined}>
                 <article
                   ref={i === page ? articleRef : undefined}
                   className="article"
@@ -1674,11 +1620,18 @@ export default function Reader() {
         </div>
       )}
 
-      {!chrome&&(tts.speaking||ttsActiveIdx>=0)&&<div className="mini-player">
-        <button onClick={()=>{setChrome(true);setPanel('tts')}}><Icon name="tts"/> {ttsActiveIdx+1} / {ttsQueueRef.current.length}</button>
-        <button onClick={()=>tts.speaking?stopTts(true):void startTts()}>{tts.speaking?'暂停':'继续'}</button>
-        <button onClick={()=>stopTts()}>结束</button>
-      </div>}
+      {!chrome && (ttsRunning || ttsActiveIdx >= 0 || ttsError) && (
+        <div className="mini-player" role="group" aria-label="听书播放栏" onClick={e => e.stopPropagation()}>
+          <button className="mini-info" aria-label="打开听书设置" onClick={() => { setChrome(true); setPanel('tts') }}>
+            <Icon name="tts" />
+            <span>{ttsError ? '播放失败' : ttsPreparing ? '准备中' : ttsProgress}</span>
+          </button>
+          <button className="mini-toggle" aria-label={ttsAction} onClick={toggleSpeech}>
+            <span><Icon name={ttsRunning ? 'pause' : 'play'} /></span>
+          </button>
+          <button className="mini-close" aria-label="结束朗读" onClick={() => stopTts()}><Icon name="close" /></button>
+        </div>
+      )}
       {toast && <div className="reader-toast" role="status">{toast}</div>}
 
       {pendingText && (
@@ -1724,25 +1677,19 @@ export default function Reader() {
           </div>
           {panel === 'tts' && (
             <div className="reader-panel settings-panel tts-panel">
-              <div className="panel-head">听书 <span className="muted">云端神经音色 · 预取后三章，跨章不间断</span></div>
-              <div className="set-line">
-                <span>播放</span>
-                <button className="btn primary" onClick={() => tts.speaking ? stopTts(true) : void startTts()}>{tts.speaking ? '暂停' : '开始朗读'}</button>
+              <div className="panel-head">
+                听书 <span className="muted" role="status">{ttsStatus}</span>
               </div>
-              {tts.speaking && (
-                <div className="set-line">
-                  <span>状态</span>
-                  <span className="small muted">云端神经语音 · 正在预取后续语音</span>
-                </div>
-              )}
+              {ttsError && <div className="tts-error" role="alert">{ttsError}</div>}
+              <button className="tts-play" onClick={toggleSpeech}>
+                <Icon name={ttsRunning ? 'pause' : 'play'} />{ttsAction}
+              </button>
               <div className="set-line">
                 <span>起点</span>
                 <div className="preset-row">
                   {([['chapter', '本章开头'], ['page', '本页开头']] as const).map(([scope, label]) => (
                     <button key={scope} className={tts.scope === scope ? 'on' : ''} onClick={() => {
-                      stopTts()
-                      setTts(t => ({ ...t, scope }))
-                      window.setTimeout(() => startTts(scope), 60)
+                      startTts(scope)
                     }}>{label}</button>
                   ))}
                 </div>
@@ -1755,8 +1702,7 @@ export default function Reader() {
                       ttsVoiceRef.current = v.sid
                       setTts(t => ({ ...t, voice: v.sid }))
                       try { localStorage.setItem('zyyue.ttsSid.v1', String(v.sid)) } catch { /* ignore */ }
-                      if (tts.speaking) { stopTts(); window.setTimeout(() => void startTts(), 60) }
-                      else showToast(`已选音色：${v.label}（点「开始朗读」试听）`)
+                      refreshVoices(tts.roleRead)
                     }}>{v.label}</button>
                   ))}
                 </div>
@@ -1770,8 +1716,7 @@ export default function Reader() {
                       try { localStorage.setItem('zyyue.ttsRoleRead.v1', next ? '1' : '0') } catch { /* ignore */ }
                       if (next !== tts.roleRead) {
                         setTts(t => ({ ...t, roleRead: next }))
-                        if (tts.speaking) { stopTts(); window.setTimeout(() => void startTts(), 60) }
-                        else showToast(next ? '已开启分角色朗读（对话按角色切换音色）' : '已关闭分角色朗读')
+                        refreshVoices(next)
                       }
                     }}>{label}</button>
                   ))}
@@ -1784,8 +1729,8 @@ export default function Reader() {
                     <button key={r} className={tts.rate === r ? 'on' : ''} onClick={() => {
                       ttsRateRef.current = r
                       try { localStorage.setItem('zyyue.ttsRate.v1', String(r)) } catch { /* ignore */ }
-                      if (tts.speaking) { stopTts(true); setTts(t => ({ ...t, rate: r })); window.setTimeout(() => startTts(), 60) }
-                      else setTts(t => ({ ...t, rate: r }))
+                      setTts(t => ({ ...t, rate: r }))
+                      if (tts.speaking) startTts(undefined, true)
                     }}>{r}×</button>
                   ))}
                 </div>
@@ -1796,29 +1741,11 @@ export default function Reader() {
                   {[0, 15, 30, 60].map(m => (
                     <button key={m} className={tts.minutes === m ? 'on' : ''} onClick={() => {
                       setTts(t => ({ ...t, minutes: m }))
-                      if (sleepTimerRef.current) { window.clearTimeout(sleepTimerRef.current); sleepTimerRef.current = null }
-                      if (m > 0 && tts.speaking) sleepTimerRef.current = window.setTimeout(() => { stopTts(); showToast(`已朗读 ${m} 分钟，定时关闭`) }, m * 60 * 1000)
+                      if (tts.speaking) scheduleSleep(m)
                     }}>{m === 0 ? '关闭' : m + '分'}</button>
                   ))}
                 </div>
               </div>
-              <div className="advanced">
-                <label>点段朗读（中间区域保留菜单）<input type="checkbox" checked={settings.speakParagraph} onChange={()=>patch({speakParagraph:!settings.speakParagraph})}/></label>
-                <label>按章节停止<select value={chapterTimer} onChange={e=>{remaining.current=+e.target.value;setChapterTimer(+e.target.value)}}>
-                {[0,1,2,3,5,10].map(n=><option key={n} value={n}>{n?n+' 章':'连续朗读'}</option>)}</select></label>
-                <div className="mini-row"><button onClick={()=>{
-                  const ids=favorite.includes(tts.voice)?favorite.filter(x=>x!==tts.voice):[tts.voice,...favorite]
-                  localStorage.setItem('zyyue.voices',JSON.stringify(ids));setFavorite(ids)
-                }}>{favorite.includes(tts.voice)?'取消收藏':'收藏音色'}</button>
-                <button onClick={()=>{stopTts(true);unlockAudioAutoplay();const token=ttsTokenRef.current;syncCloudToken(token)
-                  void speakCloud('你好，欢迎听书。今天也读一段喜欢的文字。',tts.voice,rateToPercent(tts.rate),'listen',token).then(r=>{if(!r.ok)showToast('试听未完成')})}}>试听</button></div>
-                {[favorite,recent].map((list,i)=><div className="mini-row" key={i}>{i?'最近':'收藏'}{list.map(id=><button key={id} onClick={()=>{stopTts();ttsVoiceRef.current=id;setTts(t=>({...t,voice:id}));localStorage.setItem('zyyue.ttsSid.v1',String(id))}}>{voices.find(v=>v.sid===id)?.label}</button>)}</div>)}
-                <label>指定角色<input placeholder="角色名" value={role} onChange={e=>setRole(e.target.value)}/></label>
-                <label><select value={roleVoice} onChange={e=>setRoleVoice(+e.target.value)}>{voices.map(v=><option key={v.sid} value={v.sid}>{v.label}</option>)}</select>
-                <button disabled={!role.trim()} onClick={()=>{const key=roleMapStorageKey(bookUrl);saveRoleMap(key,loadRoleMap(key).set(role.trim(),roleVoice));stopTts();showToast('已保存，开启分角色后生效')}}>保存角色音色</button></label>
-                <textarea placeholder="发音纠正，每行 原词=同音字，例如 重庆=虫庆" value={settings.dictionary} onChange={e=>patch({dictionary:e.target.value})}/>
-              </div>
-              <div className="font-source-note">云端神经语音在线合成，无需下载模型。开启"分角色"后，"某某说/道/问"引导的对话按角色分配同性别音色、同一角色全书稳定不跳变，旁白用所选音色。逐句高亮跟随，朗读时预合成后三章，网络较慢时可能需要等待。</div>
             </div>
           )}
 

@@ -1,12 +1,11 @@
+import BackButton from '../components/BackButton'
 import { Icon } from '../components/Icon'
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { generateSyncCode, loadSettings, saveSettings } from '../store'
 import { pullSync, pushSync } from '../sync'
 
 export default function Sync() {
   const [prefer,setPrefer]=useState<'local'|'remote'|'newest'>('newest')
-  const nav = useNavigate()
   const [code, setCode] = useState(() => loadSettings().syncCode || '')
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -62,7 +61,7 @@ export default function Sync() {
   return (
     <section className="page sync-page">
       <div className="mobile-head">
-        <button className="head-left head-back" onClick={() => nav(-1)}><Icon name="back"/></button>
+        <div className="head-left"><BackButton /></div>
         <div className="head-title">云端同步</div>
         <div className="head-right" />
       </div>

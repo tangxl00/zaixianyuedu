@@ -37,7 +37,6 @@ export default function Discover() {
   const [searchQuery, setSearchQuery] = useState(() => snapshot?.query || '')
   const [searchResults, setSearchResults] = useState<SearchBook[]>(() => snapshot?.results || [])
   const [searchStates, setSearchStates] = useState<SourceSearchState[]>([])
-  const [searchFilter, setSearchFilter] = useState(() => snapshot?.filter || 'all')
   const [searchLoading, setSearchLoading] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const nav = useNavigate()
@@ -109,7 +108,6 @@ export default function Discover() {
     setSearchQuery(value)
     setSearchResults([])
     setSearchStates([])
-    setSearchFilter('all')
     setSearchLoading(true)
     setError('')
     // URL 同步搜索词：点进详情后左上角返回（nav(-1)）会回到带 ?q= 的发现页，
@@ -133,16 +131,12 @@ export default function Discover() {
   // 搜索状态每次变化都写入快照，供详情页返回时原样还原。
   useEffect(() => {
     if (!searchQuery) return
-    saveDiscoverSearch({ query: searchQuery, results: searchResults, filter: searchFilter, sourceId, at: Date.now() })
-  }, [searchQuery, searchResults, searchFilter, sourceId])
-
-  useEffect(()=>{
-    const key='results-scroll:'+location.hash
-    const pos=sessionStorage.getItem(key)
-    if(snapshot && pos) requestAnimationFrame(()=>{window.scrollTo(0,Number(pos));sessionStorage.removeItem(key)})
-  },[])
+    saveDiscoverSearch({ query: searchQuery, results: searchResults, sourceId, at: Date.now() })
+  }, [searchQuery, searchResults, sourceId])
 
   function closeSearch() {
+    setHistoryOpen(false)
+    inputRef.current?.blur()
     controller.current?.abort()
     ++sequence.current
     setSearchLoading(false)
@@ -153,7 +147,6 @@ export default function Discover() {
     setSearchQuery('')
     setSearchResults([])
     setSearchStates([])
-    setSearchFilter('all')
     setKey('')
   }
 
@@ -169,7 +162,15 @@ export default function Discover() {
             className="discover-search-input"
             value={key}
             onFocus={() => setHistoryOpen(true)}
-            onChange={e=>{controller.current?.abort();sequence.current++;setSearchLoading(false);setKey(e.target.value)}}
+            onChange={e => {
+              if (searchQuery && !e.target.value) { closeSearch(); return }
+              controller.current?.abort()
+              sequence.current++
+              setSearchLoading(false)
+              setKey(e.target.value)
+            }}
+            onKeyDownCapture={e => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) closeSearch() }}
+            enterKeyHint="search" aria-label="搜索书名或作者"
             onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void doSearch(key) }}
             placeholder="搜索书名 / 作者"
             autoComplete="off"
@@ -177,6 +178,9 @@ export default function Discover() {
             autoCapitalize="off"
             spellCheck={false}
           />
+          {(searchQuery || key) && <button type="button" className="discover-clear" aria-label="清除搜索" onClick={closeSearch}>
+            <Icon name="close" />
+          </button>}
         </div>
         {historyOpen && (
           <div className="history-panel">
@@ -219,11 +223,8 @@ export default function Discover() {
 
       {searchQuery ? (
         <div className="discover-search-results">
-          <div className="inline-search-head">
-            <span>“{searchQuery}” 的搜索结果</span>
-            <button className="link" onClick={closeSearch}>返回分类</button>
-          </div>
-          <Results grid key={searchQuery} books={searchResults} filter={searchFilter} select={setSearchFilter} loading={searchLoading} error={error} states={searchStates} retry={()=>void doSearch(searchQuery)}/>
+          <Results key={searchQuery} books={searchResults} loading={searchLoading}
+            error={error} states={searchStates} retry={() => void doSearch(searchQuery)} />
         </div>
       ) : (
         <>
