@@ -65,7 +65,7 @@ export default function Library() {
     const map:Record<string,number>={}
     for(const b of books)if(b.local)map[b.url]=new Blob([await readBody(b)||'']).size
     setSizes(map)
-    setPrevious(!!(await library<string[]>('backup','getAllKeys')).length)
+    setPrevious((await library<string[]>('backup','getAllKeys')).includes('before'))
   }
   useEffect(()=>{void refresh().catch(e=>setMsg(String(e)));return()=>{stop.current=true}},[])
   async function run(job:()=>Promise<unknown>,label='操作中'){

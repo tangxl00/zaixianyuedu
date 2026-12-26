@@ -138,3 +138,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.discover-empty { text-align: center; padding: 22vh 20px 0; }
+.discover-empty h2 { font-size: 20px; margin: 0; }
+.discover-empty p { margin: 12px 0 24px; color: var(--muted); line-height: 1.65; font-size: 14px; }
+.discover-empty .btn { min-width: 138px; min-height: 44px; }

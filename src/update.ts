@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { Capacitor, registerPlugin } from '@capacitor/core'
 
-export const APP_VERSION = '2.2.2'
+export const APP_VERSION = '2.2.3'
 export const RELEASES_URL = 'https://github.com/tangxl00/zaixianyuedu/releases'
 
 export interface UpdateAsset {

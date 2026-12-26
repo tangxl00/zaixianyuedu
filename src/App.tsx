@@ -4,7 +4,6 @@ import { checkReadingCache } from './api'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { loadSettings,saveSettings } from './store'
-import { syncCloudSources } from './booksource/cloud-sync'
 import { syncAppConfig } from './app-config'
 import { autoCheckUpdate, useUpdateState } from './update'
 import Shelf from './pages/Shelf'
@@ -91,17 +90,6 @@ export default function App() {
     void autoCheckUpdate()
     const onVisible = () => {
       if (document.visibilityState === 'visible') void autoCheckUpdate()
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => document.removeEventListener('visibilitychange', onVisible)
-  }, [])
-
-  // 书源规则走云端：启动与每次回到前台静默检查，指纹变化才覆盖本地规则。
-  // 网络异常时静默保留本地书源，速读谷内置源不受影响。
-  useEffect(() => {
-    void syncCloudSources()
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') void syncCloudSources()
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)

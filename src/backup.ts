@@ -1,3 +1,5 @@
+import { CUSTOM_KEY, saveCustomSources } from './booksource/custom'
+import { ALL_SOURCES, normalizeImportedSource } from './booksource/registry'
 import { Capacitor } from '@capacitor/core'
 import { applySyncSnapshot, buildSyncSnapshot, loadSettings, loadShelf, saveSettings, type Settings, type SyncSnapshot } from './store'
 import { library, readBody, storeBody } from './library'
@@ -17,6 +19,7 @@ export async function snapshot(): Promise<Backup> {
   }
   const {syncCode,...prefs}=loadSettings()
   const extras=Object.fromEntries(configKeys.filter(k=>localStorage.getItem(k)!==null).map(k=>[k,localStorage.getItem(k)!]))
+  if (ALL_SOURCES.length) extras[CUSTOM_KEY] = JSON.stringify(ALL_SOURCES)
   return {format:'reader-1',data,prefs,missing,extras}
 }
 
@@ -74,6 +77,11 @@ export async function restore(raw:Backup) {
     if(['zyyue.blocked','zyyue.voices','zyyue.recentVoice','zyyue_custom_sources_v1'].includes(k)&&!Array.isArray(JSON.parse(v)))throw new Error('配置列表无效')
     if(['zyyue.layouts','zyyue.sources.v1','zyyue.ttsRoleMap.v1'].includes(k)&&!JSON.parse(v))throw new Error('配置内容无效')
   }
+  const restored = raw.extras?.[CUSTOM_KEY] ? (JSON.parse(raw.extras[CUSTOM_KEY]) as unknown[]).map(item => {
+    const source = normalizeImportedSource(item)
+    if (!source) throw new Error('备份中有无效书源')
+    return source
+  }) : null
   if(prefs.customFont&&!await library('books','get','font:'+prefs.customFont))prefs.customFont=''
   const original=await snapshot()
   const available = new Set(original.data.shelf.filter(b=>b.local && b.content).map(b=>b.url))
@@ -95,9 +103,13 @@ export async function restore(raw:Backup) {
   }
   const before=keys.map(k=>localStorage.getItem(k))
   try {
-    for(const k of configKeys)if(raw.extras?.[k]!=null)localStorage.setItem(k,raw.extras[k])
+    for(const k of configKeys)if(k!==CUSTOM_KEY && raw.extras?.[k]!=null)localStorage.setItem(k,raw.extras[k])
     applySyncSnapshot(data)
     saveSettings(prefs)
+    if (restored) {
+      await saveCustomSources(restored)
+      ALL_SOURCES.splice(0, ALL_SOURCES.length, ...restored)
+    }
   } catch (e) {
     keys.forEach(k=>localStorage.removeItem(k))
     before.forEach((v,i)=>{if(v!==null)localStorage.setItem(keys[i],v)})

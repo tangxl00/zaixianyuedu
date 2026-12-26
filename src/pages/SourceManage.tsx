@@ -1,18 +1,15 @@
 import BackButton from '../components/BackButton'
-import { useEffect, useRef, useState, type TouchEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type TouchEvent } from 'react'
 import {
-  ALL_SOURCES, removeSource, updateSource,
+  ALL_SOURCES, removeSource, removeSources, updateSource,
   type BookSource
 } from '../booksource/registry'
 import {limited as schedule} from '../health'
 import SourceImport from '../components/SourceImport'
 import { clearSourceCache, probeSource, type SourceProbe } from '../api'
 import { loadSourceEnabled, saveSourceEnabled } from '../store'
-import {
-  getCloudSyncState, syncCloudSources, markSourceEdited, markSourceRemoved,
-  type CloudSyncState
-} from '../booksource/cloud-sync'
 
+const LIST_BATCH = 100
 const RULE_KEYS = ['ruleSearch', 'ruleExplore', 'ruleBookInfo', 'ruleToc', 'ruleContent'] as const
 
 type TestSummary = {
@@ -47,54 +44,62 @@ export default function SourceManage() {
   const [testSummary, setTestSummary] = useState<TestSummary | null>(null)
   const [importing, setImporting] = useState(false)
   const [msg, setMsg] = useState('')
-  const [syncing, setSyncing] = useState(false)
-  const [cloudState, setCloudState] = useState<CloudSyncState>(() => getCloudSyncState())
+  const [saving, setSaving] = useState(false)
+  const [visible, setVisible] = useState(LIST_BATCH)
   const [openId, setOpenId] = useState<string | null>(null)
   const [editId, setEditId] = useState<string | null>(null)
   const [editForm, setEditForm] = useState({ name: '', url: '', searchUrl: '', group: '', rules: '' })
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const touchX = useRef<number | null>(null)
+  const probeRun = useRef(0)
 
-  useEffect(() => {
-    // 首次启动时，书源请求可能在进入管理页之后才完成。
-    const readSources = () => {
-      setSources([...ALL_SOURCES])
-      setCloudState(getCloudSyncState())
-    }
-    window.addEventListener('zyyue-sources', readSources)
-    readSources()
-    return () => window.removeEventListener('zyyue-sources', readSources)
-  }, [])
+  const ordered = useMemo(() => {
+    const score = (id: string) => (latency[id]?.state === 'ok' ? 100000 : 0) - Math.min(99999, latency[id]?.ms ?? 99999)
+    return [...sources].sort((a, b) => score(b.id) - score(a.id))
+  }, [latency, sources])
 
-  function refresh() {
+  useEffect(() => () => { probeRun.current++ }, [])
+
+  function notifyChange() {
     clearSourceCache()
     window.dispatchEvent(new Event('zyyue-sources'))
   }
 
-  async function syncFromCloud(force = false) {
-    setSyncing(true)
-    setMsg('')
-    const result = await syncCloudSources(force ? 'restore' : 'manual')
-    setMsg(result.message)
-    setSyncing(false)
+  function refresh() {
+    // 旧站点的延迟结果不可用于删除刚替换过的规则。
+    probeRun.current++
+    setTesting(false)
+    setTestSummary(null)
+    const previous = new Map(sources.map(s => [s.id, s]))
+    const retained = new Set(ALL_SOURCES.filter(s => previous.has(s.id)).map(s => s.id))
+    const nextState = Object.fromEntries(Object.entries(sourceState).filter(([id]) => retained.has(id)))
+    if (Object.keys(nextState).length !== Object.keys(sourceState).length) {
+      try {
+        saveSourceEnabled(nextState)
+        setSourceState(nextState)
+      } catch { window.dispatchEvent(new Event('storage-full')) }
+    }
+    const unchanged = new Set(ALL_SOURCES.filter(s => previous.get(s.id) === s).map(s => s.id))
+    setLatency(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => unchanged.has(id))))
+    setSources([...ALL_SOURCES])
+    notifyChange()
   }
 
   const isOn = (s: BookSource) => {
-    if (s.id === 'suduguu') return true
     const saved = sourceState[s.id]
     return saved === undefined ? !!s.enabledDefault : saved
   }
 
   function toggleSource(s: BookSource) {
-    // 红线：速读谷是兜底源，UI 与持久化都不允许关闭。
-    if (s.id === 'suduguu') return
     const next = { ...sourceState, [s.id]: !isOn(s) }
+    try { saveSourceEnabled(next) }
+    catch { setMsg('无法保存启用状态，请检查设备存储空间。'); return }
     setSourceState(next)
-    saveSourceEnabled(next)
-    refresh()
+    notifyChange()
   }
 
   async function testSources() {
+    const run = ++probeRun.current
     setTesting(true)
     setMsg('')
     setTestSummary(null)
@@ -102,10 +107,13 @@ export default function SourceManage() {
     const results: Record<string, SourceProbe> = {}
     let done = 0
     await Promise.all(sources.map(async s => {
-      results[s.id] = await schedule(()=>probeSource(s))
+      const result = await schedule(async () => run === probeRun.current ? probeSource(s) : null)
+      if (!result || run !== probeRun.current) return
+      results[s.id] = result
       done++
       setTestProgress({ done, total: sources.length })
     }))
+    if (run !== probeRun.current) return
     setLatency(results)
     setTesting(false)
 
@@ -117,8 +125,8 @@ export default function SourceManage() {
     for (const s of sources) {
       const state = results[s.id]?.state
       if (state === 'ok') available++
-      else if (state === 'limited') { limited++; if (!s.builtin) deletableIds.push(s.id) }
-      else if (state === 'down') { down++; if (!s.builtin) deletableIds.push(s.id) }
+      else if (state === 'limited') { limited++; deletableIds.push(s.id) }
+      else if (state === 'down') { down++; deletableIds.push(s.id) }
       else unknown++
     }
     setTestSummary({
@@ -132,17 +140,19 @@ export default function SourceManage() {
     })
   }
 
-  function deleteUnavailableSources() {
-    if (!testSummary) return
-    let removed = 0
-    for (const id of testSummary.deletableIds) {
-      if (removeSource(id)) { markSourceRemoved(id); removed++ }
+  async function deleteUnavailableSources() {
+    if (!testSummary || saving) return
+    setSaving(true)
+    try {
+      const removed = await removeSources(testSummary.deletableIds)
+      refresh()
+      setMsg('已删除 ' + removed + ' 个书源')
+    } catch {
+      setMsg('删除失败，请检查本机存储后重试。')
+    } finally {
+      setTestSummary(null)
+      setSaving(false)
     }
-    const ids = new Set(testSummary.deletableIds)
-    setLatency(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.has(id))))
-    setTestSummary(null)
-    refresh()
-    setMsg(`已删除 ${removed} 个不可用书源，内置锁定源保留`)
   }
 
   function onTouchStart(e: TouchEvent<HTMLDivElement>, id: string) {
@@ -159,7 +169,7 @@ export default function SourceManage() {
   }
 
   function startEdit(s: BookSource) {
-    if (s.builtin) return
+    setMsg('')
     setEditId(s.id)
     setEditForm({
       name: s.bookSourceName,
@@ -175,11 +185,15 @@ export default function SourceManage() {
     setOpenId(null)
   }
 
-  function saveEdit() {
-    if (!editId) return
+  async function saveEdit() {
+    if (!editId || saving) return
     let rules: Record<string, unknown> = {}
     try { rules = JSON.parse(editForm.rules || '{}') }
     catch { setMsg('规则 JSON 解析失败，未保存'); return }
+    if (!rules || Array.isArray(rules) || typeof rules !== 'object') {
+      setMsg('规则应为 JSON 对象，未保存')
+      return
+    }
     const patch: Record<string, unknown> = {
       bookSourceName: editForm.name.trim() || '未命名书源',
       bookSourceUrl: editForm.url.trim(),
@@ -189,23 +203,36 @@ export default function SourceManage() {
     for (const k of RULE_KEYS) {
       if (rules[k] && typeof rules[k] === 'object') patch[k] = rules[k]
     }
-    const ok = updateSource(editId, patch as Partial<BookSource>)
-    if (!ok) { setMsg('更新失败：内置源不可编辑或域名冲突'); return }
-    markSourceEdited(editId)
-    refresh()
-    setEditId(null)
-    setMsg('书源已更新')
+    setSaving(true)
+    try {
+      if (!await updateSource(editId, patch as Partial<BookSource>)) {
+        setMsg('更新失败，请检查书源地址或域名是否重复。')
+        return
+      }
+      refresh()
+      setEditId(null)
+      setMsg('书源已更新')
+    } catch {
+      setMsg('保存失败，请检查本机存储后重试。')
+    } finally {
+      setSaving(false)
+    }
   }
 
-  function doDelete() {
-    if (!deleteId) return
-    const ok = removeSource(deleteId)
-    setDeleteId(null)
-    setOpenId(null)
-    if (!ok) { setMsg('删除失败：内置源不可删除'); return }
-    markSourceRemoved(deleteId)
-    refresh()
-    setMsg('书源已删除')
+  async function doDelete() {
+    if (!deleteId || saving) return
+    setSaving(true)
+    try {
+      const ok = await removeSource(deleteId)
+      refresh()
+      setMsg(ok ? '书源已删除' : '此书源已不存在。')
+    } catch {
+      setMsg('删除失败，请检查本机存储后重试。')
+    } finally {
+      setDeleteId(null)
+      setOpenId(null)
+      setSaving(false)
+    }
   }
 
   const editSource = editId ? sources.find(s => s.id === editId) : undefined
@@ -220,23 +247,15 @@ export default function SourceManage() {
       </div>
 
       <div className="sm-toolbar">
-        <button className="btn primary" disabled={syncing} onClick={() => void syncFromCloud()}>{syncing ? '同步中…' : '同步云端书源'}</button>
-        <button className="btn" onClick={() => { setMsg(''); setImporting(true) }}>导入书源</button>
-        <button className="btn" onClick={testSources} disabled={testing}>{testing ? '检测中…' : '检测书源延迟'}</button>
+        <button className="btn primary" onClick={() => { setMsg(''); setImporting(true) }}>导入书源</button>
+        <button className="btn" onClick={testSources} disabled={testing || !sources.length}>{testing ? '检测中…' : '检测书源延迟'}</button>
       </div>
-      {msg && <div className="sm-msg">{msg}</div>}
+      {msg && !editSource && <div className="sm-msg" role="status">{msg}</div>}
 
       <div className="sm-summary">
-        共 {sources.length} 个书源 · 启用 {sources.filter(isOn).length} 个 · 速读谷为默认内置源
+        共 {sources.length} 个书源 · 启用 {sources.filter(isOn).length} 个
       </div>
-      <div className="sm-cloud">
-        <span>云端规则：{cloudState.syncedAt ? new Date(cloudState.syncedAt).toLocaleString('zh-CN', { hour12: false }) : '尚未同步'}{cloudState.hash ? ` · ${cloudState.hash}` : ''}</span>
-        {cloudState.removed.length + cloudState.edited.length > 0 && (
-          <button className="btn ghost sm-cloud-reset" disabled={syncing} onClick={() => void syncFromCloud(true)}>
-            强制恢复官方规则（{cloudState.removed.length + cloudState.edited.length} 项本地改动）
-          </button>
-        )}
-      </div>
+      {!sources.length && <div className="empty small"><p>暂无书源</p><p>点击「导入书源」，选择本地 JSON 文件或输入书源链接。</p></div>}
       {testing && (
         <div className="sm-progress">
           <div className="sm-progress-track">
@@ -250,22 +269,16 @@ export default function SourceManage() {
       )}
 
       <div className="sm-list">
-        {[...sources].sort((a,b)=>{
-          const score=(id:string)=>(latency[id]?.state==='ok'?100000:0)-Math.min(99999,latency[id]?.ms||99999)
-          return score(b.id)-score(a.id)
-        }).map(s => {
-          const locked = !!s.builtin
+        {ordered.slice(0, visible).map(s => {
           const on = isOn(s)
           const p = latency[s.id]
-          const opened = openId === s.id && !locked
+          const opened = openId === s.id
           return (
             <div className={'sm-item' + (opened ? ' sm-open' : '') + (on ? '' : ' sm-off')} key={s.id}>
-              {!locked && (
-                <div className="sm-ops">
-                  <button onClick={() => startEdit(s)}>编辑</button>
-                  <button className="danger" onClick={() => setDeleteId(s.id)}>删除</button>
-                </div>
-              )}
+              <div className="sm-ops" aria-hidden={!opened}>
+                <button tabIndex={opened ? 0 : -1} onClick={() => startEdit(s)}>编辑</button>
+                <button tabIndex={opened ? 0 : -1} className="danger" onClick={() => setDeleteId(s.id)}>删除</button>
+              </div>
               <div
                 className="sm-row"
                 onTouchStart={e => onTouchStart(e, s.id)}
@@ -273,22 +286,15 @@ export default function SourceManage() {
                 onClick={() => { if (opened) setOpenId(null) }}
               >
                 <div className="sm-head">
-                  <div className="sm-name">
-                    {s.bookSourceName}
-                    {locked && <span className="sm-builtin">内置</span>}
-                  </div>
+                  <div className="sm-name">{s.bookSourceName}</div>
                   <div className="sm-head-actions">
-                    {!locked && (
-                      <button className="sm-hint" onClick={e => { e.stopPropagation(); setOpenId(opened ? null : s.id) }}>⋯</button>
-                    )}
-                    {s.id === 'suduguu' ? (
-                      <span className="source-switch locked on">内置锁定</span>
-                    ) : (
-                      <button
-                        className={'source-switch' + (on ? ' on' : '')}
-                        onClick={e => { e.stopPropagation(); toggleSource(s) }}
-                      >{on ? '启用' : '停用'}</button>
-                    )}
+                    <button className="sm-hint" aria-label={s.bookSourceName + '的更多操作'} aria-expanded={opened}
+                      onClick={e => { e.stopPropagation(); setOpenId(opened ? null : s.id) }}>⋯</button>
+                    <button
+                      className={'source-switch' + (on ? ' on' : '')}
+                      aria-pressed={on}
+                      onClick={e => { e.stopPropagation(); toggleSource(s) }}
+                    >{on ? '启用' : '停用'}</button>
                   </div>
                 </div>
                 <div className="source-url">{s.bookSourceUrl}</div>
@@ -300,6 +306,9 @@ export default function SourceManage() {
             </div>
           )
         })}
+        {visible < sources.length && <button className="btn ghost sm-more" onClick={() => setVisible(n => n + LIST_BATCH)}>
+          加载更多（剩余 {sources.length - visible} 个）
+        </button>}
       </div>
 
       {importing && <SourceImport sources={sources} onClose={() => setImporting(false)} onImported={stat => {
@@ -309,7 +318,7 @@ export default function SourceManage() {
       }} />}
 
       {editSource && (
-        <div className="shelf-dialog-mask" onClick={() => setEditId(null)}>
+        <div className="shelf-dialog-mask" onClick={() => { if (!saving) setEditId(null) }}>
           <div className="sm-dialog" onClick={e => e.stopPropagation()}>
             <div className="shelf-dialog-title">编辑书源</div>
             <div className="sm-field"><label>名称</label><input value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} /></div>
@@ -317,42 +326,43 @@ export default function SourceManage() {
             <div className="sm-field"><label>搜索地址</label><input value={editForm.searchUrl} onChange={e => setEditForm({ ...editForm, searchUrl: e.target.value })} /></div>
             <div className="sm-field"><label>分组</label><input value={editForm.group} onChange={e => setEditForm({ ...editForm, group: e.target.value })} /></div>
             <div className="sm-field"><label>规则 JSON（高级）</label><textarea rows={6} value={editForm.rules} onChange={e => setEditForm({ ...editForm, rules: e.target.value })} /></div>
+            {msg && <p role="alert" className="sm-msg">{msg}</p>}
             <div className="sm-dialog-actions">
-              <button className="btn primary" onClick={saveEdit}>保存</button>
-              <button className="btn ghost" onClick={() => setEditId(null)}>取消</button>
+              <button className="btn primary" disabled={saving} onClick={saveEdit}>保存</button>
+              <button className="btn ghost" disabled={saving} onClick={() => setEditId(null)}>取消</button>
             </div>
           </div>
         </div>
       )}
 
       {deleteSource && (
-        <div className="shelf-dialog-mask" onClick={() => setDeleteId(null)}>
+        <div className="shelf-dialog-mask" onClick={() => { if (!saving) setDeleteId(null) }}>
           <div className="shelf-dialog">
             <div className="shelf-dialog-title">删除书源</div>
             <div className="shelf-dialog-body">确定删除「{deleteSource.bookSourceName}」？此操作不可恢复。</div>
             <div className="shelf-dialog-actions">
-              <button className="btn ghost" onClick={() => setDeleteId(null)}>取消</button>
-              <button className="btn danger" onClick={doDelete}>删除</button>
+              <button className="btn ghost" disabled={saving} onClick={() => setDeleteId(null)}>取消</button>
+              <button className="btn danger" disabled={saving} onClick={doDelete}>删除</button>
             </div>
           </div>
         </div>
       )}
 
       {testSummary && (
-        <div className="shelf-dialog-mask" onClick={() => setTestSummary(null)}>
-          <div className="sm-dialog">
+        <div className="shelf-dialog-mask" onClick={() => { if (!saving) setTestSummary(null) }}>
+          <div className="sm-dialog" onClick={e => e.stopPropagation()}>
             <div className="shelf-dialog-title">书源检测完成</div>
             <div className="sm-dialog-body">
               <p>共检测 {testSummary.total} 个书源：可用 {testSummary.available} 个，不可用 {testSummary.unavailable} 个。</p>
               <p>不可用明细：站点限制 {testSummary.limited} 个，不可达 {testSummary.down} 个。</p>
               {testSummary.unknown > 0 && <p>另有 {testSummary.unknown} 个网络受限，暂不计入删除。</p>}
-              <p className="warn-text">是否删除 {testSummary.deletableIds.length} 个不可用书源？内置锁定源不会被删除。</p>
+              {testSummary.deletableIds.length > 0 && <p className="warn-text">本次仅检测站点响应。是否删除这 {testSummary.deletableIds.length} 个书源？</p>}
             </div>
             <div className="shelf-dialog-actions">
-              <button className="btn ghost" onClick={() => setTestSummary(null)}>保留</button>
+              <button className="btn ghost" disabled={saving} onClick={() => setTestSummary(null)}>保留</button>
               <button
                 className="btn danger"
-                disabled={testSummary.deletableIds.length === 0}
+                disabled={saving || testSummary.deletableIds.length === 0}
                 onClick={deleteUnavailableSources}
               >删除不可用书源</button>
             </div>

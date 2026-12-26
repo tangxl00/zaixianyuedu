@@ -5,11 +5,11 @@ import {
 } from './booksource/engine'
 import { ALL_SOURCES, sourceForUrl, type BookSource } from './booksource/registry'
 import {
-  isQimao, isQimaoUrl, qimaoSearch, qimaoBookInfo, qimaoToc, qimaoContent,
+  isQimao, qimaoSearch, qimaoBookInfo, qimaoToc, qimaoContent,
   parseQimaoBookUrl
 } from './booksource/qimao-adapter'
 import { toSimplified } from './booksource/zh'
-import { loadSourceEnabled } from './store'
+import { loadShelf, loadSourceEnabled } from './store'
 import { relayProbeUrl, relayRawUrl } from './config'
 import { library } from './library'
 import { CACHE_LIMIT_BYTES, idbGetContent, idbSetContent, idbClearContent, idbContentStats } from './content-idb'
@@ -70,6 +70,7 @@ class BoundedMap<K,V> extends Map<K,V>{
   set(k:K,v:V){super.set(k,v);if(this.size>80)this.delete(this.keys().next().value!);return this}
 }
 const bookCache = new BoundedMap<string, BookInfo>()
+const staticLists = new WeakMap<BookSource, { at: number; books: SearchBook[] }>()
 const tocCache = new BoundedMap<string, { chapters: Chapter[]; nextUrl: string }>()
 class RecentContent extends Map<string, ContentResult> {
   set(key: string, value: ContentResult) {
@@ -111,6 +112,7 @@ async function inspectCache(manual: boolean): Promise<ReadingCache> {
     await idbClearContent()
     localStorage.removeItem(DISK_CACHE_KEY)
     diskCache = {}
+    for (const source of ALL_SOURCES) staticLists.delete(source)
     bookCache.clear()
     tocCache.clear()
     contentCache.clear()
@@ -167,6 +169,8 @@ let enabledSourcesCache: BookSource[] | null = null
 
 export function clearSourceCache(): void {
   enabledSourcesCache = null
+  for (const source of ALL_SOURCES) staticLists.delete(source)
+  exploreCache.clear()
   bookCache.clear()
   tocCache.clear()
   contentCache.clear()
@@ -176,8 +180,6 @@ export function getEnabledSources(): BookSource[] {
   if (enabledSourcesCache) return enabledSourcesCache
   const state = loadSourceEnabled()
   enabledSourcesCache = ALL_SOURCES.filter(s => {
-    // 红线：内置兜底源（速读谷）永远参与搜索，持久化状态不能关闭它。
-    if (s.builtin && s.id === 'suduguu') return true
     const saved = state[s.id]
     return saved === undefined ? s.enabledDefault : saved
   })
@@ -228,6 +230,8 @@ function base64ToArrayBuffer(value: string): ArrayBuffer {
 // ArrayBuffer、字节数组、base64 字符串（常缺末尾 padding）或 data URI。统一稳健解码，
 // 历史多次因 base64 未补 padding 导致正文/分类解析为 0 条（表现为「暂无书籍」）。
 function decodeNativeData(data: unknown, charset: string): string {
+  if (data && typeof data === 'object' && !(data instanceof ArrayBuffer) &&
+      (!Array.isArray(data) || !data.length || typeof data[0] !== 'number')) return JSON.stringify(data)
   if (data instanceof ArrayBuffer) return decodeHtml(data, charset)
   if (Array.isArray(data)) return decodeHtml(new Uint8Array(data).buffer, charset)
   if (typeof data === 'string') {
@@ -239,7 +243,7 @@ function decodeNativeData(data: unknown, charset: string): string {
       try {
         const padded = clean + '='.repeat((4 - (clean.length % 4)) % 4)
         const html = decodeHtml(base64ToArrayBuffer(padded), charset)
-        if (html && /<[a-z][\s\S]*>/i.test(html)) return html
+        if (html && /<[a-z][\s\S]*>|^\s*[\[{]/i.test(html)) return html
       } catch (e) { /* 继续走原样返回，由上层校验拦截 */ }
     }
     return data
@@ -249,6 +253,9 @@ function decodeNativeData(data: unknown, charset: string): string {
 
 // 判定响应是否为有效 HTML 页面；非 HTML（base64 文本 / SPA 壳 / 错误页）必须走 relay 兜底。
 function looksLikeHtml(text: string): boolean {
+  if (/^\s*[\[{]/.test(text)) {
+    try { return typeof JSON.parse(text) === 'object' } catch { return false }
+  }
   if (!text || text.length < 120) return false
   if (/<div id="root"[\s>]/.test(text) || /<title>读书<\/title>/.test(text)) return false
   return /<html|<body|<div|<ul|<li|<table|<article|<section/i.test(text)
@@ -296,6 +303,68 @@ async function requestDirect(url: string, charset: string, referer: string, ua: 
   return text
 }
 
+// 旧式搜索表单会用 Location 指向一次性的搜索结果页。只允许一个同源数字编号。
+function searchResultLocation(url: string, headers: Record<string, string>): string {
+  const start = new URL(url)
+  const location = Object.entries(headers).find(([k]) => k.toLowerCase() === 'location')?.[1]
+  if (start.protocol !== 'https:' || !/^\/e\/search\/index(?:page|search)?\.php$/.test(start.pathname) ||
+      !location || location.length > 512) throw new Error('不支持的搜索跳转')
+  const next = new URL(location, start)
+  if (next.origin !== start.origin || next.username || next.password || next.hash ||
+      !/^\/e\/search\/result\/\?searchid=\d{1,18}$/.test(next.pathname + next.search)) {
+    throw new Error('无效的搜索结果地址')
+  }
+  return next.href
+}
+
+// 表单始终直连，禁止客户端自动跳转。若结果页单独返回，用它解析相对链接。
+function requestSearch(target: ReturnType<typeof resolveSearchUrl>, source: RuleSet, signal?: AbortSignal) {
+  const { url, body, charset } = target
+  if (body === undefined) return requestHtml(url, charset, source, signal).then(html => ({ html, base: url }))
+  return guarded(source.bookSourceUrl, async () => {
+    if (signal?.aborted) throw new Error('已取消')
+    const headers = { 'Content-Type': 'application/x-www-form-urlencoded' }
+    const timeout = 10000
+    let text: string
+    let base = url
+    if (isNative) {
+      let resp = await withTimeout(CapacitorHttp.post({
+        url, data: body, disableRedirects: true, responseType: 'arraybuffer',
+        connectTimeout: timeout, readTimeout: timeout,
+        headers: { ...headers, 'User-Agent': UA, Referer: new URL(url).origin + '/' }
+      }), timeout, 'search')
+      if ([301, 302, 303].includes(resp.status)) {
+        if (signal?.aborted) throw new Error('已取消')
+        base = searchResultLocation(url, resp.headers)
+        resp = await withTimeout(CapacitorHttp.get({
+          url: base, disableRedirects: true, responseType: 'arraybuffer',
+          connectTimeout: timeout, readTimeout: timeout,
+          headers: { 'User-Agent': UA, Referer: url }
+        }), timeout, 'search result')
+      }
+      if (resp.status < 200 || resp.status >= 300) throw new Error('HTTP ' + resp.status)
+      text = decodeNativeData(resp.data, charset)
+    } else {
+      const controller = new AbortController()
+      const abort = () => controller.abort()
+      const timer = setTimeout(abort, timeout)
+      signal?.addEventListener('abort', abort, { once: true })
+      try {
+        const resp = await fetch(url, { method: 'POST', body, headers, credentials: 'omit',
+          redirect: 'error', signal: controller.signal })
+        if (!resp.ok) throw new Error('HTTP ' + resp.status)
+        text = decodeHtml(await resp.arrayBuffer(), charset)
+      } finally {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', abort)
+      }
+    }
+    if (signal?.aborted) throw new Error('已取消')
+    if (!looksLikeHtml(text)) throw new Error('搜索响应无效')
+    return { html: text, base }
+  }, signal)
+}
+
 // 详情页/目录页/正文页必须沿用书源声明的编码（多数飞卢源 searchUrl 后缀带 gbk/gb2312）。
 // 历史版本在这三处硬编码 utf-8，导致 GBK 站点的章节列表与正文整片乱码。
 function sourceCharset(source: RuleSet): string {
@@ -316,7 +385,9 @@ function requestHtml(url:string,charset:string,source:RuleSet,signal?:AbortSigna
   return guarded(source.bookSourceUrl,()=>fetchPage(url,charset,source,signal),signal)
 }
 async function fetchPage(url: string, charset: string, source: RuleSet,signal?:AbortSignal): Promise<string> {
-  const referer = source.bookSourceUrl + '/'
+  const target = new URL(url)
+  if (!/^https?:$/.test(target.protocol) || target.username || target.password) throw new Error('书源链接无效')
+  const referer = new URL(source.bookSourceUrl).origin + '/'
   // 1) 直连（移动 UA），3s 快速失败
   try {
     return await requestDirect(url, charset, referer,UA,signal)
@@ -476,28 +547,26 @@ function withCleanCover<T extends object>(obj: T): T {
 
 // 单个书源的搜索：带超时与重试。
 async function searchOneSource(source: BookSource, key: string,signal?:AbortSignal): Promise<SearchBook[]> {
-  // 七猫专用通道：按域名识别，绕过通用规则引擎与 HTML 抓取。
-  if (isQimao(source)) return (await guarded(source.id,()=>qimaoSearch(key),signal)).map(b => qimaoBook(b, source))
-  const isFallback = false
-  const attempts = 1
-  let lastError: unknown
-  for (let i = 0; i < attempts; i++) {
-    try {
-      const target = resolveSearchUrl(source, key)
-      const html = await requestHtml(target.url, target.charset, source,signal)
-      const list = parseSearch(html, source) as unknown as Record<string, string>[]
-      return list.map(item => withCleanCover(applyTraditional({
-        ...item,
-        sourceId: source.id,
-        sourceName: source.bookSourceName,
-        traditional: !!source.traditional
-      }, !!source.traditional))) as unknown as SearchBook[]
-    } catch (e) {
-      lastError = e
-      if (i < attempts - 1) await new Promise(r => setTimeout(r, 300 * (i + 1)))
-    }
+  // 同域的公开网页也可能有自己的 HTML 规则，优先按用户导入的规则解析。
+  if (isQimao(source) && !source.ruleSearch?.bookList) return (await guarded(source.id,()=>qimaoSearch(key),signal)).map(b => qimaoBook(b, source))
+  if (signal?.aborted) throw new Error('已取消')
+  const local = source.ruleSearch?.localFilter === 'true' && !/\{\s*key\s*\}/.test(source.searchUrl || '')
+  const cached = local && staticLists.get(source)
+  if (cached && Date.now() - cached.at < 300000) return exactOnly(cached.books, key)
+  const generation = cacheGeneration
+  const target = resolveSearchUrl(source, key)
+  const { html, base } = await requestSearch(target, source, signal)
+  const books = parseSearch(html, source, base).map(item => withCleanCover(applyTraditional({
+    ...item,
+    sourceId: source.id,
+    sourceName: source.bookSourceName,
+    traditional: !!source.traditional
+  }, !!source.traditional))) as unknown as SearchBook[]
+  if (!local) return books
+  if (books.length && books.length <= 1500 && generation === cacheGeneration) {
+    staticLists.set(source, { at: Date.now(), books })
   }
-  throw lastError
+  return exactOnly(books, key)
 }
 
 // 多源同步搜索：每个书源独立并发，任一源返回即推送一次结果，
@@ -559,7 +628,7 @@ export async function explore(groupUrl: string, sourceId?: string, fresh = false
   const sources = sourceId ? ALL_SOURCES.filter(s => s.id === sourceId) : getEnabledSources()
   const results = await Promise.allSettled(sources.map(async source => {
     // 七猫发现页：官方 API 没有对应分类页，用分类名走搜索通道。
-    if (isQimao(source)) {
+    if (isQimao(source) && !source.ruleSearch?.bookList) {
       const keyword = SOURCE_CATEGORY_NAME(groupUrl)
       if (!keyword) return []
       return (await qimaoSearch(keyword)).map(b => qimaoBook(b, source))
@@ -571,13 +640,13 @@ export async function explore(groupUrl: string, sourceId?: string, fresh = false
     if (ownPath) {
       const full = absoluteUrl(ownPath, source.bookSourceUrl)
       const html = await requestHtml(full, sourceCharset(source), source)
-      list = parseExplore(html, source) as unknown as Record<string, string>[]
+      list = parseExplore(html, source, full) as unknown as Record<string, string>[]
     } else {
       const keyword = SOURCE_CATEGORY_NAME(groupUrl)
       if (!keyword) return []
       const target = resolveSearchUrl(source, keyword)
-      const html = await requestHtml(target.url, target.charset, source)
-      list = parseSearch(html, source) as unknown as Record<string, string>[]
+      const { html, base } = await requestSearch(target, source)
+      list = parseSearch(html, source, base) as unknown as Record<string, string>[]
     }
     return list.map(item => withCleanCover(applyTraditional({
       ...item,
@@ -656,10 +725,23 @@ function sourceOf(url: string, sourceId?: string): BookSource {
 
 export async function getBook(url: string, sourceId?: string): Promise<BookInfo> {
   const generation = cacheGeneration
-  const source = sourceOf(url, sourceId)
+  let source: BookSource
+  try {
+    source = sourceOf(url, sourceId)
+  } catch (error) {
+    // 没有匹配的规则时，已下载的书籍仍可从书架进入详情并续读。
+    const saved = diskGet<BookInfo>('book', url)
+    if (saved?.name) return saved
+    const book = loadShelf().find(b => b.url === url)
+    const toc = book && await library<Toc>('downloads', 'get', 'toc:' + url).catch(() => null)
+    if (!book || !toc?.chapters.length) throw error
+    return { name: book.name, author: book.author, kind: '', wordCount: '',
+      lastChapter: toc.chapters[toc.chapters.length - 1].chapterName, intro: '书源已移除，可继续阅读已下载的章节。',
+      coverUrl: book.coverUrl, tocUrl: url, bookUrl: url }
+  }
   const full = absoluteUrl(url, source.bookSourceUrl)
   // 七猫书籍 URL 使用 qimao:// scheme，absoluteUrl 不会改动它。
-  if (isQimao(source) || isQimaoUrl(full)) {
+  if (/^qimao:\/\//i.test(full)) {
     const cached = bookCache.get(full)
     if (cached) return cached
     const id = parseQimaoBookUrl(full)
@@ -690,8 +772,8 @@ export async function getBook(url: string, sourceId?: string): Promise<BookInfo>
   return final
 }
 
-export function getToc(url: string, sourceId?: string): Promise<Toc> {
-  const key = absoluteUrl(url,sourceOf(url,sourceId).bookSourceUrl)
+export async function getToc(url: string, sourceId?: string): Promise<Toc> {
+  const key = (sourceId || '') + '|' + url
   if(!navigator.onLine) return library<Toc>('downloads','get','toc:'+url).then(t=>t || loadToc(url,sourceId))
   const existing = tocJobs.get(key)
   if (existing) return existing
@@ -706,9 +788,11 @@ export function getToc(url: string, sourceId?: string): Promise<Toc> {
 
 async function loadToc(url: string, sourceId?: string): Promise<{ chapters: Chapter[]; nextUrl: string }> {
   const generation = cacheGeneration
+  const saved = tocCache.get(url) || diskGet<Toc>('toc', url)
+  if (saved?.chapters.length && (!saved.nextUrl || !navigator.onLine)) return saved
   const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
-  if (isQimao(source) || isQimaoUrl(full)) {
+  if (/^qimao:\/\//i.test(full)) {
     const cached = tocCache.get(full)
     if (cached) return cached
     const id = parseQimaoBookUrl(full)
@@ -719,14 +803,20 @@ async function loadToc(url: string, sourceId?: string): Promise<{ chapters: Chap
     return result
   }
   const cached = tocCache.get(full)
-  if (cached && cached.chapters.length > 0) return cached
-  if (cached) tocCache.delete(full)
+  if (cached?.chapters.length && !cached.nextUrl) return cached
+  if (cached && !cached.chapters.length) tocCache.delete(full)
   const disk = diskGet<{ chapters: Chapter[]; nextUrl: string }>('toc', full)
   if (disk && disk.chapters.length > 0) { tocCache.set(full, disk); return disk }
   if (disk) dropDisk('toc', full)
-  const html = await requestHtml(full, sourceCharset(source), source)
-  let r = parseToc(html, source, full)
-  // 全本小说网等站点的详情页只给出目录链接。仅在规则明确且本页为空时跟随一次。
+  // 长目录按批加载。上次尚未读完的目录仅在内存中保留，下次从下一页继续。
+  const charset = sourceCharset(source)
+  const r0 = cached?.chapters.length && cached.nextUrl ? cached : undefined
+  const html = r0 ? '' : await requestHtml(full, charset, source)
+  let r: ReturnType<typeof parseToc> = r0
+    ? { chapters: r0.chapters.map(c => ({ ...c })), nextUrl: r0.nextUrl }
+    : parseToc(html, source, full)
+  let tocPage = full
+  // 详情页只提供目录链接时，在同一站点跟随一次。
   if (!r.chapters.length && source.ruleBookInfo?.tocUrl) {
     const candidate = parseBookInfo(html, source, full).tocUrl
     let toc: URL | undefined
@@ -738,9 +828,33 @@ async function loadToc(url: string, sourceId?: string): Promise<{ chapters: Chap
           !link.username && !link.password && link.href !== detail.href) toc = link
     } catch { /* 无效的目录链接，保留原页的空结果 */ }
     if (toc) {
-      const page = await requestHtml(toc.href, sourceCharset(source), source)
-      r = parseToc(page, source, toc.href)
+      const page = await requestHtml(toc.href, charset, source)
+      tocPage = toc.href
+      r = parseToc(page, source, tocPage)
     }
+  }
+  // 跟随显式目录分页规则。限制同域和总页数，不让循环链接阻塞阅读。
+  const visited = new Set([full, tocPage])
+  const chapterUrls = new Set(r.chapters.map(c => c.chapterUrl))
+  const deadline = Date.now() + 15000
+  const maxPages = visited.size + 47
+  while (r.chapters.length && r.nextUrl && visited.size < maxPages && Date.now() < deadline) {
+    const next = new URL(r.nextUrl)
+    next.hash = ''
+    if (visited.has(next.href) || next.origin !== new URL(tocPage).origin || next.username || next.password) {
+      r.nextUrl = ''
+      break
+    }
+    visited.add(next.href)
+    try {
+      const page = await requestHtml(next.href, charset, source)
+      const more = parseToc(page, source, next.href)
+      const fresh = more.chapters.filter(c => !chapterUrls.has(c.chapterUrl))
+      if (!fresh.length) break
+      fresh.forEach(c => chapterUrls.add(c.chapterUrl))
+      r.chapters.push(...fresh)
+      r.nextUrl = more.nextUrl
+    } catch { break }
   }
   const result = {
     chapters: r.chapters.map(c => applyTraditional(c as unknown as Chapter, !!source.traditional)) as Chapter[],
@@ -750,7 +864,7 @@ async function loadToc(url: string, sourceId?: string): Promise<{ chapters: Chap
   // 后续每次打开都命中空目录且无法自愈（用户反馈的「章节信息没有了」）。
   if (generation === cacheGeneration && result.chapters.length > 0) {
     tocCache.set(full, result)
-    diskSet('toc', full, result)
+    if (!result.nextUrl) diskSet('toc', full, result)
   }
   return result
 }
@@ -767,7 +881,7 @@ export async function refreshToc(url: string, sourceId?: string): Promise<{ chap
 export async function getContent(url: string, sourceId?: string): Promise<ContentResult> {
   const source = sourceOf(url, sourceId)
   const full = absoluteUrl(url, source.bookSourceUrl)
-  if (isQimao(source) || isQimaoUrl(full)) {
+  if (/^qimao:\/\//i.test(full)) {
     return await qimaoContent(full) as unknown as ContentResult
   }
   const html = await requestHtml(full, sourceCharset(source), source)
@@ -883,7 +997,6 @@ export async function fetchCover(url: string): Promise<string> {
   try { return (await getBook(url)).coverUrl || '' } catch { return '' }
 }
 
-export const SOURCE_NAMES = ALL_SOURCES.map(s => s.bookSourceName)
 
 export async function inspectSource(source:BookSource,key:string){
   const start=performance.now()

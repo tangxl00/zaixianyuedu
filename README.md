@@ -1,12 +1,14 @@
 # 读书（zaixianyuedu）
 
-仿 tingshu 风格的在线读书 App，内置速读谷书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
+仿 tingshu 风格的在线读书 App，支持本地文件或链接导入书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v2.2.2** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.2/zaixianyuedu-v2.2.2.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.2/zaixianyuedu-v2.2.2.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v2.2.3** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.3/zaixianyuedu-v2.2.3.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.3/zaixianyuedu-v2.2.3.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
-Android 正式包沿用 v2.1.3、v2.2.0 和 v2.2.1 的包名及签名，可覆盖升级。独立预览包与正式版不共享数据，切换前请先导出备份。iOS 提供未签名 IPA，需要使用自己的证书与描述文件签名。
+Android 正式包沿用 v2.1.3、v2.2.0、v2.2.1 和 v2.2.2 的包名及签名，可覆盖升级。独立预览包与正式版不共享数据，切换前请先导出备份。iOS 提供未签名 IPA，需要使用自己的证书与描述文件签名。
+
+**从旧版升级**　已保存在设备上的自定义书源会保留。v2.2.2 内置的速读谷、全本小说网不再预装，如需继续在线阅读，请在「我的 → 书源管理 → 导入书源」手动导入含对应站点的 JSON。
 
 ## 本版功能
 
@@ -26,7 +28,6 @@ Android 正式包沿用 v2.1.3、v2.2.0 和 v2.2.1 的包名及签名，可覆�
 - `iconv-lite` 处理 UTF-8 / GBK，直连优先、失败回落中转 `/api/raw`
 - `localStorage` 持久化书架、阅读记录、设置与搜索历史
 - 线上更新从 GitHub Releases 获取正式版并按平台打开 APK 或 IPA 原始下载链接。网络异常时会提示暂时无法确认版本。
-- 腾讯云 CloudBase 仅分发 `/reader/novel-sources.json` 书源规则。开发测试默认使用听书环境的独立路径，正式分发前请用 `VITE_SOURCE_PACK_URL` 指定已备案的 HTTPS 书源地址。
 - 移动端打包：GitHub Actions 在 Ubuntu 与 macOS 上分别构建 Android 与 iOS
 
 ## 功能
@@ -54,7 +55,7 @@ Android 正式包沿用 v2.1.3、v2.2.0 和 v2.2.1 的包名及签名，可覆�
 **我的**
 - 昼夜模式可选日间、夜间、跟随系统。
 - 清理缓存同时移除临时目录与正文，合计超过 50 MB 时自动清理。保留书架、进度、笔记、本地书和主动下载的内容。
-- 书源管理支持云端同步、延迟检测和启用或停用书源。导入时先选择链接、JSON 文件或粘贴文本，预览新增、更新和跳过的条目后再确认。
+- 书源管理支持延迟检测和启用或停用书源。导入时先选择链接或 JSON 文件，预览新增、更新和跳过的条目后再确认。
 - 检查更新：列出当前版本与最新版本、更新说明，由用户选择「立即更新」或「暂不更新」
 - 页面底部展示免责声明
 
@@ -76,23 +77,15 @@ npm run dev:server     # 本地 API 代理（仅开发调试用）
 - `release/v*` 分支生成正式包名的 Android Release APK 和未签名 IPA。下载附件后先核验 SHA-256，再用上一正式版的证书为 APK 签名，核对包名、版本号和签名后上传至 GitHub Release。签名密钥不提交到仓库。
 - 运行时版本、README 下载地址与发布标签必须对应。IPA 使用者需自行签名，更新前请备份阅读数据。
 
-## 内置书源
+## 本机书源
 
-`src/booksource/registry.ts` 为统一书源注册表，内置 2 个小说书源（Legado 3.x 规则，均经端到端检测可用）：
+首次安装没有预置书源。进入「我的 → 书源管理 → 导入书源」，选择本地 JSON 或输入文件链接，预览后确认。已存到设备的旧版书源仍可编辑和删除，启动和返回前台均不请求云端书源。大包保存在 IndexedDB，超过 100 条的导入中新增书源默认关闭，按需启用。
 
-| 书源 | 域名 | 语言 | 默认 | 检测 |
-|---|---|---|---|---|
-| 速读谷 | sudugu520.com | 简体 | 启用 | 搜索/详情/目录/正文全通 |
-| 全本小说网 | quanben.io | 简体 | 启用 | 搜索/详情/目录/正文全通 |
+支持 Legado 文字小说源的常用 GET 搜索、同站 HTTPS 普通 POST 搜索表单、UTF-8 / GBK、CSS、Default 多级选择器、位置筛选、XPath 和基础 JSONPath。可识别首屏页码偏移、首页可选路径、当前地址和链接属性插值，以及按行交替的多栏目录。少量固定写法会在导入时转换为声明式规则，应用不会运行书源脚本。
 
-> 2026-12-02 端到端实测：原笔趣阁（biquge.tw，网关超时 502）、小说狂人（czbooks.net）、天网小说（twkan.com，均解析到 IPv6 + Cloudflare 403）已确认不可达，从注册表移除。仅保留小说源，非小说内容与失效源不再内置。
+若来源只提供发现列表，且有可解析的同站书单、目录和正文，可在首个书单的首页按书名或作者搜索。导入时按域名和标识去重，跳过仍缺少必要规则和依赖脚本的来源。能导入只表示格式可识别，实际阅读还取决于站点、网络与页面结构。TTS 和净化包无法作为书源导入。
 
-- 搜索并发请求所有启用书源，按「书名 + 作者」去重；繁体转换模块 `zh.ts` 保留以兼容历史书架数据
-- 速读谷搜索 `/i/sor.aspx?key={{key}}`（UTF-8），列表 `div.container > div.item`、目录 `#list li`、正文 `div.con`、翻页 `.prenext`
-- 全本小说网搜索 `/index.php?c=book&a=search&keywords=`，列表 `div.list2`、目录 `ul.list3 li`、正文 `#content`
-- 书源管理可一键检测延迟并按需启用 / 停用；网络策略为直连优先，TLS 异常时回落中转 `RELAY_BASE/api/raw`
-
-
+表单仅支持预设搜索路径和字段，旧 HTTP 表单仅尝试同站 HTTPS。原生端直连，禁止自动跳转。帝国 CMS 搜索允许一次同站 GET 访问带数字 searchid 的结果页。浏览器预览不跟随表单跳转，还需要站点允许跨域访问。
 
 ## 维护约定：每次发版必须同步本页
 

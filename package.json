@@ -1,7 +1,7 @@
 {
   "name": "zaixianyuedu",
-  "version": "2.2.2",
-  "description": "读书 App：内置速读谷书源，仅编译 Android 与 iOS 双端",
+  "version": "2.2.3",
+  "description": "读书 App：支持本地文件或链接导入书源，仅编译 Android 与 iOS 双端",
   "private": true,
   "type": "module",
   "scripts": {

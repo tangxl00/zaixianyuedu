@@ -5,6 +5,24 @@ const assert=require('node:assert/strict')
 const {zipSync,strToU8}=require('fflate')
 const host='https://preview.invalid/'
 const dir=process.env.SCREEN_DIR
+// 仅供本测试的旧版本地书源。所有目标由路由拦截，应用本身不带这两条书源。
+const categories=['玄幻','仙侠','都市','历史','军事','科幻','言情']
+const slugs=['xuanhuan','xianxia','dushi','lishi','junshi','kehuan','yanqing']
+const fixtureSources=[true,false].map(primary=>{
+  const list=primary
+    ? {bookList:'@css:div.container > div.item',name:'@css:.itemtxt h3 a@text',bookUrl:'@css:.itemtxt h3 a@href',author:'@css:.itemtxt p a@text',coverUrl:'@css:div.item > a > img@src'}
+    : {bookList:'@css:div.list2',name:'@css:h3 a@text',bookUrl:'@css:h3 a@href',author:'@css:p span[itemprop=author]@text'}
+  return {
+    id:primary?'suduguu':'quanben',bookSourceName:primary?'速读谷':'全本小说网',
+    bookSourceUrl:primary?'https://www.sudugu520.com':'https://www.quanben.io',
+    enabledDefault:true,bookSourceGroup:'小说',bookSourceComment:'',
+    exploreGroups:slugs.map((slug,i)=>({name:categories[i],url:primary?'/'+slug+'/':'/c/'+slug+'.html'})),
+    searchUrl:primary?'/i/sor.aspx?key={{key}}':'/index.php?keywords={{key}}',
+    ruleSearch:list,ruleExplore:list,ruleBookInfo:{name:'@css:.itemtxt h1 a@text'},
+    ruleToc:{chapterList:'@css:#list li',chapterName:'@css:a@text',chapterUrl:'@css:a@href'},
+    ruleContent:{content:'@css:div.con@html',nextContentUrl:'@css:div.prenext > span:last-child > a@href'}
+  }
+})
 async function run(){
  const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined})
  const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true,deviceScaleFactor:1,acceptDownloads:true})
@@ -22,6 +40,8 @@ async function run(){
  const shelf=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('zyyue.shelf.v1')))
  const gap=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('zyyue.settings.v4')).paraGap)
  const pages=[]
+ const automaticSourceRequests=[]
+ page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/novel-sources.json'))automaticSourceRequests.push(r.url())})
  await page.route('**/*',async route=>{
    const u=new URL(route.request().url())
    if(u.origin+'/'===host && (/^\/(assets|fonts)\//.test(u.pathname)||u.pathname==='/')){
@@ -43,14 +63,20 @@ async function run(){
    await route.abort()
  })
  try {
+   await page.goto(host+'#/sources')
+   await ready()
+   await page.locator('.sm-summary').waitFor()
+   assert.equal(await page.locator('.sm-name').count(),0)
+   assert.ok(await btn('检测书源延迟').isDisabled())
    await page.goto(host)
-   await page.evaluate(()=>{
+   await page.evaluate(sources=>{
+     localStorage.setItem('zyyue_custom_sources_v1',JSON.stringify(sources))
      // Simulate an upgrade from a version where startup resume was enabled.
      localStorage.setItem('zyyue.settings.v4', JSON.stringify({autoResume:true,paraGap:12,dailyGoal:38,nightMode:'clock',nightFrom:'22:00',nightTo:'07:00',haptic:true}))
      const names=['海风经过旧邮局','看不见的列车','雾岛来信','山河入梦','长安有时雨','人间草木集','北方小镇']
      const story='第一章 退回的信\n这是第一章。\n第二章 潮声\n'+Array.from({length:80},(_,i)=>'海面上的第'+(i+1)+'道波光从船舷掠过。林青把钥匙攥在手里，朝灯塔的方向望去。\n“还要多久才到？”\n老人指向远处，薄雾里隐约浮现出码头的轮廓。').join('\n')
      localStorage.setItem('zyyue.shelf.v1',JSON.stringify(names.map((name,i)=>({url:'local://b'+i,name,author:'本地导入',local:true,addedAt:10-i,content:story,lastReadUrl:i<3?'local://b'+i+'#1':'',lastReadName:'第二章 潮声',lastPage:0,lastReadAt:i<3?100-i:0,progress:[42,16,20][i]||0,coverUrl:''}))))
-   })
+   },fixtureSources)
    await page.reload()
    await ready()
    await page.locator('.shelf-page').waitFor()
@@ -316,40 +342,30 @@ async function run(){
    assert.deepEqual(unexpectedUpdates,[])
    console.log('PASS GitHub latest, downloads, missing files and offline state')
 
-   // 模拟慢网。先打开书源页，再收到启动时发出的书源请求的响应。
-   const packUrl=process.env.VITE_SOURCE_PACK_URL||'https://tingshu-d2gjera4688800c8e-1519991450.ap-shanghai.app.tcloudbase.com/reader/novel-sources.json'
-   const source={id:'cloud-test',bookSourceName:'云端测试源',bookSourceUrl:'https://source.invalid'}
-   let sendFirst, count=0, pack=[source]
-   const first=new Promise(resolve=>{sendFirst=resolve})
-   await page.route(packUrl,async r=>{
-     if(++count===1)await first
-     return pack ? r.fulfill({json:pack,headers:cors}) : r.abort()
+   const packUrl='https://files.invalid/book-sources.json'
+   const source={...fixtureSources[0],id:'manual-test',bookSourceName:'导入测试源',bookSourceUrl:'https://source.invalid'}
+   let requests=0
+   await page.route(packUrl,r=>{
+     requests++
+     return r.fulfill({json:[source],headers:cors})
    })
-   await page.evaluate(()=>{localStorage.removeItem('zyyue.cloudpack.lastAttempt.v1')})
    await page.goto(host+'#/sources')
    await page.reload()
    await ready()
    await page.locator('.sm-summary').waitFor()
-   assert.equal(await text(source.bookSourceName).count(),0)
-   sendFirst()
-   await text(source.bookSourceName).waitFor()
-   const sync=btn('同步云端书源')
-   pack=null
-   await sync.click()
-   await page.locator('.sm-msg').filter({hasText:'云端同步失败'}).waitFor()
-   assert.equal(await text(source.bookSourceName).count(),1)
-   pack=[{...source,bookSourceName:'重试成功的测试源'}]
-   await sync.click()
-   await text(pack[0].bookSourceName).waitFor()
-   assert.equal(count,3)
-   assert.equal(await text(source.bookSourceName).count(),0)
-   await sync.click()
-   await page.locator('.sm-msg').filter({hasText:'云端书源已是最新'}).waitFor()
-   assert.equal(count,4)
+   assert.deepEqual(await page.locator('.sm-name').allInnerTexts(),fixtureSources.map(s=>s.bookSourceName))
+   assert.equal(requests,0)
+   await require('./source-import.cjs')(page,source,packUrl,capture)
+   await page.reload()
+   await ready()
+   await page.locator('.sm-name').filter({hasText:'本地更新'}).waitFor()
+   assert.equal(await page.locator('.sm-name').count(),3)
+   assert.equal(requests,2)
+   assert.deepEqual(automaticSourceRequests,[])
    assert.deepEqual(unexpectedUpdates,[])
-   console.log('PASS delayed CloudBase rules, offline retention, immediate retry and no duplicates')
-   await require('./source-import.cjs')(page,pack[0],packUrl,capture)
+   console.log('PASS empty install, local upgrade, manual import persistence, no default source requests')
    assert.deepEqual(errors,[])
+   await require('./legado.cjs')(browser)
  } catch(e) {
    await capture('failure')
    console.error((await page.locator('body').innerText()).slice(-400),pages.slice(-10))

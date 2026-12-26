@@ -1,3 +1,4 @@
+import { ALL_SOURCES } from '../booksource/registry'
 import { Icon } from '../components/Icon'
 import Results from '../components/Results'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -43,7 +44,7 @@ export default function Discover() {
 
   // 带 ?q= 进入但快照已过期时，重新发起搜索，仍停留在搜索结果界面。
   useEffect(() => {
-    if (urlQuery && !snapshot) void doSearch(urlQuery)
+    if (sourceId && urlQuery && !snapshot) void doSearch(urlQuery)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -71,7 +72,7 @@ export default function Discover() {
   }, [historyOpen])
 
   useEffect(() => {
-    if(searchQuery)return
+    if(searchQuery || !sourceId)return
     let alive = true
     setLoading(true)
     setError('')
@@ -152,6 +153,15 @@ export default function Discover() {
 
   const ranked=useMemo(()=>rank(books,mode,hide),[books,mode,hide])
   const suggestions=key.trim()?[...new Set([...history,...books.flatMap(b=>[b.name,b.author]),...loadShelf().flatMap(b=>[b.name,b.author])].filter(x=>x&&x.includes(key)&&x!==key))].slice(0,6):[]
+  if (!sourceId) return (
+    <section className="page discover-page">
+      <div className="discover-empty">
+        <h2>{ALL_SOURCES.length ? '还没有启用书源' : '还没有书源'}</h2>
+        <p>{ALL_SOURCES.length ? '启用书源后就能浏览和搜索书籍。' : '从本地文件或链接导入书源后，即可发现新书。'}</p>
+        <button className="btn primary" onClick={() => nav('/sources')}>书源管理</button>
+      </div>
+    </section>
+  )
   return (
     <section className="page discover-page">
       <div className="discover-search-wrap">
