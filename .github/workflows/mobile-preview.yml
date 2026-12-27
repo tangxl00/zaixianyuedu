@@ -37,6 +37,8 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/browser-tests" --no-save --no-package-lock playwright@1.56.1
           export NODE_PATH="$RUNNER_TEMP/browser-tests/node_modules"
           "$NODE_PATH/.bin/playwright" install --with-deps chromium
+          node tests/update-manifest.cjs
+          node tests/update-download.cjs
           node tests/mobile.cjs
       - uses: actions/upload-artifact@v4
         with:

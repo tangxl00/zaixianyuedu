@@ -3,10 +3,10 @@
 仿 tingshu 风格的在线读书 App，支持本地文件或链接导入书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v2.2.3** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.3/zaixianyuedu-v2.2.3.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.3/zaixianyuedu-v2.2.3.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v2.2.4** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.4/zaixianyuedu-v2.2.4.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.4/zaixianyuedu-v2.2.4.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
-Android 正式包沿用 v2.1.3、v2.2.0、v2.2.1 和 v2.2.2 的包名及签名，可覆盖升级。独立预览包与正式版不共享数据，切换前请先导出备份。iOS 提供未签名 IPA，需要使用自己的证书与描述文件签名。
+Android 正式包沿用 v2.1.3、v2.2.0、v2.2.1、v2.2.2 和 v2.2.3 的包名及签名，可覆盖升级。独立预览包与正式版不共享数据，切换前请先导出备份。iOS 提供未签名 IPA，需要使用自己的证书与描述文件签名。
 
 **从旧版升级**　已保存在设备上的自定义书源会保留。v2.2.2 内置的速读谷、全本小说网不再预装，如需继续在线阅读，请在「我的 → 书源管理 → 导入书源」手动导入含对应站点的 JSON。
 
@@ -27,7 +27,7 @@ Android 正式包沿用 v2.1.3、v2.2.0、v2.2.1 和 v2.2.2 的包名及签名�
 - Legado 3.x 书源规则引擎：`@css:` / Default 规则、正则净化、DOMParser 解析
 - `iconv-lite` 处理 UTF-8 / GBK，直连优先、失败回落中转 `/api/raw`
 - `localStorage` 持久化书架、阅读记录、设置与搜索历史
-- 线上更新从 GitHub Releases 获取正式版并按平台打开 APK 或 IPA 原始下载链接。网络异常时会提示暂时无法确认版本。
+- 检查更新优先访问 GitHub Releases API。限流或超时时尝试 GitHub 官方清单，再尝试镜像的签名清单。仅凭镜像不能判断已是最新版。
 - 移动端打包：GitHub Actions 在 Ubuntu 与 macOS 上分别构建 Android 与 iOS
 
 ## 功能
@@ -56,7 +56,8 @@ Android 正式包沿用 v2.1.3、v2.2.0、v2.2.1 和 v2.2.2 的包名及签名�
 - 昼夜模式可选日间、夜间、跟随系统。
 - 清理缓存同时移除临时目录与正文，合计超过 50 MB 时自动清理。保留书架、进度、笔记、本地书和主动下载的内容。
 - 书源管理支持延迟检测和启用或停用书源。导入时先选择链接或 JSON 文件，预览新增、更新和跳过的条目后再确认。
-- 检查更新：列出当前版本与最新版本、更新说明，由用户选择「立即更新」或「暂不更新」
+- 检查更新支持 GitHub 直连及 gh-proxy.com、ghproxy.net 两条第三方镜像。自动模式用小段公开安装包测速，遇到中断时换线，亦可手动指定线路。暂停或重启后，重新下载同一文件会从已保存的位置继续。
+- 下载完成后核对 SHA-256。Android 打开系统安装器，iOS 将 IPA 分享到「文件」后需自行签名安装。缺少可信校验信息时只提供官方入口。旧版检查失败时请先手动下载本版。
 - 页面底部展示免责声明
 
 ## 开发
@@ -75,6 +76,7 @@ npm run dev:server     # 本地 API 代理（仅开发调试用）
 
 - `reader-experience-preview` 分支生成独立包名的 Android 调试包和未签名 IPA。
 - `release/v*` 分支生成正式包名的 Android Release APK 和未签名 IPA。下载附件后先核验 SHA-256，再用上一正式版的证书为 APK 签名，核对包名、版本号和签名后上传至 GitHub Release。签名密钥不提交到仓库。
+- 对最终 APK 和 IPA 执行 `node scripts/sign-update.mjs <安装包目录> v2.2.4 <发行说明.txt>`，用发布环境临时提供的 `READER_UPDATE_PRIVATE_JWK` 生成签名清单。核验后将 `update.json`、`SHA256SUMS.txt` 和双端安装包一起发布。私钥请独立保管，已安装客户端依赖 `src/update-key.json` 校验后续发布。
 - 运行时版本、README 下载地址与发布标签必须对应。IPA 使用者需自行签名，更新前请备份阅读数据。
 
 ## 本机书源

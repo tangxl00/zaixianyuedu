@@ -1,103 +1,123 @@
 package com.zaixianyuedu.reader;
 
+import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
 import androidx.core.content.FileProvider;
-import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
-import java.io.FileOutputStream;
+import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.util.concurrent.Executors;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 
 @CapacitorPlugin(name = "Updater")
 public class UpdaterPlugin extends Plugin {
-
-    @PluginMethod
-    public void download(PluginCall call) {
-        String url = call.getString("url");
-        String fileName = call.getString("fileName", "update.apk");
-        if (url == null || url.isEmpty()) {
-            call.reject("missing url");
-            return;
-        }
-        Executors.newSingleThreadExecutor().execute(() -> {
-            try {
-                File dir = getContext().getExternalFilesDir("downloads");
-                if (dir == null) {
-                    dir = new File(getContext().getCacheDir(), "downloads");
-                }
-                if (!dir.exists() && !dir.mkdirs()) {
-                    throw new IOException("cannot create download directory");
-                }
-                File out = new File(dir, fileName);
-                if (out.exists() && !out.delete()) {
-                    throw new IOException("cannot replace existing update file");
-                }
-
-                HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(20000);
-                conn.setReadTimeout(60000);
-                conn.setInstanceFollowRedirects(true);
-                int code = conn.getResponseCode();
-                if (code < 200 || code >= 300) {
-                    throw new IOException("HTTP " + code);
-                }
-
-                try (InputStream in = conn.getInputStream();
-                     FileOutputStream fos = new FileOutputStream(out)) {
-                    byte[] buffer = new byte[8192];
-                    int read;
-                    while ((read = in.read(buffer)) > 0) {
-                        fos.write(buffer, 0, read);
-                    }
-                }
-
-                JSObject result = new JSObject();
-                result.put("path", out.getAbsolutePath());
-                result.put("size", out.length());
-                getActivity().runOnUiThread(() -> call.resolve(result));
-            } catch (Exception e) {
-                String message = e.getMessage() == null ? e.toString() : e.getMessage();
-                getActivity().runOnUiThread(() -> call.reject(message));
-            }
-        });
-    }
+    private static final String UPDATE_DIR = "reader-updates";
 
     @PluginMethod
     public void install(PluginCall call) {
-        String path = call.getString("path");
-        if (path == null || path.isEmpty()) {
-            call.reject("missing path");
+        String name = call.getString("fileName", "");
+        String expected = call.getString("sha256", "");
+        if (!name.matches("zaixianyuedu-v\\d+\\.\\d+\\.\\d+\\.apk") || !expected.matches("[0-9a-f]{64}")) {
+            call.reject("安装包信息有误，请重新检查更新");
+            return;
+        }
+
+        // Capacitor 在插件线程调用此方法，在这里校验落盘文件，避免阻塞界面。
+        try {
+            File cache = getContext().getCacheDir().getCanonicalFile();
+            File apk = new File(new File(cache, UPDATE_DIR), name);
+            if (!apk.equals(apk.getCanonicalFile()) || !apk.isFile() || apk.length() == 0) {
+                call.reject("未找到下载的安装包，请重试");
+                return;
+            }
+            if (!expected.equals(sha256(apk))) {
+                call.reject("安装包校验失败，请重新下载");
+                return;
+            }
+            if (!isOwnUpdate(apk)) {
+                call.reject("安装包的应用、版本或签名与当前应用不匹配");
+                return;
+            }
+            getBridge().executeOnMainThread(() -> openInstaller(call, apk));
+        } catch (Exception e) {
+            call.reject("无法验证安装包，请重试");
+        }
+    }
+
+    private static String sha256(File file) throws IOException, NoSuchAlgorithmException {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (FileInputStream input = new FileInputStream(file)) {
+            byte[] buffer = new byte[65536];
+            int count;
+            while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
+        }
+        StringBuilder result = new StringBuilder(64);
+        for (byte b : digest.digest()) {
+            result.append(Character.forDigit((b & 0xff) >>> 4, 16));
+            result.append(Character.forDigit(b & 15, 16));
+        }
+        return result.toString();
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean isOwnUpdate(File apk) throws PackageManager.NameNotFoundException {
+        Context context = getContext();
+        PackageManager pm = context.getPackageManager();
+        boolean modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P;
+        int flags = modern ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        PackageInfo current = pm.getPackageInfo(context.getPackageName(), flags);
+        PackageInfo next = pm.getPackageArchiveInfo(apk.getPath(), flags);
+        if (next == null || !current.packageName.equals(next.packageName) ||
+            !apk.getName().equals("zaixianyuedu-v" + next.versionName + ".apk")) return false;
+        Signature[] trusted;
+        Signature[] actual;
+        if (modern) {
+            if (next.getLongVersionCode() <= current.getLongVersionCode() ||
+                current.signingInfo == null || next.signingInfo == null) return false;
+            trusted = current.signingInfo.getApkContentsSigners();
+            actual = next.signingInfo.getApkContentsSigners();
+        } else {
+            if (next.versionCode <= current.versionCode) return false;
+            trusted = current.signatures;
+            actual = next.signatures;
+        }
+        return trusted != null && trusted.length > 0 && Arrays.equals(trusted, actual);
+    }
+
+    private void openInstaller(PluginCall call, File apk) {
+        Context context = getContext();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.getPackageManager().canRequestPackageInstalls()) {
+            try {
+                Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + context.getPackageName()));
+                settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(settings);
+            } catch (RuntimeException ignored) {
+                // 部分厂商未提供独立的授权界面，仍提示用户手动前往设置。
+            }
+            call.reject("请在系统设置允许「读书」安装未知应用，返回后再次点安装");
             return;
         }
         try {
-            File file = new File(path);
-            if (!file.exists()) {
-                call.reject("update file not found");
-                return;
-            }
-            Uri uri = FileProvider.getUriForFile(
-                    getContext(),
-                    getContext().getPackageName() + ".fileprovider",
-                    file
-            );
+            Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", apk);
             Intent intent = new Intent(Intent.ACTION_VIEW);
             intent.setDataAndType(uri, "application/vnd.android.package-archive");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
             call.resolve();
-        } catch (Exception e) {
-            String message = e.getMessage() == null ? e.toString() : e.getMessage();
-            call.reject(message);
+        } catch (RuntimeException e) {
+            call.reject("无法打开系统安装器，请检查安装权限或从 GitHub 手动下载");
         }
     }
 }

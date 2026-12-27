@@ -26,6 +26,8 @@ const fixtureSources=[true,false].map(primary=>{
 async function run(){
  const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined})
  const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true,deviceScaleFactor:1,acceptDownloads:true})
+ // Web 备份测试需使用浏览器下载，避免 Windows Chrome 弹出系统分享面板。
+ await page.addInitScript(()=>Object.defineProperty(navigator,'canShare',{value:()=>false, configurable:true}))
  const errors=[]
  page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
  page.setDefaultTimeout(6000)

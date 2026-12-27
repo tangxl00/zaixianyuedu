@@ -1,14 +1,20 @@
 import { useSyncExternalStore } from 'react'
-import { Capacitor, registerPlugin } from '@capacitor/core'
+import { Capacitor } from '@capacitor/core'
+import {
+  GITHUB_LATEST_API, RELEASES_URL, UPDATE_MIRRORS,
+  normalizeGitHubRelease, parseOfficialSums, verifySignedRelease
+} from './update-manifest'
 
-export const APP_VERSION = '2.2.3'
-export const RELEASES_URL = 'https://github.com/tangxl00/zaixianyuedu/releases'
+export { RELEASES_URL, UPDATE_MIRRORS }
+
+export const APP_VERSION = '2.2.4'
 
 export interface UpdateAsset {
   name: string
   size: number
   contentType: string
   downloadUrl: string
+  sha256?: string
 }
 
 export interface ReleaseInfo {
@@ -25,56 +31,109 @@ export interface UpdateCheckResult {
   release: ReleaseInfo
 }
 
-interface UpdaterPluginType {
-  download(options: { url: string; fileName: string }): Promise<{ path: string; size: number }>
-  install(options: { path: string }): Promise<void>
-}
+const LATEST = RELEASES_URL + '/latest/download/'
+const MAX_METADATA_SIZE = 256 * 1024
+let apiRetryAt = 0
 
-const Updater = registerPlugin<UpdaterPluginType>('Updater')
-
-// 版本和安装包只使用本项目的 GitHub 正式发布。
-const GITHUB_LATEST_API = 'https://api.github.com/repos/tangxl00/zaixianyuedu/releases/latest'
-const GITHUB_TIMEOUT_MS = 12000
-
-async function fetchJson(url: string, timeoutMs: number): Promise<any> {
+async function fetchMetadata(url: string, timeoutMs: number): Promise<string> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const resp = await fetch(url, {
-      signal: controller.signal,
-      cache: 'no-store',
-      headers: { Accept: 'application/json' }
+      signal: controller.signal, cache: 'no-store', credentials: 'omit',
+      headers: { Accept: url === GITHUB_LATEST_API ? 'application/json' : '*/*' }
     })
-    if (!resp.ok) throw new Error('HTTP ' + resp.status)
-    return await resp.json()
+    if (url === GITHUB_LATEST_API && (resp.status === 403 || resp.status === 429)) {
+      const reset = Number(resp.headers.get('X-RateLimit-Reset')) * 1000
+      const retry = Number(resp.headers.get('Retry-After')) * 1000
+      const now = Date.now()
+      // 在共享 IP 限流期间优先走发布文件，避免前后台切换反复挤占额度。
+      apiRetryAt = now + Math.min(15 * 60_000, Math.max(60_000, reset - now || 0, retry || 0))
+    }
+    if (resp.status !== 200) throw new Error('HTTP ' + resp.status)
+    if (resp.url && (url === GITHUB_LATEST_API || url.startsWith(RELEASES_URL + '/'))) {
+      const final = new URL(resp.url)
+      // 真机的 Capacitor GET 请求可能仍显示为本地转发路径。
+      const local = final.protocol === location.protocol && final.host === location.host &&
+        final.pathname === '/_capacitor_https_interceptor_/' + url.slice('https://'.length)
+      const asset = url !== GITHUB_LATEST_API &&
+        ['https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com',
+          'https://github-releases.githubusercontent.com'].includes(final.origin)
+      if (resp.url !== url && !local && !asset) throw new Error('无法确认版本信息来源')
+    }
+    if (Number(resp.headers.get('Content-Length')) > MAX_METADATA_SIZE) throw new Error('版本文件过大')
+    // 分块响应可以没有 Content-Length，按实际字节数限制镜像返回内容。
+    const reader = resp.body?.getReader()
+    if (!reader) {
+      const text = await resp.text()
+      if (text.length > MAX_METADATA_SIZE) throw new Error('版本文件过大')
+      return text
+    }
+    const decoder = new TextDecoder()
+    let size = 0
+    let text = ''
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) return text + decoder.decode()
+      size += value.byteLength
+      if (size > MAX_METADATA_SIZE) {
+        controller.abort()
+        throw new Error('版本文件过大')
+      }
+      text += decoder.decode(value, { stream: true })
+    }
   } finally {
     clearTimeout(timer)
   }
 }
 
-function normalizeGitHubRelease(raw: any): ReleaseInfo {
-  const tag = String(raw?.tag_name || '')
-  if (raw?.draft || raw?.prerelease || !/^v\d+\.\d+\.\d+$/.test(tag)) {
-    throw new Error('未找到 GitHub 正式版')
+async function officialFiles(base: string): Promise<ReleaseInfo | undefined> {
+  const [signed, sums] = await Promise.all([
+    fetchMetadata(base + 'update.json', 4500).then(verifySignedRelease).catch(() => undefined),
+    fetchMetadata(base + 'SHA256SUMS.txt', 4500).then(parseOfficialSums).catch(() => undefined)
+  ])
+  if (!signed || !sums) return signed ?? sums
+  // 更新发布瞬间两份文件可能由不同缓存返回，优先采用较新版本。
+  const diff = compareVersion(signed.version, sums.version)
+  if (diff === 0 && signed.assets.some((a, i) => a.sha256 !== sums.assets[i].sha256)) {
+    throw new Error('官方安装包校验信息不一致，请稍后重试')
   }
-  const files: any[] = Array.isArray(raw.assets) ? raw.assets : []
-  const assets: UpdateAsset[] = []
-  for (const ext of ['apk', 'ipa']) {
-    const name = 'zaixianyuedu-' + tag + '.' + ext
-    const downloadUrl = RELEASES_URL + '/download/' + tag + '/' + name
-    const file = files.find(a => a?.name === name && a.state === 'uploaded' &&
-      a.browser_download_url === downloadUrl && Number.isSafeInteger(a.size) && a.size > 0)
-    if (file) assets.push({ name, size: file.size, downloadUrl,
-      contentType: String(file.content_type || 'application/octet-stream') })
+  return diff >= 0 ? signed : sums
+}
+
+const KNOWN_VERSION = 'zyyue.update.latest'
+function highestSeen(): string {
+  try { return localStorage.getItem(KNOWN_VERSION) || APP_VERSION } catch { return APP_VERSION }
+}
+
+async function latestRelease(): Promise<ReleaseInfo> {
+  const api = Date.now() >= apiRetryAt
+    ? await fetchMetadata(GITHUB_LATEST_API, 4000)
+      .then(text => normalizeGitHubRelease(JSON.parse(text))).catch(() => undefined)
+    : undefined
+  if (api && compareVersion(api.version, APP_VERSION) >= 0) {
+    const asset = pickPlatformAsset(api)
+    if (asset && !asset.sha256 && compareVersion(api.version, APP_VERSION) > 0) {
+      // API 可能缺少 digest。只为同一版本和同名文件补充摘要，绝不补造缺失或撤回的附件。
+      const info = await officialFiles(RELEASES_URL + '/download/v' + api.version + '/')
+      const entry = info && pickPlatformAsset(info)
+      if (entry?.name === asset.name && (!entry.size || entry.size === asset.size)) asset.sha256 = entry.sha256
+    }
+    return api
   }
-  return {
-    version: tag.slice(1),
-    name: String(raw.name || tag),
-    body: String(raw.body || ''),
-    url: RELEASES_URL + '/tag/' + tag,
-    publishedAt: String(raw.published_at || ''),
-    assets
+  const official = await officialFiles(LATEST)
+  if (official && compareVersion(official.version, APP_VERSION) >= 0 &&
+      compareVersion(official.version, highestSeen()) >= 0) return official
+
+  // 镜像可能缓存旧版本。只接受签名有效的升级，不能仅凭镜像宣称当前版已经最新。
+  const mirrors = await Promise.all(UPDATE_MIRRORS.map(prefix =>
+    fetchMetadata(prefix + LATEST + 'update.json', 4500).then(verifySignedRelease).catch(() => undefined)))
+  const best = mirrors.filter((item): item is ReleaseInfo => !!item)
+    .sort((a, b) => compareVersion(b.version, a.version))[0]
+  if (!best || compareVersion(best.version, APP_VERSION) <= 0 || compareVersion(best.version, highestSeen()) < 0) {
+    throw new Error('暂时无法确认最新版本，可手动查看 GitHub 发布页')
   }
+  return best
 }
 
 export function compareVersion(a: string, b: string): number {
@@ -89,21 +148,19 @@ export function compareVersion(a: string, b: string): number {
 }
 
 export async function checkUpdate(): Promise<UpdateCheckResult> {
-  let release: ReleaseInfo
-  try {
-    release = normalizeGitHubRelease(await fetchJson(GITHUB_LATEST_API, GITHUB_TIMEOUT_MS))
-  } catch {
-    throw new Error('暂时无法确认最新版本，请稍后重试')
-  }
+  const release = await latestRelease()
   const diff = compareVersion(release.version, APP_VERSION)
   if (diff < 0) throw new Error('版本信息尚未同步，请稍后重试')
   if (diff > 0 && !pickPlatformAsset(release)) throw new Error('当前系统安装包尚未发布，请稍后重试')
+  if (diff > 0 && compareVersion(release.version, highestSeen()) > 0) {
+    try { localStorage.setItem(KNOWN_VERSION, release.version) } catch { /* 隐私模式不可写 */ }
+  }
   return { hasUpdate: diff > 0, release }
 }
 
 // 启动/回前台自动检查的共享状态：一次检查结果供 TabBar 与「我的」页共同使用。
 const UPDATE_EVENT = 'zyyue-update-state'
-const AUTO_CHECK_INTERVAL = 60_000
+const AUTO_CHECK_INTERVAL = 15 * 60_000
 let cachedUpdate: UpdateCheckResult | null = null
 let checkingPromise: Promise<UpdateCheckResult> | null = null
 let lastAutoCheckAt = 0
@@ -126,7 +183,7 @@ function publishUpdate(result: UpdateCheckResult | null): void {
   window.dispatchEvent(new Event(UPDATE_EVENT))
 }
 
-// 启动检查与手动检查同时发生时，只请求一次 GitHub。
+// 启动检查与手动检查共用同一轮请求。
 function requestUpdate(): Promise<UpdateCheckResult> {
   if (!checkingPromise) {
     lastAutoCheckAt = Date.now()
@@ -152,29 +209,11 @@ export async function manualCheckUpdate(): Promise<UpdateCheckResult> {
   }
 }
 
-export async function downloadAndInstall(asset: UpdateAsset): Promise<'installed' | 'external'> {
-  if (Capacitor.getPlatform() === 'android') {
-    const result = await Updater.download({ url: asset.downloadUrl, fileName: asset.name })
-    await Updater.install({ path: result.path })
-    return 'installed'
-  }
-  window.open(asset.downloadUrl, '_blank', 'noopener,noreferrer')
-  return 'external'
-}
-
 // 自动识别当前平台，返回对应的安装包资产（Android=apk，iOS=ipa）。
 export function pickPlatformAsset(release: ReleaseInfo): UpdateAsset | undefined {
   const isAndroid = Capacitor.getPlatform() === 'android'
   const ext = isAndroid ? '.apk' : '.ipa'
   return release.assets.find(a => a.name.toLowerCase().endsWith(ext))
-}
-
-// 在点击事件中同步打开下载，避免被 WebView 视作异步弹窗。
-export function openPlatformDownload(release: ReleaseInfo): boolean {
-  const asset = pickPlatformAsset(release)
-  if (!asset) return false
-  window.open(asset.downloadUrl, '_blank', 'noopener,noreferrer')
-  return true
 }
 
 export function formatSize(bytes: number): string {

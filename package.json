@@ -1,6 +1,6 @@
 {
   "name": "zaixianyuedu",
-  "version": "2.2.3",
+  "version": "2.2.4",
   "description": "读书 App：支持本地文件或链接导入书源，仅编译 Android 与 iOS 双端",
   "private": true,
   "type": "module",
@@ -26,7 +26,9 @@
     "react-dom": "18.3.1",
     "react-router-dom": "6.26.2",
     "@capacitor/filesystem": "6.0.2",
-    "@capacitor/share": "6.0.2"
+    "@capacitor/share": "6.0.2",
+    "@noble/curves": "1.9.7",
+    "@noble/hashes": "1.8.0"
   },
   "devDependencies": {
     "@capacitor/android": "6.1.0",

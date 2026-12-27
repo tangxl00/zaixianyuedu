@@ -3,10 +3,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ALL_SOURCES } from '../booksource/registry'
 import { checkReadingCache, getEnabledSources, type ReadingCache } from '../api'
-import {
-  APP_VERSION, manualCheckUpdate, openPlatformDownload,
-  pickPlatformAsset, useUpdateState
-} from '../update'
+import { APP_VERSION } from '../update'
+import UpdatePanel from '../components/UpdatePanel'
 import { useAppConfig } from '../app-config'
 import { FEEDBACK_URL } from '../config'
 import { CACHE_LIMIT_MB } from '../content-idb'
@@ -35,18 +33,11 @@ export default function Mine() {
   const [cacheMsg, setCacheMsg] = useState('')
   const [cacheBytes, setCacheBytes] = useState<number | null>(null)
   const [clearing, setClearing] = useState(false)
-  const [checking, setChecking] = useState(false)
-  const [showCurrent, setShowCurrent] = useState(false)
-  const [updateMsg, setUpdateMsg] = useState('')
-  const [dismissedVersion, setDismissedVersion] = useState('')
   const [feedbackOpen, setFeedbackOpen] = useState(location.hash.includes('feedback=source'))
   const [feedbackText, setFeedbackText] = useState('')
   const [feedbackKind, setFeedbackKind] = useState('建议')
   const [feedbackSending, setFeedbackSending] = useState(false)
   const [feedbackMsg, setFeedbackMsg] = useState('')
-  const update = useUpdateState()
-  const showUpdate = update?.hasUpdate ? update.release.version !== dismissedVersion : showCurrent
-  const updateInfo = showUpdate ? update : null
   const appConfig = useAppConfig()
   const nav = useNavigate()
 
@@ -66,28 +57,6 @@ export default function Mine() {
     const timer = window.setTimeout(() => setCacheMsg(''), 2600)
     return () => window.clearTimeout(timer)
   }, [cacheMsg])
-
-  async function onCheckUpdate() {
-    if (checking) return
-    setChecking(true)
-    setUpdateMsg('')
-    setShowCurrent(false)
-    try {
-      const result = await manualCheckUpdate()
-      setDismissedVersion('')
-      setShowCurrent(!result.hasUpdate)
-    } catch (e) {
-      setUpdateMsg('检查更新失败：' + (e instanceof Error ? e.message : String(e)))
-    } finally {
-      setChecking(false)
-    }
-  }
-
-  function doUpdate() {
-    if (!updateInfo) return
-    const ok = openPlatformDownload(updateInfo.release)
-    setUpdateMsg(ok ? '已打开 GitHub 安装包下载链接' : '当前系统暂无可用安装包')
-  }
 
   async function sendFeedback() {
     const text = feedbackText.trim()
@@ -242,43 +211,7 @@ export default function Mine() {
         )}
       </div>
 
-      <div className="mine-group version-group">
-        <div className="group-title">版本</div>
-        <button className="mine-row update-row" onClick={onCheckUpdate} disabled={checking}>
-          <span className="row-ico update-ico"><Icon name="download"/></span>
-          <span className="update-labels">
-            <span className="update-primary">{checking ? '正在检查…' : '检查更新'}</span>
-            <span className="update-secondary">当前 v{APP_VERSION} · 从 GitHub 下载</span>
-          </span>
-          {updateInfo?.hasUpdate && <span className="update-badge">有更新</span>}
-          <span className="row-arrow"><Icon name="right"/></span>
-        </button>
-        {updateInfo && (
-          <div className="update-panel">
-            {updateInfo.hasUpdate ? (
-              <>
-                <div className="update-panel-title">发现新版本 v{updateInfo.release.version}</div>
-                <div className="update-versions">
-                  <span>当前版本 v{APP_VERSION}</span>
-                  <span className="update-arrow"><Icon name="right"/></span>
-                  <span className="update-new">最新版本 v{updateInfo.release.version}</span>
-                </div>
-                <div className="update-panel-body">{updateInfo.release.body}</div>
-                <div className="update-actions">
-                  <button className="update-btn" onClick={doUpdate}>
-                    立即更新 · {pickPlatformAsset(updateInfo.release)?.name || '当前系统安装包'}
-                  </button>
-                  <button className="update-btn ghost" onClick={() => window.open(updateInfo.release.url, '_blank', 'noopener,noreferrer')}>查看 GitHub 发布页</button>
-                  <button className="update-btn ghost" onClick={() => setDismissedVersion(updateInfo.release.version)}>暂不更新</button>
-                </div>
-              </>
-            ) : (
-              <div className="update-ok">已是最新版本 v{APP_VERSION}</div>
-            )}
-          </div>
-        )}
-        {updateMsg && <div className="update-msg">{updateMsg}</div>}
-      </div>
+      <UpdatePanel/>
 
       <div className="disclaimer-group">
         <div className="disclaimer-title">免责声明</div>

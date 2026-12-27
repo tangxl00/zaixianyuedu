@@ -1,0 +1,315 @@
+import { useSyncExternalStore } from 'react'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
+import { APP_VERSION, compareVersion, RELEASES_URL, UPDATE_MIRRORS, type UpdateAsset } from './update'
+import { deliverUpdate } from './update-output'
+
+export const lines = [
+  { id: 'github', label: 'GitHub 直连', prefix: '' },
+  { id: 'gh-proxy', label: 'gh-proxy.com', prefix: UPDATE_MIRRORS[0] },
+  { id: 'ghproxy', label: 'ghproxy.net', prefix: UPDATE_MIRRORS[1] }
+] as const
+type Line = typeof lines[number]
+
+export interface DownloadState {
+  phase: 'idle' | 'probing' | 'downloading' | 'paused' | 'verifying' | 'ready' | 'saving' | 'failed'
+  asset?: UpdateAsset
+  line: string
+  preference: string
+  bytes: number
+  total: number
+  speed: number
+  message: string
+}
+const idle: DownloadState = {
+  phase: 'idle', line: '', preference: 'auto', bytes: 0, total: 0, speed: 0, message: ''
+}
+let state = idle
+let active: AbortController | undefined
+const listeners = new Set<() => void>()
+function subscribe(fn: () => void) {
+  listeners.add(fn)
+  return () => { listeners.delete(fn) }
+}
+function getState() { return state }
+export function useDownload() { return useSyncExternalStore(subscribe, getState, getState) }
+
+function publish(next: Partial<DownloadState>) {
+  state = { ...state, ...next }
+  for (const listener of listeners) listener()
+}
+
+const limit = 512 * 1024 * 1024
+const probeSize = 96 * 1024
+const blockSize = 2 * 1024 * 1024
+const filePattern = /^zaixianyuedu-v(\d+\.\d+\.\d+)\.(apk|ipa)$/
+function valid(asset: UpdateAsset) {
+  const version = filePattern.exec(asset.name)?.[1]
+  return version && compareVersion(version, APP_VERSION) > 0 &&
+    asset.downloadUrl === RELEASES_URL + '/download/v' + version + '/' + asset.name &&
+    Number.isSafeInteger(asset.size) && asset.size >= 0 && asset.size <= limit &&
+    !!asset.sha256 && /^[0-9a-f]{64}$/.test(asset.sha256)
+}
+
+// 只保留一份更新。每次提交同时写入分片和连续前缀长度，未提交的网络请求可安全丢弃。
+interface Checkpoint { name: string; digest: string; total: number; bytes: number }
+let database: Promise<IDBDatabase> | undefined
+function open() {
+  if (!database) {
+    database = new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('reader-package-download', 1)
+      req.onupgradeneeded = () => req.result.createObjectStore('parts')
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    database.catch(() => { database = undefined })
+  }
+  return database
+}
+async function transaction<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>) {
+  const db = await open()
+  return new Promise<T>((resolve, reject) => {
+    const tx = db.transaction('parts', mode)
+    tx.onabort = () => reject(tx.error)
+    const request = action(tx.objectStore('parts'))
+    tx.oncomplete = () => resolve(request.result)
+  })
+}
+const clear = () => transaction('readwrite', store => store.clear())
+const checkpoint = () => transaction<Checkpoint | undefined>('readonly', store => store.get('meta'))
+if (typeof indexedDB !== 'undefined') {
+  // 升级后首开清理已安装版本的断点，不能清除刚开始的新任务。
+  void checkpoint().then(meta => {
+    const version = meta && filePattern.exec(meta.name)?.[1]
+    if (version && compareVersion(version, APP_VERSION) <= 0 && state.phase === 'idle') return clear()
+  }).catch(() => {})
+}
+
+class IntegrityError extends Error {
+  constructor() { super('安装包校验失败，已丢弃，请换线重新下载') }
+}
+class LineError extends Error {}
+function check(signal: AbortSignal) {
+  if (signal.aborted) throw new Error('已停止')
+}
+
+async function* verified(asset: UpdateAsset, signal: AbortSignal) {
+  const hash = sha256.create()
+  for (let at = 0; at < asset.size;) {
+    check(signal)
+    const part = await transaction<Uint8Array>('readonly', store => store.get(at))
+    if (!(part instanceof Uint8Array) || !part.length || at + part.length > asset.size) throw new IntegrityError()
+    check(signal)
+    hash.update(part)
+    at += part.length
+    yield part
+  }
+  if (bytesToHex(hash.digest()) !== asset.sha256) throw new IntegrityError()
+}
+
+interface Part { data: Uint8Array; total: number; line: Line; ms: number; start: number }
+async function range(asset: UpdateAsset, line: Line, start: number, length: number,
+                     total: number, signal: AbortSignal, probe = false): Promise<Part> {
+  check(signal)
+  const end = Math.min(start + length, total || limit) - 1
+  const clock = performance.now()
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  signal.addEventListener('abort', abort)
+  const timeout = setTimeout(abort, probe ? 6500 : 25000)
+  try {
+    const resp = await fetch(line.prefix + asset.downloadUrl, {
+      headers: { Range: 'bytes=' + start + '-' + end },
+      signal: controller.signal, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer'
+    })
+    const match = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(resp.headers.get('Content-Range') || '')
+    const size = Number(match?.[3])
+    const expected = Math.min(end + 1, size) - start
+    if (resp.status !== 206 || !match || Number(match[1]) !== start ||
+        Number(match[2]) !== Math.min(end, size - 1) ||
+        !Number.isSafeInteger(size) || size <= start || size > limit || (total && total !== size) ||
+        /text\/|html|json/i.test(resp.headers.get('Content-Type') || '') ||
+        (resp.headers.has('Content-Length') && Number(resp.headers.get('Content-Length')) !== expected)) {
+      throw new LineError()
+    }
+    const data = new Uint8Array(await resp.arrayBuffer())
+    if (data.length !== expected || (!start && (data[0] !== 80 || data[1] !== 75))) throw new LineError()
+    check(signal)
+    return { data, total: size, line, start, ms: Math.max(1, performance.now() - clock) }
+  } finally {
+    clearTimeout(timeout)
+    signal.removeEventListener('abort', abort)
+    abort()
+  }
+}
+
+// 首条可用线路返回后只等一个短窗口，测速数据同时作为续传的首块。
+async function choose(asset: UpdateAsset, candidates: readonly Line[], start: number,
+                      total: number, signal: AbortSignal): Promise<Part> {
+  check(signal)
+  const race = new AbortController()
+  const abort = () => race.abort()
+  signal.addEventListener('abort', abort)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const samples: Part[] = []
+  try {
+    await Promise.all(candidates.map(async line => {
+      try {
+        const sample = await range(asset, line, start, probeSize, total, race.signal, true)
+        samples.push(sample)
+        if (samples.length === 1) timer = setTimeout(abort, 250)
+      } catch { /* 慢线路、非分段响应和异常响应均不参与比较 */ }
+    }))
+    check(signal)
+    if (!samples.length) throw new LineError('连接失败，请检查网络或切换线路后继续')
+    const cost = (p: Part) => p.ms / p.data.length * (p.line.id === 'github' ? 0.9 : 1)
+    return samples.sort((a, b) => cost(a) - cost(b))[0]
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', abort)
+  }
+}
+
+async function transfer(asset: UpdateAsset, preference: string, signal: AbortSignal) {
+  const previous = await checkpoint()
+  check(signal)
+  let total = asset.size
+  let bytes = 0
+  if (previous && previous.name === asset.name && previous.digest === asset.sha256 &&
+      (!total || previous.total === total) && previous.total <= limit && previous.total > 0 &&
+      previous.bytes > 0 && previous.bytes <= previous.total) {
+    total = previous.total
+    bytes = previous.bytes
+  } else if (previous) await clear()
+  check(signal)
+  publish({ bytes, total })
+
+  async function append(part: Part, speed: number) {
+    check(signal)
+    if (part.start !== bytes) throw new IntegrityError()
+    const meta: Checkpoint = { name: asset.name, digest: asset.sha256!, total: part.total, bytes: bytes + part.data.length }
+    await transaction('readwrite', store => {
+      store.put(part.data, bytes)
+      return store.put(meta, 'meta')
+    })
+    check(signal)
+    total = meta.total
+    bytes = meta.bytes
+    publish({ phase: 'downloading', bytes, total, speed, line: part.line.id, message: '' })
+  }
+
+  const fixed = lines.find(line => line.id === preference)
+  const excluded = new Set<Line>()
+  let retest = true
+  while (!total || bytes < total) {
+    check(signal)
+    const remaining = lines.filter(line => !excluded.has(line))
+    if (!remaining.length) throw new LineError('下载中断，已保留进度，请稍后继续')
+    publish({ phase: 'probing', speed: 0, message: excluded.size ? '当前线路中断，正在换线…' : '' })
+    const first = await choose(asset, fixed ? [fixed] : remaining, bytes, total, signal)
+    const line = first.line
+    await append(first, first.data.length * 1000 / first.ms)
+    let last = performance.now()
+    let slow = 0
+    // 两个请求并行，按偏移顺序落盘。较早的分片失败时，后续响应不会覆盖断点。
+    const batch = new AbortController()
+    const stop = () => batch.abort()
+    signal.addEventListener('abort', stop)
+    const pending: Promise<Part | undefined>[] = []
+    let cursor = bytes
+    try {
+      while (bytes < total) {
+        check(signal)
+        while (pending.length < 2 && cursor < total) {
+          pending.push(range(asset, line, cursor, blockSize, total, batch.signal).catch(() => undefined))
+          cursor += blockSize
+        }
+        const part = await pending.shift()!
+        check(signal)
+        if (!part) {
+          if (fixed) throw new LineError('当前线路中断，请重试或切换线路')
+          excluded.add(line)
+          break
+        }
+        // 使用两段平滑速率，避免两次并行响应落盘时间接近时显示虚高速率。
+        const elapsed = performance.now() - last
+        const rate = part.data.length * 1000 / Math.max(part.ms / 2, elapsed, 1)
+        await append(part, state.speed * 0.35 + rate * 0.65)
+        last = performance.now()
+        slow = part.ms > 9000 ? slow + 1 : 0
+        if (!fixed && retest && slow >= 2 && remaining.length > 1) {
+          retest = false
+          break
+        }
+      }
+    } finally {
+      signal.removeEventListener('abort', stop)
+      stop()
+    }
+  }
+  check(signal)
+  const file = { ...asset, size: total }
+  publish({ phase: 'verifying', speed: 0, asset: file })
+  for await (const _ of verified(file, signal)) { /* 逐块校验，不保留整包副本 */ }
+  check(signal)
+  publish({ phase: 'ready' })
+}
+
+async function fail(error: unknown, signal: AbortSignal) {
+  if (signal.aborted) return
+  if (error instanceof IntegrityError) {
+    await clear().catch(() => {})
+    if (!signal.aborted) publish({ phase: 'failed', message: error.message, bytes: 0, speed: 0 })
+  } else {
+    publish({ phase: 'failed', speed: 0, message: error instanceof LineError ? error.message :
+      '无法保存下载进度，请检查剩余空间后重试或从 GitHub 下载' })
+  }
+}
+
+function start(asset: UpdateAsset, preference = 'auto') {
+  if (state.phase === 'saving') return
+  active?.abort()
+  if (!valid(asset) || (preference !== 'auto' && !lines.some(l => l.id === preference))) {
+    publish({ ...idle, asset: undefined, phase: 'failed', message: '请重新检查版本和安装包信息' })
+    return
+  }
+  const signal = (active = new AbortController()).signal
+  const same = asset.sha256 === state.asset?.sha256 && state.asset?.name === asset.name
+  publish({ ...idle, asset: { ...asset }, phase: 'probing', preference, bytes: same ? state.bytes : 0,
+    total: asset.size || (same ? state.total : 0), line: preference === 'auto' ? '' : preference })
+  void transfer(state.asset!, preference, signal).catch(e => fail(e, signal))
+}
+function pause() {
+  if (state.phase !== 'downloading' && state.phase !== 'probing') return
+  active?.abort()
+  publish({ phase: 'paused', speed: 0, message: '' })
+}
+function resume() {
+  if (state.asset && (state.phase === 'paused' || state.phase === 'failed')) start(state.asset, state.preference)
+}
+function switchLine(line: string) {
+  if (!state.asset || !['paused', 'downloading', 'probing', 'failed'].includes(state.phase)) return
+  if (state.phase === 'paused') publish({ preference: line, line: line === 'auto' ? '' : line })
+  else start(state.asset, line)
+}
+function cancel() {
+  if (state.phase === 'saving') return
+  active?.abort()
+  void clear().catch(() => {})
+  publish({ ...idle, asset: undefined })
+}
+async function save() {
+  const asset = state.asset
+  if (state.phase !== 'ready' || !asset || !active) return
+  const signal = active.signal
+  publish({ phase: 'saving', message: '' })
+  try {
+    await deliverUpdate(asset, verified(asset, signal))
+    publish({ phase: 'ready' })
+  } catch (error) {
+    if (error instanceof IntegrityError) return fail(error, signal)
+    publish({ phase: 'ready', message: error instanceof Error ? error.message : '保存失败，请重试' })
+  }
+}
+
+export const download = { start, pause, resume, switchLine, cancel, save, getState }
