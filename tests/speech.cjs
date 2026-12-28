@@ -124,13 +124,14 @@ async function run() {
   setAutoSwitch(true)
   setSpeechEngine('dui')
   const attempts = []
+  const rates = []
   fetcher = async url => {
     const { hostname, searchParams } = new URL(url)
     const dui = hostname === 'dds.dui.ai'
+    rates.push(searchParams.get(dui ? 'speed' : 'rate'))
     attempts.push([dui, dui ? decodeURIComponent(searchParams.get('text')) : searchParams.get('text')])
     if (dui) {
       assert.equal(searchParams.get('voiceId'), 'yukaimp')
-      assert.equal(searchParams.get('speed'), '1.25')
       assert.ok(!searchParams.has('sharecode'))
       return new Response(null, { status: 429, headers: { 'Retry-After': '60' } })
     }
@@ -141,6 +142,7 @@ async function run() {
   const male = text => speakBatch({text, sid:1}, 1.25, [text], name => played.push(name), () => {})
   assert.deepEqual(await male(template), {ok:true})
   assert.deepEqual(await male('下一段。'), {ok:true})
+  assert.deepEqual(rates, ['0.8', '25', '25'], '1.25× 对应思必驰时长系数 0.8、微软语速 +25%')
   assert.deepEqual(attempts, [[true, template], [false, template], [false, '下一段。']])
   assert.deepEqual(played, ['microsoft', 'microsoft'])
   assert.equal(getSpeechEngine(), 'dui')
