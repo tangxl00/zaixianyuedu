@@ -7,7 +7,7 @@ import {
 
 export { RELEASES_URL, UPDATE_MIRRORS }
 
-export const APP_VERSION = '2.2.5'
+export const APP_VERSION = '2.2.6'
 
 export interface UpdateAsset {
   name: string

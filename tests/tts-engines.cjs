@@ -57,15 +57,20 @@ async function run() {
     await panel.waitFor()
     calls.length = 0
   }
+  let rates = { [ms]: '0', [ais]: '1' }
   function checkCalls(text, ...services) {
     assert.ok(calls.length > 0)
     // 不限定同一服务重试次数，但不能换文本、跳句或未经允许发送给另一家。
     assert.deepEqual([...new Set(calls.map(c => c.text))], [text])
     assert.deepEqual([...new Set(calls.map(c => c.service))], services)
-    for (const call of calls.filter(c => c.service === ais)) {
+    for (const call of calls) {
+      if (call.service === ms) {
+        assert.equal(call.params.get('rate'), rates[ms])
+        continue
+      }
       assert.equal(call.params.get('text'), encodeURIComponent(text), '思必驰正文需双重编码')
       assert.equal(call.params.get('voiceId'), 'madoufp_yubo')
-      assert.equal(call.params.get('speed'), '1')
+      assert.equal(call.params.get('speed'), rates[ais])
       assert.equal(call.params.get('volume'), '100')
       assert.equal(call.params.get('audioType'), 'mp3')
     }
@@ -127,13 +132,31 @@ async function run() {
     checkCalls(first, ais)
     respond = () => 200
     await press('重试')
-    await play(ais)
+    const normal = await play(ais)
     checkCalls(first, ais)
-    await press('暂停')
     console.log('PASS manual engine, persistence, encoded request, no automatic disclosure by default')
 
+    // 当前句已发声再改速。等旧语速的下一段预取返回，区分它和当前句的新请求。
+    const buffered = page.waitForResponse(r =>
+      address(r).searchParams.get('text') === encodeURIComponent(second))
+    await send(normal, 'started')
+    await buffered
+    const presets = [
+      ['0.75×', '1.3333'], ['1.25×', '0.8'], ['2×', '0.5'], ['1.5×', '0.6667']
+    ]
+    for (const [index, [label, speed]] of presets.entries()) {
+      calls.length = 0
+      rates[ais] = speed
+      await press(label)
+      await play(ais, index + 1)
+      checkCalls(first, ais)
+    }
+    rates[ms] = '50'
+    console.log('PASS all five DUI speed presets')
+    await press('暂停')
     await toggle('开启').click()
     await openPanel(true)
+    assert.ok(await selected(button('1.5×')))
     assert.ok(await selected(toggle('开启')))
     respond = service => service === ais ? 503 : 200
     await press('开始朗读')
@@ -143,12 +166,15 @@ async function run() {
     await press(ms)
     await openPanel(true)
     assert.ok(await selected(button(ms)))
+    assert.ok(await selected(button('1.5×')))
     respond = service => service === ms ? 503 : 200
     await press('开始朗读')
     await play(ais)
     checkCalls(first, ms, ais)
     await press('暂停')
-    console.log('PASS opt-in fallback in both directions with the same text')
+    console.log('PASS live speed change, persisted speed and both fallback directions at 1.5×')
+    await press('1×')
+    rates = { [ms]: '0', [ais]: '1' }
 
     // 第二段在预取或实际播放阶段失败，点击重试仍应从第二段开始。
     await openPanel(true)

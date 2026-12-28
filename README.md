@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，支持本地文件或链接导入书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v2.2.5** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.5/zaixianyuedu-v2.2.5.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.5/zaixianyuedu-v2.2.5.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v2.2.6** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.6/zaixianyuedu-v2.2.6.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.6/zaixianyuedu-v2.2.6.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 Android 正式包沿用 v2.2.4 的包名及签名，可覆盖升级。独立预览包与正式版不共享数据，切换前请先导出备份。iOS 提供未签名 IPA，需要使用自己的证书与描述文件签名。
@@ -78,7 +78,7 @@ npm run dev:server     # 本地 API 代理（仅开发调试用）
 
 - `reader-experience-preview` 分支生成独立包名的 Android 调试包和未签名 IPA。
 - `release/v*` 分支生成正式包名的 Android Release APK 和未签名 IPA。下载附件后先核验 SHA-256，再用上一正式版的证书为 APK 签名，核对包名、版本号和签名后上传至 GitHub Release。签名密钥不提交到仓库。
-- 对最终 APK 和 IPA 执行 `node scripts/sign-update.mjs <安装包目录> v2.2.5 <发行说明.txt>`，用发布环境临时提供的 `READER_UPDATE_PRIVATE_JWK` 生成签名清单。核验后将 `update.json`、`SHA256SUMS.txt` 和双端安装包一起发布。私钥请独立保管，已安装客户端依赖 `src/update-key.json` 校验后续发布。
+- 对最终 APK 和 IPA 执行 `node scripts/sign-update.mjs <安装包目录> v2.2.6 <发行说明.txt>`，用发布环境临时提供的 `READER_UPDATE_PRIVATE_JWK` 生成签名清单。核验后将 `update.json`、`SHA256SUMS.txt` 和双端安装包一起发布。私钥请独立保管，已安装客户端依赖 `src/update-key.json` 校验后续发布。
 - 运行时版本、README 下载地址与发布标签必须对应。IPA 使用者需自行签名，更新前请备份阅读数据。
 
 ## 本机书源

@@ -47,7 +47,9 @@ function synthesisUrl(engine: SpeechEngine, voice: CloudVoiceConfig, text: strin
   const target = engine === preferred ? voice : voices.find(v => v.gender === voice.gender) || voices[0]
   if (engine === 'microsoft') return cloudTtsUrl(text, target.id, percent)
   // 思必驰的 text 需要编码两次，不能把微软中转的地址、参数或凭据转发过去。
-  const speed = Math.max(0.5, Math.min(2, 1 + percent / 100))
+  // 思必驰的 speed 是时长系数，2 倍速需要把合成时长缩短到一半。
+  const rate = Math.max(0.5, Math.min(2, 1 + percent / 100))
+  const speed = Number((1 / rate).toFixed(4))
   return 'https://dds.dui.ai/runtime/v1/synthesize?voiceId=' + encodeURIComponent(target.id) +
     '&text=' + encodeURIComponent(encodeURIComponent(text)) + '&speed=' + speed + '&volume=100&audioType=mp3'
 }
