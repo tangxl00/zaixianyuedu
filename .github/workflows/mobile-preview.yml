@@ -39,6 +39,10 @@ jobs:
           "$NODE_PATH/.bin/playwright" install --with-deps chromium
           node tests/update-manifest.cjs
           node tests/update-download.cjs
+          node tests/speech.cjs
+          node tests/speech-timing.cjs
+          node tests/reader-cloud.cjs
+          node tests/tts-engines.cjs
           node tests/mobile.cjs
       - uses: actions/upload-artifact@v4
         with:

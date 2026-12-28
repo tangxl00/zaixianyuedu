@@ -1,5 +1,5 @@
 // 播放与合成分开。只有播放器确认正常结束，阅读器才能前进到下一句。
-export type PlaybackResult = { ok: true } | { ok: false; error: 'cancelled' | 'interrupted' | 'timeout' | 'blocked' | 'audio' | 'network' }
+export type PlaybackResult = { ok: true } | { ok: false; error: 'cancelled' | 'interrupted' | 'timeout' | 'blocked' | 'audio' | 'network' | 'service' | 'busy' }
 export type OnPlaying = () => void
 type NativeOutput = { postMessage: (message: object) => void }
 

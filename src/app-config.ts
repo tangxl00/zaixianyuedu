@@ -135,7 +135,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     }
   ],
   ttsDefaultModel: 'zh-ll',
-  // 云端神经语音默认开启：音质显著优于端侧模型；无网/服务异常时 App 自动回退端侧。
+  // 云端下发微软音色。思必驰音色与是否允许故障切换由客户端单独管理。
   cloudTts: {
     enabled: true,
     byDefault: true,

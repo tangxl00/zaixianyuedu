@@ -10,7 +10,9 @@ const sample = process.env.TEST_SPEECH_MP3
   ? fs.readFileSync(process.env.TEST_SPEECH_MP3)
   : Buffer.concat([Buffer.from([0xff,0xf3,0xa4,0xc4]), Buffer.alloc(252)])
 const origin = 'https://reader.invalid'
-const paragraphs = ['第一章  晴天', '今天阳光很好。今天阳光很好。', '第三句不加标点', '第二章  夜晚', '灯火映在窗前。']
+const repeated = '今天阳光很好。'
+const thirdText = '第三句含有#和&' + '这是一段测试文字'.repeat(13) + '并且没有标点'
+const paragraphs = ['第一章  晴天', repeated.repeat(2), thirdText, '第二章  夜晚', '灯火映在窗前。']
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms))
 
 async function run() {
@@ -34,6 +36,8 @@ async function run() {
     return last()
   }
   let mode = 'offline'
+  let failPending, failed = false
+  const waiting = new Promise(resolve => { failPending = resolve })
   const requests = []
   try {
     await page.addInitScript({content:
@@ -54,8 +58,14 @@ async function run() {
       requests.push(text)
       const op=mode
       if(op==='slow')await delay(750)
-      const offline=op==='offline'
-      await route.fulfill({status:offline?503:200,headers:{'Access-Control-Allow-Origin':'*'},
+      const pendingFailure = op === 'pending' && text === thirdText + '。' && !failed
+      if (pendingFailure) {
+        failed = true
+        await waiting
+      }
+      const offline=op==='offline' || pendingFailure
+      if (op==='transient') mode='ok'
+      await route.fulfill({status:offline?503:op==='transient'?502:200,headers:{'Access-Control-Allow-Origin':'*'},
         body:offline?Buffer.from('{}'):op==='bad'?Buffer.alloc(400):sample,
         contentType:offline?'application/json':'audio/mpeg'}).catch(()=>{})
     })
@@ -71,10 +81,11 @@ async function run() {
     await press('听书')
     const panel=page.locator('.tts-panel')
     assert.doesNotMatch(await panel.innerText(),/点段朗读|按章节停止|收藏|试听|最近|指定角色|发音纠正|系统语音/)
+    await panel.locator('.set-line').filter({hasText:'分角色'}).getByRole('button',{name:'关闭',exact:true}).click()
     await press('开始朗读')
     await button('重试').waitFor()
     assert.match(await panel.innerText(),/云端语音暂不可用/)
-    assert.deepEqual(requests,['今天阳光很好。'])
+    assert.deepEqual(requests,Array(3).fill(repeated.repeat(2)))
     assert.equal(await last(),0)
     mode='bad'
     await press('重试')
@@ -87,12 +98,14 @@ async function run() {
     await press('暂停')
     await delay(900)
     assert.equal(await last(),0)
-    assert.ok(requests.every(text=>text==='今天阳光很好。'))
+    assert.ok(requests.every(text=>text===repeated.repeat(2)))
     console.log('PASS cloud errors, malformed audio, cancel while preparing and no skipped sentences')
 
-    mode='ok'
+    mode='transient'
+    const sentBefore = requests.length
     await press('继续朗读')
     const first=await playing(0)
+    assert.equal(requests.length,sentBefore + 2)
     const before=requests.length
     await delay(150)
     assert.equal(requests.length,before)
@@ -110,10 +123,9 @@ async function run() {
     assert.equal(await markOffset(),0)
     assert.equal(await marker.evaluate(el=>getComputedStyle(el.parentElement).backgroundImage),'none')
     assert.match(await marker.evaluate(el=>getComputedStyle(el).backgroundColor),/69,\s*157,\s*127/)
-    await send(first,'ended')
-    const second=await playing(first)
-    await send(second,'started')
     await at(2)
+    assert.equal(await last(),first, '段内高亮应前进，播放器不应重启')
+    const second=first
     assert.equal(await markOffset(),'今天阳光很好。'.length)
     await send(second,'error')
     await button('重试').waitFor()
@@ -134,16 +146,27 @@ async function run() {
     await button('继续朗读').waitFor()
     assert.equal(await last(),retry)
     assert.equal(await markOffset(),'今天阳光很好。'.length)
+    // 换速后需要重新预取，让预取在前台播放等待中失败一次。
+    mode='pending'
+    await press('打开听书设置')
+    await press('1.25×')
     await press('继续朗读')
     const resumed=await playing(retry)
     await send(resumed,'started')
-    await press('打开听书设置')
     await at(2)
+    await page.waitForTimeout(100)
+    assert.ok(failed)
+    const attempts=requests.length
     await send(resumed,'ended')
+    await delay(150)
+    assert.equal(await last(),resumed)
+    failPending()
     const third=await playing(resumed)
+    assert.equal(requests.length,attempts+1)
+    assert.equal(requests.at(-1),thirdText+'。')
     await send(third,'started')
     await at(3)
-    assert.equal(await marker.innerText(),'第三句不加标点')
+    assert.equal(await marker.innerText(),thirdText)
     await send(third,'interrupted')
     await button('继续朗读').waitFor()
     assert.equal(await panel.locator('[role=alert]').count(),0)
@@ -151,9 +174,13 @@ async function run() {
     const again=await playing(third)
     await send(again,'started')
     await at(3)
+    await delay(120)
+    assert.ok(requests.includes('灯火映在窗前。'))
+    const buffered = requests.length
     await send(again,'ended')
     await page.locator('.reader-top-title').filter({hasText:'第二章'}).waitFor()
     const next=await playing(again)
+    assert.equal(requests.length,buffered)
     await send(next,'started')
     await page.evaluate(()=>window.dispatchEvent(new CustomEvent('reader-control',{detail:'pause'})))
     await page.locator('.page-tap-center').tap({position:{x:30,y:74}})

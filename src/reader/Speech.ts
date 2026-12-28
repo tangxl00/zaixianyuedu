@@ -8,7 +8,8 @@ const TTS_END_STOP_RE = /[。！？!?…；;：:.]$/
 const TTS_END_SOFT_RE = /[，,、—~～·]$/
 function terminateTtsText(text: string): string {
   if (!text) return text
-  if (TTS_END_STOP_RE.test(text) || TTS_END_SOFT_RE.test(text)) return text
+  const end = text.replace(/[”’」』"'\s]+$/, '')
+  if (TTS_END_STOP_RE.test(end) || TTS_END_SOFT_RE.test(end)) return text
   return text + '。'
 }
 function splitTtsText(text: string): string[] {
@@ -20,7 +21,7 @@ function splitTtsText(text: string): string[] {
       const head = rest.slice(0, TTS_CHUNK_MAX)
       const split = head.search(/[，,、：:][^，,、：:]*$/)
       // 尽可能在停顿处断开，硬切时保留完整的 UTF-16 字符。
-      const end = split > 0 ? split + 1 : head.length - (/[\uD800-\uDBFF]$/.test(head) ? 1 : 0)
+      const end = split >= TTS_CHUNK_MAX / 3 ? split + 1 : head.length - (/[\uD800-\uDBFF]$/.test(head) ? 1 : 0)
       const piece = rest.slice(0, end).trim()
       if (speakable.test(piece)) out.push(piece)
       rest = rest.slice(end).trim()
@@ -62,7 +63,7 @@ export function locateSpeechRanges(raw: string, pieces: {text: string}[]) {
 // 引导词只匹配动词短语，角色名从动词位置向前回溯提取。
 // 旧正则把角色名吞进捕获组，导致「因笑道」→「因」、「宝玉便问道」→「宝玉便」、
 // 「只见王熙凤说道」→「只见王熙凤」，同一角色被分到多个音色而跳变。
-const ROLE_VERB_RE = /(?:低声|大声|轻声|喃喃|嘟囔|冷笑|微笑|笑道|喝道|吼道|叫道|喊道|问道|答道|说道|说|道|问|答|喊|叫|笑|喝|吼)(?:道)?[：:，,]?/g
+const ROLE_VERB_RE = /(?:低声|大声|轻声|喃喃|嘟囔|冷笑|微笑|笑道|喝道|吼道|叫道|喊道|问道|答道|说道|说|道|问|答|喊|叫|笑|喝|吼)(?:道)?[：:，,]?\s*$/
 // 副词/虚词前缀：以这些词开头的候选不是人名，剥离后再校验。
 const ROLE_NAME_PREFIX_RE = /^(?:只见得|只见|却见|但见|随即|随后|于是|然后|接着|忽然|突然|连忙|急忙|悄悄|缓缓|慢慢|淡淡|冷冷|微微|低声|大声|轻声|喃喃|嘟囔|冷笑|微笑|一面|一边|因为|因|便|就|遂|乃|又|却|即|方|才|忙|急|那|这)/
 // 候选名尾部粘连的副词：如「宝玉便问道」回溯到「宝玉便」。
@@ -146,62 +147,117 @@ function findRoleSid(name: string, voicePool: number[], st: RoleState): number {
 
 /** 从一段文本里切出带音色标记的短句。roleState 跨段落共享以保证全章音色稳定。 */
 function splitTtsTextWithRoles(text: string, narratorSid: number, voicePool: number[], st: RoleState,roleRead:boolean): { text: string; sid: number }[] {
-  if (!roleRead || voicePool.length < 2) {
-    return splitTtsText(text).map(t => ({ text: t, sid: narratorSid }))
+  const segments: { text: string; sid: number }[] = []
+  const append = (part: string, sid: number) => {
+    const clean = part.replace(QUOTE_STRIP_RE, '')
+    if (!clean) return
+    const prev = segments[segments.length - 1]
+    if (prev?.sid === sid) prev.text += clean
+    else segments.push({ text: clean, sid })
   }
-  const out: { text: string; sid: number }[] = []
-  type Event = { pos: number; kind: 'lead' | 'dialogue'; end: number; name?: string }
-  const events: Event[] = []
-  // 先标记引号区间：引导词必须在引号外，否则对话里的「你且说说」会被误当说话提示。
-  const quoteRanges: { start: number; end: number }[] = []
-  let qStart = -1
-  let qOpen = ''
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]
-    if (qStart < 0) {
-      if (isOpenQuote(c)) { qStart = i + 1; qOpen = c }
-    } else if (isCloseQuote(c, qOpen)) {
-      if (i > qStart) quoteRanges.push({ start: qStart, end: i })
-      qStart = -1
-      qOpen = ''
-    }
-  }
-  const inQuote = (p: number) => quoteRanges.some(r => p >= r.start && p < r.end)
-  // 引导词事件：只匹配动词短语，角色名从动词位置向前回溯提取。
-  ROLE_VERB_RE.lastIndex = 0
-  let m: RegExpExecArray | null
-  while ((m = ROLE_VERB_RE.exec(text)) !== null) {
-    if (inQuote(m.index)) continue
-    const name = roleNameBefore(text, m.index)
-    if (name) events.push({ pos: m.index, kind: 'lead', end: m.index + m[0].length, name })
-  }
-  // 对话事件：引号内区间随最近的引导词音色走。
-  for (const r of quoteRanges) events.push({ pos: r.start, kind: 'dialogue', end: r.end })
-  events.sort((a, b) => a.pos - b.pos || b.end - a.end)
-  // 按事件点切分正文为片段：引导词/对话用角色音色，其余旁白用默认音色。
+
+  // 只有紧邻成对引号的引导语才参与分配。姓名和“说道”等仍由旁白连续读出。
   let cursor = 0
-  type Seg = { text: string; sid: number }
-  const segs: Seg[] = []
-  for (const ev of events) {
-    if (ev.pos > cursor) segs.push({ text: text.slice(cursor, ev.pos), sid: narratorSid })
-    let sid = st.lastSid
-    if (ev.kind === 'lead') {
-      const name = ev.name || ''
-      if (name && !PRONOUN_RE.test(name)) sid = findRoleSid(name, voicePool, st)
-      st.lastSid = sid
+  if (roleRead && voicePool.length) {
+    for (let i = 0; i < text.length; i++) {
+      if (!isOpenQuote(text[i])) continue
+      let end = i + 1
+      while (end < text.length && !isCloseQuote(text[end], text[i])) end++
+      if (end === text.length) break
+      const lead = text.slice(cursor, i)
+      const verb = ROLE_VERB_RE.exec(lead)
+      if (verb) {
+        const name = roleNameBefore(lead, verb.index)
+        if (name && !PRONOUN_RE.test(name)) st.lastSid = findRoleSid(name, voicePool, st)
+      }
+      append(lead, narratorSid)
+      append(text.slice(i + 1, end), st.lastSid)
+      cursor = end + 1
+      i = end
     }
-    segs.push({ text: text.slice(ev.pos, ev.end), sid })
-    cursor = Math.max(cursor, ev.end)
   }
-  if (cursor < text.length) segs.push({ text: text.slice(cursor), sid: narratorSid })
-  for (const seg of segs) {
-    const clean = seg.text.replace(QUOTE_STRIP_RE, '').trim()
-    if (!clean) continue
-    splitTtsText(clean).forEach(t => out.push({ text: t, sid: seg.sid }))
-  }
-  return out
+  append(text.slice(cursor), narratorSid)
+  return segments.flatMap(({ text, sid }) => splitTtsText(text).map(t => ({ text: t, sid })))
 }
 
-// 朗读单元 = 分页后的每个 <p> 内的短句。逐句朗读才能把高亮精确落到"听到的句子"。
+export type SpeechCue = {
+  text: string; sid: number; page: number; idx: number; sent: number
+  range: { from: number; to: number } | null
+  // 同一句恰好跨页时，高亮有多个位置，合成仍然只发一个完整句子。
+  sentenceLength: number
+}
+
+export function speechQueue(pages: string[], from: number, bookUrl: string, narrator: number, roles: boolean) {
+  const voices = getCloudVoices()
+  const gender = voices.find(v => v.sid === narrator)?.gender
+  const others = voices.filter(v => v.sid !== narrator)
+  const opposite = others.filter(v => gender && v.gender && v.gender !== gender)
+  const pool = (opposite.length ? opposite : others).map(v => v.sid)
+  const key = roleMapStorageKey(bookUrl)
+  const map = loadRoleMap(key)
+  const state: RoleState = { map, cursor: map.size, lastSid: narrator, key }
+  const cues: SpeechCue[] = []
+  let raw = ''
+  const parts: {page: number; idx: number; start: number; end: number}[] = []
+  function flush() {
+    if (!parts.length) return
+    const clean = raw.replace(/\s+/g, ' ').trim()
+    const pieces = splitTtsTextWithRoles(terminateTtsText(clean), narrator, pool, state, roles)
+    const ranges = locateSpeechRanges(raw, pieces)
+    let part = 0
+    pieces.forEach(({ text, sid }, sent) => {
+      const range = ranges[sent]
+      if (!range) {
+        const { page, idx } = parts[part]
+        cues.push({ text, sid, page, idx, sent, range, sentenceLength: text.length })
+        return
+      }
+      let rest = text
+      while (part + 1 < parts.length && parts[part].end <= range.from) part++
+      for (let j = part; j < parts.length && parts[j].start < range.to; j++) {
+        const { page, idx, start, end } = parts[j]
+        const a = Math.max(range.from, start)
+        const b = Math.min(range.to, end)
+        if (a >= b) continue
+        // 依据原文字数找到合成文本中的分页点，忽略被剔除的引号和折叠的空白。
+        let count = raw.slice(a, b).replace(QUOTE_STRIP_RE, '').replace(/\s/g, '').length
+        let k = 0
+        if (b === range.to) k = rest.length
+        else while (count > 0 && k < rest.length) { if (!/\s/.test(rest[k++])) count-- }
+        if (!k) continue
+        cues.push({ text: rest.slice(0, k), sid, page, idx, sent, range: { from: a - start, to: b - start },
+          sentenceLength: rest === text ? text.length : 0 })
+        rest = rest.slice(k)
+      }
+    })
+    raw = ''
+    parts.length = 0
+  }
+  for (let page = from; page < pages.length; page++) {
+    const doc = new DOMParser().parseFromString(pages[page], 'text/html')
+    doc.body.querySelectorAll('p').forEach((p, idx) => {
+      if (!p.classList.contains('p-continuation')) flush()
+      const start = raw.length
+      raw += p.textContent || ''
+      parts.push({ page, idx, start, end: raw.length })
+    })
+  }
+  flush()
+  return cues
+}
+
+// 高亮与下载分离。保留原始标点，不在页尾或每个短句重新启动播放器。
+export function speechBatch(queue: SpeechCue[], start: number) {
+  const sid = queue[start].sid
+  let text = ''
+  let end = start
+  while (end < queue.length && queue[end].sid === sid) {
+    const item = queue[end]
+    if (end > start && item.sentenceLength && (text.length >= 80 || text.length + item.sentenceLength > TTS_CHUNK_MAX)) break
+    text += item.text
+    end++
+  }
+  return { text, sid, end }
+}
 
 export {terminateTtsText,splitTtsText,splitTtsTextWithRoles,roleMapStorageKey,loadRoleMap,saveRoleMap,type RoleState}

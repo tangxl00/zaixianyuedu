@@ -1,5 +1,5 @@
 import BackButton from '../components/BackButton'
-import {locateSpeechRanges,terminateTtsText,splitTtsTextWithRoles,roleMapStorageKey,loadRoleMap,type RoleState} from '../reader/Speech'
+import { speechQueue, speechBatch, type SpeechCue } from '../reader/Speech'
 import {decorateContent} from '../reader/Notes'
 import {THEMES,FONTS,LAYOUT_PRESETS,PAGE_MODES,type LayoutPreset} from '../reader/Typography'
 import {LayoutExtras,Gestures,Status,useFont,formatBody} from '../reader/Preferences'
@@ -12,7 +12,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { contentCache, getContentChain, getToc, searchWithProgress, type Chapter, type ContentResult, type SearchBook, type SourceSearchState } from '../api'
 import { getAppConfig, useAppConfig } from '../app-config'
 import {
-  getCloudDefaultSid, getCloudVoices, prefetchSpeech, speakSentence, stopSpeech, unlockAudioAutoplay
+  engineNames, getSpeechEngine, setSpeechEngine, getAutoSwitch, setAutoSwitch, type SpeechEngine,
+  getCloudDefaultSid, getCloudVoices, prefetchSpeech, speakBatch, stopSpeech, unlockAudioAutoplay
 } from '../cloud-tts'
 import {
   addNote, addReadingTime, addToShelf, defaultSettings, getChapterNotes, loadNotes, saveNotes,
@@ -39,6 +40,18 @@ function stripPunctuationOnlyParagraphs(html: string): string {
 }
 
 import { splitOversized, fillRemaining, locateTextPoint, sliceParagraph } from '../paginate'
+
+function voiceStorageKey(engine: SpeechEngine) {
+  return engine === 'dui' ? 'zyyue.ttsSid.dui.v1' : 'zyyue.ttsSid.v1'
+}
+
+function savedVoice() {
+  try {
+    const saved = localStorage.getItem(voiceStorageKey(getSpeechEngine()))
+    if (saved !== null && getCloudVoices().some(v => v.sid === Number(saved))) return Number(saved)
+  } catch { /* 未开启本地存储时用默认音色 */ }
+  return getCloudDefaultSid()
+}
 
 export default function Reader() {
   const [params] = useSearchParams()
@@ -84,13 +97,12 @@ export default function Reader() {
   },[])
   const [chrome, setChrome] = useState(false)
   const [panel, setPanel] = useState<'none' | 'toc' | 'settings' | 'theme' | 'layout' | 'flip' | 'brightness' | 'source' | 'tts' | 'notes'>('none')
-  // 听书始终使用现有云端音色。仅在收到播放完成事件后前进。
+  // 首选引擎与当前实际发声的引擎分开，临时切换不会覆盖用户偏好。
+  const [engine, setEngine] = useState(getSpeechEngine)
+  const [autoSwitch, setSwitchEnabled] = useState(getAutoSwitch)
+  const [playingEngine, setPlayingEngine] = useState(getSpeechEngine)
   const [tts, setTts] = useState<{ speaking: boolean; rate: number; minutes: number; scope: 'chapter' | 'page'; voice: number; roleRead: boolean }>(() => {
-    let voice = getCloudDefaultSid()
-    try {
-      const saved = localStorage.getItem('zyyue.ttsSid.v1')
-      if (saved !== null && getCloudVoices().some(v => v.sid === Number(saved))) voice = Number(saved)
-    } catch { /* ignore */ }
+    const voice = savedVoice()
     // 倍速优先取用户上次设置，未设置时走云端默认值。
     let rate = getAppConfig().ttsDefaultRate
     try {
@@ -101,15 +113,15 @@ export default function Reader() {
     try { roleRead = localStorage.getItem('zyyue.ttsRoleRead.v1') !== '0' } catch { /* ignore */ }
     return { speaking: false, rate, minutes: 0, scope: 'chapter', voice, roleRead }
   })
-  const voices = useAppConfig().cloudTts.voices
+  useAppConfig() // 云端音色表刷新时同步重绘
+  const voices = getCloudVoices()
   const [ttsPreparing, setTtsPreparing] = useState(false)
   const [ttsError, setTtsError] = useState('')
   const autoListen = useRef(false)
   const [ttsActiveIdx, setTtsActiveIdx] = useState(-1)
   const sleepTimerRef = useRef<number | null>(null)
-  // sid = 该句朗读使用的音色；分角色朗读时对话句用角色音色，旁白用默认音色。
-  type TtsItem = { text: string; page: number; idx: number; sent: number; sid: number; range: { from: number; to: number } | null }
-  const ttsQueueRef = useRef<TtsItem[]>([])
+  const ttsQueueRef = useRef<SpeechCue[]>([])
+  const roleReadRef = useRef(tts.roleRead)
   const ttsPosRef = useRef(0)
   const ttsTokenRef = useRef(0)
   const ttsRateRef = useRef(tts.rate)
@@ -501,8 +513,7 @@ export default function Reader() {
     // 翻章时停止当前章朗读，避免语音内容与章节脱节。
     autoListen.current = listen
     ttsTokenRef.current++
-    stopSpeech()
-    if (!listen) clearSleepTimer()
+    if (!listen) { stopSpeech(); clearSleepTimer() }
     setTtsPreparing(listen)
     setTtsError('')
     setTts(t => ({ ...t, speaking: false }))
@@ -617,7 +628,7 @@ export default function Reader() {
     longPressFired.current = false
     if (longPressTimer.current) { window.clearTimeout(longPressTimer.current); longPressTimer.current = null }
     ttsTokenRef.current += 1
-    stopSpeech()
+    if (!autoListen.current) stopSpeech()
     setTtsError('')
     setTtsPreparing(autoListen.current)
     ttsQueueRef.current = []
@@ -626,39 +637,38 @@ export default function Reader() {
     setTts(t => ({ ...t, speaking: false }))
   }, [bookUrl, targetUrl])
 
-  function buildTtsQueue(scope: 'chapter' | 'page', roleRead = tts.roleRead) {
-    const q: TtsItem[] = []
-    const from = scope === 'page' ? pageRef.current : 0
-    const narratorSid = ttsVoiceRef.current
-    const list = getCloudVoices()
-    // 性别一致池：角色音色全部取与旁白相反性别（不足时回退全池），
-    // 避免「忽男忽女」——同一角色即使被识别成多个称呼，也只会落在同性别音色之间。
-    const narratorGender = list.find(v => v.sid === narratorSid)?.gender
-    const opposite = list.filter(v => v.sid !== narratorSid && narratorGender && v.gender && v.gender !== narratorGender).map(v => v.sid)
-    const voicePool = opposite.length ? opposite : list.map(v => v.sid).filter(s => s !== narratorSid)
-    const rkey = roleMapStorageKey(bookUrl)
-    const roleState: RoleState = { map: loadRoleMap(rkey), cursor: 0, lastSid: narratorSid, key: rkey }
-    // cursor 从已分配数量继续，避免新角色与历史映射撞到同一个音色。
-    roleState.cursor = roleState.map.size
-    for (let pi = from; pi < pages.length; pi++) {
-      const doc = new DOMParser().parseFromString(pages[pi] || '', 'text/html')
-      const ps = Array.from(doc.body.querySelectorAll('p'))
-      ps.forEach((p, idx) => {
-        const text = terminateTtsText((p.textContent || '').replace(/\s+/g, ' ').trim())
-        // 纯标点没有可朗读内容。
-        if (!text || !/[\u3400-\u9fffA-Za-z0-9\u3040-\u30ff\uac00-\ud7af]/.test(text)) return
-        const pieces = splitTtsTextWithRoles(text, narratorSid, voicePool, roleState, roleRead)
-        const ranges = locateSpeechRanges(p.textContent || '', pieces)
-        pieces.forEach((piece, sent) => {
-          q.push({ text: piece.text, page: pi, idx, sent, sid: piece.sid, range: ranges[sent] })
-        })
-      })
+  function buildTtsQueue(scope: 'chapter' | 'page', roleRead = roleReadRef.current) {
+    return speechQueue(pages, scope === 'page' ? pageRef.current : 0, bookUrl, ttsVoiceRef.current, roleRead)
+  }
+
+  function bufferSpeech(queue: SpeechCue[], at: number) {
+    const ahead = []
+    while (at < queue.length && ahead.length < 3) {
+      const batch = speechBatch(queue, at)
+      ahead.push(batch)
+      at = batch.end
     }
-    return q
+    // 仅在本章最后一段已开播时，预取已缓存的下一章开头。分页不会改变合成文本。
+    const next = chapters[idx + 1]
+    if (!ahead.length && next) {
+      const html = isLocal ? localHtml((next as LocalChapter).content || '') : contentCache.get(next.chapterUrl)?.content
+      if (html) {
+        const body = formatBody(stripPunctuationOnlyParagraphs(html), settings)
+        const doc = new DOMParser().parseFromString(body, 'text/html')
+        const first = doc.body.firstElementChild
+        if (!isScrollMode && !settings.showTitle && first?.tagName === 'P' &&
+            CHAPTER_TITLE_RE.test((first.textContent || '').trim())) first.remove()
+        const opening = speechQueue([doc.body.innerHTML], 0, bookUrl, ttsVoiceRef.current, roleReadRef.current)
+        if (opening.length) ahead.push(speechBatch(opening, 0))
+      }
+    }
+    prefetchSpeech(ahead, ttsRateRef.current)
   }
 
   function skipAudio(delta: number) {
-    if (chapters[idx + delta]) go(idx + delta, false, true)
+    if (!chapters[idx + delta]) return
+    stopSpeech()
+    go(idx + delta, false, true)
   }
 
   useEffect(() => {
@@ -704,7 +714,8 @@ export default function Reader() {
 
   async function speakAt(pos: number, token: number) {
     const queue = ttsQueueRef.current
-    while (pos < queue.length && token === ttsTokenRef.current) {
+    function highlight(pos: number) {
+      if (token !== ttsTokenRef.current) return
       const item = queue[pos]
       ttsPosRef.current = pos
       setTtsActiveIdx(pos)
@@ -716,17 +727,24 @@ export default function Reader() {
           updateProgress(bookUrl, chapters[idx], chapterPercent(idx), item.page, anchor.current)
         }
       }
+    }
 
+    while (pos < queue.length && token === ttsTokenRef.current) {
+      const batch = speechBatch(queue, pos)
+      const start = pos
+      highlight(start)
       // 首句立即显示准备状态。后续句只在需要等待时更新提示，避免每句闪烁。
       const timer = window.setTimeout(() => {
         if (token === ttsTokenRef.current) setTtsPreparing(true)
       }, 450)
-      const result = await speakSentence(item, ttsRateRef.current, () => {
+      const texts = queue.slice(start, batch.end).map(cue => cue.text)
+      const result = await speakBatch(batch, ttsRateRef.current, texts, actualEngine => {
         window.clearTimeout(timer)
         if (token !== ttsTokenRef.current) return
+        setPlayingEngine(actualEngine)
         setTtsPreparing(false)
-        for (const next of queue.slice(pos + 1, pos + 3)) prefetchSpeech(next, ttsRateRef.current)
-      }).catch(() => ({ ok: false, error: 'audio' } as const))
+        bufferSpeech(queue, batch.end)
+      }, offset => highlight(start + offset)).catch(() => ({ ok: false, error: 'audio' } as const))
       window.clearTimeout(timer)
       if (token !== ttsTokenRef.current) return
       if (!result.ok) {
@@ -734,17 +752,19 @@ export default function Reader() {
         if (result.error === 'interrupted' || result.error === 'cancelled') return
         const reasons = {
           blocked: '播放受限，请点重试继续朗读。',
-          timeout: '等待语音超时，请检查网络后重试。',
-          network: '云端语音暂不可用，请检查网络后重试。',
+          timeout: '等待语音超时，已保留进度，请点重试。',
+          network: '未能连接语音服务，请检查网络后重试。',
+          service: '云端语音暂不可用，已保留进度，请稍后重试。',
+          busy: '语音服务繁忙，已保留进度，请稍后重试。',
           audio: '语音播放失败，请重试或更换音色。'
         }
         setTtsError(reasons[result.error])
         return
       }
-      pos++
+      pos = batch.end
     }
     if (token !== ttsTokenRef.current) return
-    if (chapters[idx + 1]) skipAudio(1)
+    if (chapters[idx + 1]) go(idx + 1, false, true)
     else { stopTts(); showToast('已朗读至末章') }
   }
 
@@ -753,7 +773,8 @@ export default function Reader() {
       setTtsError(partial || loading ? '正文还在加载，请稍后重试。' : '本页暂无可朗读内容。')
       return
     }
-    stopSpeech()
+    // 自动连读时沿用已经发出的下一章请求。手动跳章、重选音色与倍速仍取消旧任务。
+    if (!(continuing && scopeArg === 'chapter')) stopSpeech()
     const token = ++ttsTokenRef.current
     unlockAudioAutoplay()
     const scope = scopeArg || tts.scope
@@ -787,11 +808,31 @@ export default function Reader() {
     if (tts.speaking) startTts(undefined, true)
   }
 
+  function selectEngine(next: SpeechEngine) {
+    if (next === engine) return
+    setSpeechEngine(next)
+    setEngine(next)
+    const voice = savedVoice()
+    ttsVoiceRef.current = voice
+    setTts(t => ({ ...t, voice }))
+    setTtsError('')
+    refreshVoices(roleReadRef.current)
+  }
+
+  function changeAutoSwitch(enabled: boolean) {
+    if (enabled === autoSwitch) return
+    setAutoSwitch(enabled)
+    setSwitchEnabled(enabled)
+    setTtsError('')
+    if (tts.speaking) startTts(undefined, true)
+  }
+
   const ttsRunning = tts.speaking || autoListen.current
   const ttsAction = ttsRunning ? '暂停' : ttsError ? '重试' : ttsActiveIdx >= 0 ? '继续朗读' : '开始朗读'
   const ttsProgress = (ttsActiveIdx + 1) + ' / ' + ttsQueueRef.current.length
+  const playbackInfo = tts.speaking ? ttsProgress + ' · ' + engineNames[playingEngine] : ttsProgress
   const ttsStatus = ttsPreparing ? '正在准备朗读…'
-    : ttsError ? '已停止' : tts.speaking ? '正在朗读 · ' + ttsProgress : ttsActiveIdx >= 0 ? '已暂停 · ' + ttsProgress : '云端语音'
+    : ttsError ? '已停止' : tts.speaking ? '正在朗读 · ' + playbackInfo : ttsActiveIdx >= 0 ? '已暂停 · ' + ttsProgress : '云端语音 · 连续朗读'
   function toggleSpeech() {
     if (ttsRunning) stopTts(true)
     else startTts()
@@ -1257,7 +1298,8 @@ export default function Reader() {
 
   useMedia(bookName,current?.chapterName||'',ttsRunning||ttsActiveIdx>=0,ttsRunning,settings.volumeKeyFlip&&panel==='none'&&!ttsRunning,action=>{
     if(action==='volumeup'||action==='volumedown'){turn(action==='volumeup'?1:-1);return}
-    if(action==='pause'&&(tts.speaking||autoListen.current))stopTts(true)
+    // 已缓存的下一章可在 React 提交 speaking 状态之前开播，不能漏掉这一刻的耳机暂停。
+    if(action==='pause'&&(tts.speaking||autoListen.current||(!ttsError && ttsQueueRef.current.length)))stopTts(true)
     if(action==='stop')stopTts()
     if(action==='play'&&!ttsRunning)startTts()
     if(action==='nexttrack'||action==='previoustrack')skipAudio(action==='nexttrack'?1:-1)
@@ -1624,7 +1666,7 @@ export default function Reader() {
         <div className="mini-player" role="group" aria-label="听书播放栏" onClick={e => e.stopPropagation()}>
           <button className="mini-info" aria-label="打开听书设置" onClick={() => { setChrome(true); setPanel('tts') }}>
             <Icon name="tts" />
-            <span>{ttsError ? '播放失败' : ttsPreparing ? '准备中' : ttsProgress}</span>
+            <span>{ttsError ? '播放失败' : ttsPreparing ? '准备中' : playbackInfo}</span>
           </button>
           <button className="mini-toggle" aria-label={ttsAction} onClick={toggleSpeech}>
             <span><Icon name={ttsRunning ? 'pause' : 'play'} /></span>
@@ -1695,13 +1737,37 @@ export default function Reader() {
                 </div>
               </div>
               <div className="set-line">
+                <span>首选引擎</span>
+                <div className="preset-row" role="group" aria-label="首选引擎">
+                  {(['microsoft', 'dui'] as const).map(e => (
+                    <button key={e} aria-pressed={engine === e} className={engine === e ? 'on' : ''}
+                      onClick={() => selectEngine(e)}>{engineNames[e]}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="set-line">
+                <span>自动切换</span>
+                <div className="preset-row" role="group" aria-label="自动切换">
+                  {[true, false].map(enabled => (
+                    <button key={String(enabled)} aria-pressed={autoSwitch === enabled} aria-describedby="tts-switch-note"
+                      className={autoSwitch === enabled ? 'on' : ''} onClick={() => changeAutoSwitch(enabled)}>
+                      {enabled ? '开启' : '关闭'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="tts-switch-note" id="tts-switch-note">
+                开启后，首选引擎不可用时，朗读文本会发送给{engine === 'dui' ? '微软' : '思必驰'}。
+              </p>
+              <div className="set-line">
                 <span>音色</span>
-                <div className="preset-row voice-row">
+                <div key={engine} className="preset-row voice-row" role="group" aria-label={engineNames[engine] + '音色'}>
                   {voices.map(v => (
-                    <button key={v.sid} className={tts.voice === v.sid ? 'on' : ''} title={v.label} onClick={() => {
+                    <button key={v.sid} aria-pressed={tts.voice === v.sid} className={tts.voice === v.sid ? 'on' : ''} title={v.label} onClick={() => {
+                      if (tts.voice === v.sid) return
                       ttsVoiceRef.current = v.sid
                       setTts(t => ({ ...t, voice: v.sid }))
-                      try { localStorage.setItem('zyyue.ttsSid.v1', String(v.sid)) } catch { /* ignore */ }
+                      try { localStorage.setItem(voiceStorageKey(engine), String(v.sid)) } catch { /* ignore */ }
                       refreshVoices(tts.roleRead)
                     }}>{v.label}</button>
                   ))}
@@ -1715,6 +1781,7 @@ export default function Reader() {
                       const next = val === 'on'
                       try { localStorage.setItem('zyyue.ttsRoleRead.v1', next ? '1' : '0') } catch { /* ignore */ }
                       if (next !== tts.roleRead) {
+                        roleReadRef.current = next
                         setTts(t => ({ ...t, roleRead: next }))
                         refreshVoices(next)
                       }

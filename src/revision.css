@@ -43,11 +43,13 @@ button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outlin
   width:100%; font-size:15px; font-weight:600; gap:6px; margin-bottom:6px;
   background:#bdebd7; color:#173f34; border-radius:12px;
 }
-.tts-panel .panel-head { margin:3px 0 12px; min-height:20px }
+.reader .tts-panel { max-height:min(64dvh,calc(86dvh - 98px - var(--safe-bottom))); overflow-y:auto; overscroll-behavior:contain }
+.tts-panel .panel-head { margin:3px 0 12px; min-height:20px; flex-wrap:wrap; gap:4px }
 .tts-panel .tts-error { color:#ffd5a8; margin:2px 0 10px; font-size:13px; line-height:1.5 }
+.tts-panel .tts-switch-note { margin:0; padding-bottom:8px; color:#bfcec7; font-size:12px; line-height:1.5; border-bottom:1px solid #fff1 }
 .reader .tts-panel .set-line { min-height:47px; gap:10px; padding:6px 0 }
 .reader .tts-panel .set-line + .set-line { border-top:1px solid #fff1 }
-.reader .tts-panel .set-line > span:first-child { width:46px; opacity:.96 }
+.reader .tts-panel .set-line > span:first-child { width:4.25em; opacity:.96 }
 .reader .tts-panel .set-line button {
   min-width:0; flex:1; padding:0 2px; min-height:34px; font-size:13px; border-radius:10px; border-color:#ffffff38;
 }
