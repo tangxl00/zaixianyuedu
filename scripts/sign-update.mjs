@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// node scripts/sign-update.mjs <安装包目录> [v2.2.4] [发行说明.txt]
+// node scripts/sign-update.mjs <安装包目录> <标签> <发行说明.txt> <Actions运行ID> <附件目录>
 // 在 APK 最终签名后执行。READER_UPDATE_PRIVATE_JWK 只在发布进程内提供，禁止写入仓库。
 import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto'
 import { createReadStream, readFileSync, writeFileSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { verifyMobileBuild } from './verify-mobile-build.mjs'
 
 function signingKey(publicJwk) {
   let key
@@ -33,10 +34,11 @@ async function digest(directory, name) {
   return { name, size, sha256: hash.digest('hex') }
 }
 
-export async function signUpdate(directory, tag, body, publicJwk) {
+export async function signUpdate(directory, tag, body, publicJwk, runId, archives) {
   if (!/^v(?:0|[1-9]\d{0,7})(?:\.(?:0|[1-9]\d{0,7})){2}$/.test(tag)) throw new Error('请提供正式版标签，例如 v2.2.4')
   const key = signingKey(publicJwk)
   const files = await Promise.all(['apk', 'ipa'].map(ext => digest(directory, 'zaixianyuedu-' + tag + '.' + ext)))
+  await verifyMobileBuild(directory, tag, runId, archives, files)
   const payload = JSON.stringify({
     schema: 1, repository: 'tangxl00/zaixianyuedu', tag,
     publishedAt: new Date().toISOString(), body, files
@@ -52,11 +54,10 @@ export async function signUpdate(directory, tag, body, publicJwk) {
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   try {
-    const [directory, tag, notes] = process.argv.slice(2)
-    if (!directory) throw new Error('用法：node scripts/sign-update.mjs <安装包目录> [v2.2.4] [发行说明.txt]')
-    const version = tag || 'v' + JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
+    const [directory, version, notes, runId, archives] = process.argv.slice(2)
+    if (!archives) throw new Error('用法：node scripts/sign-update.mjs <安装包目录> <标签> <发行说明.txt> <Actions运行ID> <附件目录>')
     const publicJwk = JSON.parse(readFileSync(new URL('../src/update-key.json', import.meta.url), 'utf8'))
-    await signUpdate(directory, version, notes ? readFileSync(notes, 'utf8').trim() : '', publicJwk)
+    await signUpdate(directory, version, readFileSync(notes, 'utf8').trim(), publicJwk, runId, archives)
     console.log(version + ' 的 update.json 与 SHA256SUMS.txt 已生成')
   } catch (error) {
     console.error(error.message)

@@ -1,42 +1,74 @@
 // 独立运行：node tests/update-manifest.cjs。只使用临时密钥和内存中的 HTTP 响应。
 const assert = require('node:assert/strict')
 const { generateKeyPairSync, webcrypto, sign, createHash } = require('node:crypto')
-const { spawnSync } = require('node:child_process')
+const { spawnSync, execFileSync } = require('node:child_process')
 const fs = require('node:fs')
-const os = require('node:os')
+const { zipSync } = require('fflate')
 const path = require('node:path')
 const vm = require('node:vm')
 const { build } = require('esbuild')
 const { p256 } = require('@noble/curves/nist.js')
 
 async function test() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-release-'))
+  const dir = fs.mkdtempSync(path.join(__dirname, 'reader-release-'))
   const script = path.join(dir, 'scripts', 'sign-update.mjs')
   const pinned = path.join(dir, 'src', 'update-key.json')
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   const current = require('../package.json').version
   const tag = 'v' + (Number(current.split('.')[0]) + 1) + '.0.0'
   const names = ['apk', 'ipa'].map(ext => 'zaixianyuedu-' + tag + '.' + ext)
+  const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+  const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: __dirname, encoding: 'utf8' }).trim()
+  const run = { path: '.github/workflows/mobile-preview.yml', head_branch: 'release/' + tag,
+    head_sha: commit, head_repository: { full_name: 'tangxl00/zaixianyuedu' },
+    status: 'completed', conclusion: 'success', run_number: 12 }
+  const jobs = Object.entries({ web: 'Test the mobile reader', android: 'Build Android APK', ios: 'Build unsigned IPA' })
+    .map(([name, step]) => ({ name, head_sha: commit, conclusion: 'success', steps: [{ name: step, conclusion: 'success' }] }))
+  const contents = { 'AndroidManifest.xml': Buffer.from('manifest'), 'classes.dex': Buffer.from('native') }
+  const packages = [zipSync({ ...contents, 'META-INF/APP.RSA': Buffer.from('signature') }), Buffer.from(names[1])]
+  const artifacts = []
   function runScript(key) {
     const env = { ...process.env, READER_UPDATE_PRIVATE_JWK: JSON.stringify(key.export({ format: 'jwk' })) }
-    return spawnSync(process.execPath, [script, dir, tag, path.join(dir, 'notes.txt')], { env, encoding: 'utf8' })
+    fs.writeFileSync(path.join(dir, 'mock.mjs'), 'const data = ' + JSON.stringify({ 42: run, jobs: { jobs }, artifacts: { artifacts } }) +
+      '; globalThis.fetch = async url => Response.json(data[url.split("/").pop()])')
+    return spawnSync(process.execPath, ['--import', './mock.mjs', script, dir, tag, path.join(dir, 'notes.txt'), '42', dir],
+      { cwd: dir, env, encoding: 'utf8' })
   }
   try {
     fs.mkdirSync(path.dirname(script))
     fs.mkdirSync(path.dirname(pinned))
     fs.copyFileSync(path.resolve(__dirname, '../scripts/sign-update.mjs'), script)
+    fs.copyFileSync(path.resolve(__dirname, '../scripts/verify-mobile-build.mjs'), path.join(dir, 'scripts/verify-mobile-build.mjs'))
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ version: tag.slice(1) }))
+    for (const [id, name, ext, bytes] of [[1, 'Android-APK-12', 'apk', zipSync(contents)], [2, 'iOS-unsigned-IPA-12', 'ipa', packages[1]]]) {
+      const zip = zipSync({ ['reader-unsigned.' + ext]: bytes })
+      fs.writeFileSync(path.join(dir, id + '.zip'), zip)
+      artifacts.push({ id, name, digest: 'sha256:' + hash(zip), workflow_run: { head_sha: commit } })
+    }
     fs.writeFileSync(pinned, JSON.stringify({ ...publicKey.export({ format: 'jwk' }), ext: true }))
     fs.writeFileSync(path.join(dir, 'notes.txt'), '支持镜像📖\n')
-    names.forEach(name => fs.writeFileSync(path.join(dir, name), name))
+    names.forEach((name, i) => fs.writeFileSync(path.join(dir, name), packages[i]))
     const wrong = runScript(generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey)
     assert.equal(wrong.status, 1)
     assert.match(wrong.stderr, /公钥不匹配/)
+    jobs[2].conclusion = 'cancelled'
+    assert.match(runScript(privateKey).stderr, /ios 未完成/)
+    jobs[2].conclusion = 'success'
+    run.head_sha = 'old'
+    assert.match(runScript(privateKey).stderr, /成功双端发布构建/)
+    run.head_sha = commit
+    fs.writeFileSync(path.join(dir, names[1]), 'repacked')
+    assert.match(runScript(privateKey).stderr, /Xcode 构建原件/)
+    fs.writeFileSync(path.join(dir, names[1]), packages[1])
+    fs.writeFileSync(path.join(dir, names[0]), zipSync({ ...contents, 'classes.dex': Buffer.from('old') }))
+    assert.match(runScript(privateKey).stderr, /Android 构建不一致/)
+    fs.writeFileSync(path.join(dir, names[0]), packages[0])
     assert(!fs.existsSync(path.join(dir, 'update.json')))
     const result = runScript(privateKey)
     assert.equal(result.status, 0, result.stderr)
     const signed = fs.readFileSync(path.join(dir, 'update.json'), 'utf8')
     const sums = fs.readFileSync(path.join(dir, 'SHA256SUMS.txt'), 'utf8')
-    const digest = name => createHash('sha256').update(name).digest('hex')
+    const digest = name => hash(packages[names.indexOf(name)])
     assert.equal(sums, names.map(name => digest(name) + '  ' + name + '\n').join(''))
 
     const bundled = await build({
@@ -51,7 +83,7 @@ async function test() {
     const fallback = releases + '/latest/download/'
     const mirrors = ['https://gh-proxy.com/', 'https://ghproxy.net/'].map(prefix => prefix + fallback + 'update.json')
     const files = names.map(name => ({
-      name, size: name.length, state: 'uploaded', digest: 'sha256:' + digest(name),
+      name, size: packages[names.indexOf(name)].length, state: 'uploaded', digest: 'sha256:' + digest(name),
       browser_download_url: releases + '/download/' + tag + '/' + name
     }))
     const apiReply = JSON.stringify({ tag_name: tag, assets: files })
@@ -184,7 +216,8 @@ async function test() {
     await assert.rejects(redirect.checkUpdate(), /无法确认最新版本/)
     console.log('PASS signed mirror fallback, wrong signature, replay, redirect and malformed package rejection')
   } finally {
-    for (const file of [script, pinned, ...[...names, 'notes.txt', 'SHA256SUMS.txt', 'update.json'].map(name => path.join(dir, name))]) {
+    for (const file of [script, pinned, ...[...names, 'notes.txt', 'SHA256SUMS.txt', 'update.json',
+      'mock.mjs', '1.zip', '2.zip', 'package.json', 'scripts/verify-mobile-build.mjs'].map(name => path.join(dir, name))]) {
       fs.rmSync(file, { force: true })
     }
     fs.rmdirSync(path.dirname(script))

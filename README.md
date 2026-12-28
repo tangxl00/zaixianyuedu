@@ -77,8 +77,11 @@ npm run dev:server     # 本地 API 代理（仅开发调试用）
 [双端工作流](.github/workflows/mobile-preview.yml) 先运行版本校验、Web 构建和移动阅读回归测试。通过后，Android 与 iOS 使用同一份 Web 产物并行构建。
 
 - `reader-experience-preview` 分支生成独立包名的 Android 调试包和未签名 IPA。
-- `release/v*` 分支生成正式包名的 Android Release APK 和未签名 IPA。下载附件后先核验 SHA-256，再用上一正式版的证书为 APK 签名，核对包名、版本号和签名后上传至 GitHub Release。签名密钥不提交到仓库。
-- 对最终 APK 和 IPA 执行 `node scripts/sign-update.mjs <安装包目录> v2.2.6 <发行说明.txt>`，用发布环境临时提供的 `READER_UPDATE_PRIVATE_JWK` 生成签名清单。核验后将 `update.json`、`SHA256SUMS.txt` 和双端安装包一起发布。私钥请独立保管，已安装客户端依赖 `src/update-key.json` 校验后续发布。
+- `release/v*` 分支生成正式包名的 Android Release APK 和未签名 IPA。下载附件后先核验 SHA-256，再用上一正式版的证书为 APK 签名。签名密钥不提交到仓库。
+- 每个正式版本都必须从该版本的同一提交完成 Android 和 iOS 原生构建，即使只改了网页资源。任一端排队、跳过、取消或失败时暂停发布，等待或重跑对应任务。不得沿用旧包或替换旧包内的文件。
+- 保留同一次双端 Actions 运行的 Android 和 iOS 原始附件 ZIP，在附件目录中分别命名为各自的 `<artifact_id>.zip`。可从 GitHub API 的 `actions/runs/<运行ID>/artifacts` 查询附件 ID。不要重新压缩。附件过期后需重新构建。
+- 在该次构建的源码提交上执行 `node scripts/sign-update.mjs <安装包目录> v<版本号> <发行说明.txt> <Actions运行ID> <附件目录>`。脚本在线核对构建、测试及附件摘要，检查 IPA 与构建原件完全一致，并逐项比对 APK 签名前后的内容。GitHub 限流时可提供只读的 `GITHUB_TOKEN`。
+- 用发布环境临时提供的 `READER_UPDATE_PRIVATE_JWK` 生成签名清单。验签、核对包名与版本后将 `update.json`、`SHA256SUMS.txt` 和双端安装包一起发布。私钥请独立保管，已安装客户端依赖 `src/update-key.json` 校验后续发布。
 - 运行时版本、README 下载地址与发布标签必须对应。IPA 使用者需自行签名，更新前请备份阅读数据。
 
 ## 本机书源
