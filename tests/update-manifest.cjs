@@ -64,6 +64,24 @@ async function test() {
     assert.match(runScript(privateKey).stderr, /Android 构建不一致/)
     fs.writeFileSync(path.join(dir, names[0]), packages[0])
     assert(!fs.existsSync(path.join(dir, 'update.json')))
+    // Test the external signer with a temporary key. No access to a real Windows key.
+    fs.writeFileSync(path.join(dir, 'external.mjs'), `
+      import { signUpdate } from './scripts/sign-update.mjs'
+      import { createPrivateKey, sign } from 'node:crypto'
+      import { readFileSync, existsSync } from 'node:fs'
+      import assert from 'node:assert/strict'
+      const pub = JSON.parse(readFileSync('./src/update-key.json'))
+      const args = ['.', process.argv[2], 'external sign test', pub, '42', '.']
+      await assert.rejects(signUpdate(...args, () => Buffer.alloc(64)), /公钥不匹配/)
+      assert(!existsSync('update.json') && !existsSync('SHA256SUMS.txt'))
+      const key = createPrivateKey({ key: JSON.parse(process.env.TEST_JWK), format: 'jwk' })
+      await signUpdate(...args, data => sign('sha256', data, {key, dsaEncoding: 'ieee-p1363'}))
+      assert(existsSync('update.json') && existsSync('SHA256SUMS.txt'))
+    `)
+    const external = spawnSync(process.execPath, ['--import', './mock.mjs', './external.mjs', tag],
+      { cwd: dir, env: { ...process.env, READER_UPDATE_PRIVATE_JWK: '', TEST_JWK: JSON.stringify(privateKey.export({ format: 'jwk' })) }, encoding: 'utf8' })
+    assert.equal(external.status, 0, external.stderr)
+    console.log('PASS external signer and rejection of invalid signatures before writing')
     const result = runScript(privateKey)
     assert.equal(result.status, 0, result.stderr)
     const signed = fs.readFileSync(path.join(dir, 'update.json'), 'utf8')
@@ -217,7 +235,7 @@ async function test() {
     console.log('PASS signed mirror fallback, wrong signature, replay, redirect and malformed package rejection')
   } finally {
     for (const file of [script, pinned, ...[...names, 'notes.txt', 'SHA256SUMS.txt', 'update.json',
-      'mock.mjs', '1.zip', '2.zip', 'package.json', 'scripts/verify-mobile-build.mjs'].map(name => path.join(dir, name))]) {
+      'mock.mjs', 'external.mjs', '1.zip', '2.zip', 'package.json', 'scripts/verify-mobile-build.mjs'].map(name => path.join(dir, name))]) {
       fs.rmSync(file, { force: true })
     }
     fs.rmdirSync(path.dirname(script))
