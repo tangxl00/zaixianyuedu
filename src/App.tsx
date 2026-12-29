@@ -8,6 +8,7 @@ import { syncAppConfig } from './app-config'
 import { autoCheckUpdate, useUpdateState } from './update'
 import Shelf from './pages/Shelf'
 const Discover = lazy(()=>import('./pages/Discover'))
+const Account = lazy(()=>import('./account/Account'))
 const Mine = lazy(()=>import('./pages/Mine'))
 const Search = lazy(()=>import('./pages/Search'))
 const Detail = lazy(()=>import('./pages/Detail'))
@@ -106,7 +107,7 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [])
 
-  const fullscreen = location.pathname.startsWith('/read') || location.pathname.startsWith('/book') || location.pathname.startsWith('/sources')
+  const fullscreen = location.pathname.startsWith('/account/') || location.pathname.startsWith('/read') || location.pathname.startsWith('/book') || location.pathname.startsWith('/sources')
   const shellClass = 'app-shell' + (night ? ' app-night' : '')
 
   return (
@@ -118,6 +119,7 @@ export default function App() {
           <Route path="/" element={<Shelf />} />
           <Route path="/discover" element={<Discover />} />
           <Route path="/library" element={<Library />} />
+          <Route path="/account/:section" element={<Account key={location.pathname} />} />
           <Route path="/mine" element={<Mine />} />
           <Route path="/search" element={<Search />} />
           <Route path="/book" element={<Detail />} />

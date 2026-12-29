@@ -44,7 +44,7 @@ async function run() {
       'window.WEBVIEW_SERVER_URL=location.origin;window.commands=[];' +
       'window.webkit={messageHandlers:{bridge:{postMessage(){}},readerMedia:{postMessage(){}},readerSpeech:{postMessage(m){' +
       'commands.push({action:m.action,id:m.id,keys:Object.keys(m).sort().join(","),bytes:m.audio?atob(m.audio).length:0})' +
-      '}}}};window.prompt=()=> "true";\n'+bridge})
+      '}}}};window.prompt=()=> "true";\n'+bridge+require('./reader-session.cjs').bridge})
     await page.route('**/*',async route=>{
       let url = new URL(route.request().url())
       const prefix='/_capacitor_https_interceptor_/'
@@ -69,7 +69,9 @@ async function run() {
         body:offline?Buffer.from('{}'):op==='bad'?Buffer.alloc(400):sample,
         contentType:offline?'application/json':'audio/mpeg'}).catch(()=>{})
     })
+    await require('./reader-session.cjs')(page)
     await page.goto(origin)
+    await page.locator('.app-shell').waitFor()
     await page.locator('.splash').waitFor({state:'detached'})
     assert.equal(await page.evaluate(()=>window.Capacitor.getPlatform()),'ios')
     await page.locator('input[type=file]').first().setInputFiles({

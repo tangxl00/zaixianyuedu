@@ -1,3 +1,4 @@
+import { readerStorage as localStorage } from '../account/storage'
 import { ALL_SOURCES } from '../booksource/registry'
 import { Icon } from '../components/Icon'
 import Results from '../components/Results'

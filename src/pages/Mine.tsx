@@ -1,3 +1,5 @@
+import { api, current, modes, roleNames, type Mode } from '../account/client'
+import { readerStorage as localStorage } from '../account/storage'
 import { Icon } from '../components/Icon'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -19,6 +21,10 @@ function subscribeSources(listener: () => void) {
 }
 
 export default function Mine() {
+  const [mode,setMode] = useState<Mode>()
+  useEffect(()=>{
+    if (current.role!=='user') void api<{mode:Mode}>('overview',{}).then(o=>setMode(o.mode)).catch(()=>{})
+  },[])
   const enabledSources = useSyncExternalStore(subscribeSources, getEnabledSources)
   const [appearance,setAppearance]=useState(loadSettings)
   useEffect(()=>{
@@ -28,7 +34,7 @@ export default function Mine() {
     return()=>window.removeEventListener('zyyue-settings',refresh)
   },[])
   function adjust(change:Partial<typeof appearance>){saveSettings({...loadSettings(),...change})}
-  const [records, setRecords] = useState<ReadRecord[]>([])
+  const [records] = useState<ReadRecord[]>(loadReadHistory)
   const [night, setNight] = useState(() => loadSettings().globalNight)
   const [cacheMsg, setCacheMsg] = useState('')
   const [cacheBytes, setCacheBytes] = useState<number | null>(null)
@@ -41,7 +47,6 @@ export default function Mine() {
   const appConfig = useAppConfig()
   const nav = useNavigate()
 
-  useEffect(() => { setRecords(loadReadHistory()) }, [])
   useEffect(() => {
     const update = (event: Event) => {
       const {bytes, cleared} = (event as CustomEvent<ReadingCache>).detail
@@ -131,10 +136,20 @@ export default function Mine() {
       </div>
 
       <div className="mine-profile">
-        <div className="avatar">阅</div>
+        <div className="avatar ac-avatar">{current.name[0]}</div>
         <div>
-          <div className="mine-name">读书</div>
+          <div className="mine-name ac-name">{current.name}{current.role!=='user' && <span className="ac-pill">{roleNames[current.role]}</span>}</div>
         </div>
+      </div>
+
+      <div className="mine-group">
+        <div className="group-title">账号</div>
+        {current.role!=='user' && <button className="mine-row" onClick={()=>nav('/account/admin')}>
+          <span className="row-ico"><Icon name="shield"/></span><span>注册管理</span><span className="row-count">{mode?modes[mode]:''}</span><span className="row-arrow"><Icon name="right"/></span>
+        </button>}
+        <button className="mine-row" onClick={()=>nav('/account/security')}>
+          <span className="row-ico"><Icon name="lock"/></span><span>账号与安全</span><span className="row-count">修改密码、退出登录</span><span className="row-arrow"><Icon name="right"/></span>
+        </button>
       </div>
 
       {appConfig.announcement && <div className="mine-announcement">{appConfig.announcement}</div>}

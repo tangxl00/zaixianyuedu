@@ -34,7 +34,7 @@ async function run(){
  const capture=async name=>{if(dir)await page.screenshot({path:path.join(dir,name+'.png')})}
  const btn=name=>page.getByRole('button',{name,exact:true})
  const text=name=>page.getByText(name,{exact:true})
- const ready=()=>page.locator('.splash').waitFor({state:'detached'})
+ const ready=async()=>{await page.locator('.app-shell').waitFor();await page.locator('.splash').waitFor({state:'detached'})}
  const openLibrary=async()=>{
    await btn('更多').click()
    await btn('离线与备份').click()
@@ -74,6 +74,7 @@ async function run(){
    await route.abort()
  })
  try {
+   await require('./reader-session.cjs')(page)
    await page.goto(host+'#/sources')
    await ready()
    await page.locator('.sm-summary').waitFor()

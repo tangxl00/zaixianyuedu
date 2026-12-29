@@ -1,3 +1,4 @@
+import { readerStorage as localStorage } from './account/storage'
 import { getAppConfig, type CloudVoiceConfig } from './app-config'
 import { cloudTtsUrl } from './config'
 import { speechOffsets } from './reader/SpeechTiming'

@@ -1,3 +1,4 @@
+import { storageName } from './account/storage'
 import { unzipSync } from 'fflate'
 import { loadShelf, saveShelf, type ShelfBook } from './store'
 
@@ -6,7 +7,7 @@ type Store = 'books' | 'downloads' | 'backup'
 let connection: Promise<IDBDatabase> | undefined
 function database() {
   return connection ||= new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open('zyyue-library', 1)
+    const req = indexedDB.open(storageName('zyyue-library'), 1)
     req.onupgradeneeded = () => {
       for (const name of ['books','downloads','backup']) req.result.createObjectStore(name)
     }

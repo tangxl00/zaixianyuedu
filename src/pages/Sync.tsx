@@ -1,3 +1,4 @@
+import { readerStorage as localStorage } from '../account/storage'
 import BackButton from '../components/BackButton'
 import { Icon } from '../components/Icon'
 import { useState } from 'react'

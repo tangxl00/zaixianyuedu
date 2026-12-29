@@ -12,6 +12,8 @@ permissions:
 jobs:
   build-ios:
     runs-on: macos-latest
+    env:
+      VITE_READER_ACCOUNT_URL: ${{ vars.READER_ACCOUNT_URL }}
     steps:
       - uses: actions/checkout@v4
         with:

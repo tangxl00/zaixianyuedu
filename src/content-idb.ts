@@ -1,3 +1,4 @@
+import { storageName } from './account/storage'
 // 正文持久化缓存：IndexedDB 单 store，按章 URL 内容寻址。
 // 目的：冷启动点书时正文不再 100% 走网络（内存 contentCache 进程重启即失效）。
 // 只统计可重新获取的临时章节。目录与正文的统一容量检查由 api 中的 checkReadingCache 执行。
@@ -26,7 +27,7 @@ function openDb(): Promise<IDBDatabase | null> {
   dbPromise = new Promise(resolve => {
     try {
       if (typeof indexedDB === 'undefined') return resolve(null)
-      const req = indexedDB.open(DB_NAME, DB_VERSION)
+      const req = indexedDB.open(storageName(DB_NAME), DB_VERSION)
       req.onupgradeneeded = () => {
         const db = req.result
         if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'url' })

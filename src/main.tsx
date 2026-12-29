@@ -1,30 +1,74 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { HashRouter } from 'react-router-dom'
-import App from './App'
+import { Login, LegacyPrompt, Notice } from './account/Login'
+import { activate, getSession, restart, sessionSignal, type User } from './account/client'
+import { hasLegacyData, selectStorage } from './account/storage'
 import './styles.css'
 import './experience.css'
 import './revision.css'
-
-import { initializeSources } from './booksource/registry'
+import './account/account.css'
 
 const root = ReactDOM.createRoot(document.getElementById('root')!)
-async function start() {
+const key = /^#setup=([a-zA-Z0-9_-]+)$/.exec(location.hash)?.[1]
+if (key) history.replaceState(null, '', location.pathname)
+
+function fail(e: unknown) {
+  root.render(<Notice message={e instanceof Error ? e.message : '暂时无法打开读书，请重试'} />)
+}
+
+// Never reuse a shelf, source registry, router history or playback queue between accounts.
+window.addEventListener('storage', event => {
+  if (event.key === sessionSignal || event.key === null) restart()
+})
+window.addEventListener('pageshow', e => { if (e.persisted) restart() })
+
+function watch(user: User) {
+  let checking = false
+  const check = async () => {
+    if (checking || document.hidden) return
+    checking = true
+    try {
+      const { user: next } = await getSession()
+      if (next?.id !== user.id || next.role !== user.role || next.until !== user.until) restart()
+    } catch (e) {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', check)
+      fail(e)
+    } finally { checking = false }
+  }
+  const timer = setInterval(check, 30000)
+  document.addEventListener('visibilitychange', check)
+}
+
+async function enter(user: User, legacy?: boolean) {
   try {
+    await selectStorage(user.id, legacy)
+    const { initializeSources } = await import('./booksource/registry')
     await initializeSources()
-  } catch {
-    root.render(<main className="page">
-      <p role="alert">暂时无法读取本机书源。请检查设备存储后重试。</p>
-      <button className="btn primary" onClick={() => location.reload()}>重新加载</button>
-    </main>)
+    const { default: App } = await import('./App')
+    root.render(<React.StrictMode><HashRouter><App /></HashRouter></React.StrictMode>)
+    watch(user)
+  } catch { fail(Error('无法读取本机书库或书源，请检查设备存储后重试。')) }
+}
+
+async function start() {
+  root.render(<Notice message="正在验证账号…" loading />)
+  const state = await getSession()
+  const user = state.user
+  if (!user) {
+    if (location.hash) history.replaceState(null, '', location.pathname)
+    root.render(<Login state={state} setupKey={key}/>)
     return
   }
-  root.render(
-    <React.StrictMode>
-      <HashRouter>
-        <App />
-      </HashRouter>
-    </React.StrictMode>
-  )
+  activate(user)
+  if (await hasLegacyData()) {
+    root.render(<LegacyPrompt user={user} onSelect={async legacy => {
+      try {
+        if ((await getSession()).user?.id !== user.id) return restart()
+        await enter(user, legacy)
+      } catch(e) { fail(e) }
+    }}/>)
+  } else await enter(user)
 }
-void start()
+void start().catch(fail)

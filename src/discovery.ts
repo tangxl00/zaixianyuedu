@@ -1,3 +1,4 @@
+import { readerStorage as localStorage } from './account/storage'
 import type {BookMeta,SearchBook} from './api'
 export function timestamp(s=''){
   if(/^\d{10,13}$/.test(s))return Number(s)*(s.length===10?1000:1)

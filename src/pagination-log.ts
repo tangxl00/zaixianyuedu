@@ -1,3 +1,4 @@
+import { readerStorage as localStorage } from './account/storage'
 // 分页诊断日志：默认关闭，开启后环形缓存最近 40 次分页决策，随反馈一并上报。
 // 纯 localStorage，不参与正常阅读；关闭即清空，不影响书架/设置/正文任何旧数据。
 const KEY = 'zyyue.pageDiag.v1'

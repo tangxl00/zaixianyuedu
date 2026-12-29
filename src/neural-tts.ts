@@ -1,3 +1,4 @@
+import { readerStorage as localStorage } from './account/storage'
 // 端侧神经 TTS 桥接层（仅 Kokoro 神经引擎，无系统 TTS 兜底、无音效预设）。
 //  natives: NeuralTtsPlugin (Android Kotlin / iOS Swift)，经 Capacitor 插件注册。
 // 模型由原生层运行时下载到 App 沙盒并缓存，Web 层只发文本与音色 sid。

@@ -1,3 +1,4 @@
+import { readerStorage as localStorage } from '../account/storage'
 import { useEffect, useState } from 'react'
 import { library } from '../library'
 import { defaultSettings, type Settings } from '../store'

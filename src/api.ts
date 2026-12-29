@@ -1,3 +1,4 @@
+import { readerStorage as localStorage } from './account/storage'
 import { Capacitor, CapacitorHttp } from '@capacitor/core'
 import {
   resolveSearchUrl, parseSearch, parseExplore, parseBookInfo, parseToc, parseContent,

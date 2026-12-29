@@ -1,3 +1,4 @@
+import { readerStorage as localStorage } from './account/storage'
 import type { BookInfo, Chapter } from './api'
 
 export interface ShelfBook {

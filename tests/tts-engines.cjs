@@ -87,7 +87,7 @@ async function run() {
         } }
       } }
       window.prompt = () => 'true';
-    ` + bridge })
+    ` + bridge + require('./reader-session.cjs').bridge })
     await page.route('**/*', async route => {
       const url = address(route.request())
       if (url.origin === origin && (url.pathname === '/' || /^\/(assets|fonts)\//.test(url.pathname))) {
@@ -111,7 +111,9 @@ async function run() {
         contentType: status === 200 ? 'audio/mpeg' : 'application/json'
       }).catch(() => {}) // 暂停后相应请求可能已被取消
     })
+    await require('./reader-session.cjs')(page)
     await page.goto(origin)
+    await page.locator('.app-shell').waitFor()
     await page.locator('.splash').waitFor({ state: 'detached' })
     await page.locator('input[type=file]').first().setInputFiles({
       name: '双引擎回归.txt', mimeType: 'text/plain', buffer: Buffer.from(['第一章  清晨', first, second].join('\n'))

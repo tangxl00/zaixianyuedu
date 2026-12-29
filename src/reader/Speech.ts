@@ -1,3 +1,4 @@
+import { readerStorage as localStorage } from '../account/storage'
 import { getCloudVoices } from '../cloud-tts'
 // ===== TTS 听书 =====
 // 将较长段落按标点拆分为短句，限制单次合成时间，并保留朗读语调。

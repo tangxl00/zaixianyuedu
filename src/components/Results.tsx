@@ -1,3 +1,4 @@
+import { readerStorage as localStorage, readerSession as sessionStorage } from '../account/storage'
 import { blocked, visible } from '../discovery'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'

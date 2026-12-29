@@ -1,3 +1,4 @@
+import { readerStorage as localStorage } from './account/storage'
 import { CUSTOM_KEY, saveCustomSources } from './booksource/custom'
 import { ALL_SOURCES, normalizeImportedSource } from './booksource/registry'
 import { Capacitor } from '@capacitor/core'

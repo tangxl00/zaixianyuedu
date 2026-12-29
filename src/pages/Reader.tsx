@@ -1,3 +1,4 @@
+import { readerStorage as localStorage } from '../account/storage'
 import BackButton from '../components/BackButton'
 import { speechQueue, speechBatch, type SpeechCue } from '../reader/Speech'
 import {decorateContent} from '../reader/Notes'

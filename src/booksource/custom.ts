@@ -1,3 +1,4 @@
+import { readerStorage as localStorage } from '../account/storage'
 import type { BookSource } from './registry'
 import { library } from '../library'
 

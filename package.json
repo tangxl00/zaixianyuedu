@@ -9,6 +9,8 @@
     "readme:sync": "node scripts/sync-readme.mjs",
     "dev": "vite",
     "dev:server": "node server/proxy.cjs",
+    "accounts": "node server/reader.cjs",
+    "test:accounts": "node tests/accounts.cjs && node tests/accounts-browser.cjs",
     "build": "tsc -b && vite build",
     "sync": "cap sync",
     "cap:android": "cap add android && cap sync android",
