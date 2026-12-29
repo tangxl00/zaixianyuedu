@@ -98,7 +98,7 @@ export function Login({state,setupKey}:{state:Session;setupKey?:string}) {
   }
   if (setup && !setupKey) return <section className="ac ac-login"><div className="ac-body">
     <Brand/><div className="ac-form"><h1>等待管理员初始化</h1>
-      <p>请在服务器本机打开初始化快捷方式，创建唯一的超级管理员账号。</p>
+      <p>请管理员打开本机的初始化快捷方式。若刚确认访问测试域名，请再打开一次快捷方式。</p>
       <button className="ac-primary" onClick={()=>location.reload()}>已完成，重新加载</button>
     </div>
   </div></section>

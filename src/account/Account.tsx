@@ -7,7 +7,7 @@ import { PasswordField } from './Login'
 type Overview = {mode:Mode;users:number;codes:number}
 type Invite = {id:string;label:string;capacity:number;used:number;expires:number;days:number;revoked:number}
 type Device = {id:string;device:string;created:number;expires:number;current:boolean}
-type Entry = {id:number;actor:string;what:string;target:string;at:number}
+type Entry = {id:number|string;actor:string;what:string;target:string;at:number}
 const time = (n:number) => new Date(n).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
 const until = (u:User) => u.until ? time(u.until)+' 到期' : '不限期'
 const valid = (i:Invite) => !i.revoked && i.used<i.capacity && i.expires>Date.now()

@@ -27,4 +27,4 @@
 
 服务只监听 127.0.0.1，默认端口 18765。可通过 READER_DATA 和 READER_PORT 指定私有数据库目录和端口。正式接入前需为读书提供独立的 HTTPS 服务。现有实现适合单实例和持久化本地磁盘。反向代理须保留 Host，覆盖 X-Real-IP，禁止缓存账号接口及其响应，设置 READER_ORIGIN 为外部 HTTPS 来源，不带路径和末尾斜杠。仅允许提供 dist 和本服务的接口，绝不能暴露数据库或初始化文件。
 
-浏览器使用同源接口。原生构建通过 VITE_READER_ACCOUNT_URL 指定同一 HTTPS 来源，GitHub Actions 从仓库变量 READER_ACCOUNT_URL 注入。未配置时原生客户端无法通过登录验证。正式发布前需验证 iOS 和 Android 的原生 Cookie 持久化、退出、前后台切换、老数据迁移、账号停用以及双端正式构建。当前没有部署远程账号服务，也没有修改既有书源或语音服务的鉴权策略。
+本地 HTTP 预览使用同源接口。云端 Web 与原生构建通过 VITE_READER_ACCOUNT_URL 指定 HTTPS 服务来源，GitHub Actions 从仓库变量 READER_ACCOUNT_URL 注入。未配置时原生客户端无法通过登录验证。正式发布前需验证 iOS 和 Android 的原生 Cookie 持久化、退出、前后台切换、老数据迁移、账号停用以及双端正式构建。[云端试用说明](ACCOUNT-CLOUD.md) 包含独立的读书账号服务和测试网址。本地试用版账号与云端分开保存，既有书源及语音服务的鉴权策略不变。

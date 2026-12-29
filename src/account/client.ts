@@ -23,12 +23,16 @@ export async function api<T = unknown>(action: string, data?: object): Promise<T
   if (data) headers['Content-Type'] = 'application/json'
   const method = data ? 'POST' : 'GET'
   const path = '/api/accounts/' + action
-  const remote = (import.meta as ImportMeta & {env:{VITE_READER_ACCOUNT_URL?:string}}).env.VITE_READER_ACCOUNT_URL
+  const configured = (import.meta as ImportMeta & {env:{VITE_READER_ACCOUNT_URL?:string}}).env.VITE_READER_ACCOUNT_URL
+  // Loopback preview and CI use the local service even when testing a mobile build.
+  const remote = Capacitor.isNativePlatform() || location.protocol === 'https:' ? configured : undefined
   let status: number, result
   try {
-    if (Capacitor.isNativePlatform() && remote) {
+    if (remote) {
       const base = new URL(remote)
       if (base.protocol !== 'https:' || base.origin !== remote) throw Error()
+    }
+    if (Capacitor.isNativePlatform() && remote) {
       const res = await CapacitorHttp.request({url:remote+path, headers, method, data,
         connectTimeout:8000,readTimeout:12000,disableRedirects:true,responseType:'json'})
       status = res.status
@@ -37,8 +41,13 @@ export async function api<T = unknown>(action: string, data?: object): Promise<T
       const ctl = new AbortController()
       const timer = setTimeout(() => ctl.abort(), 12000)
       try {
-        const res = await fetch(path, {method, headers, body:JSON.stringify(data), signal:ctl.signal,
-          credentials:'same-origin',cache:'no-store',redirect:'error'})
+        const send = () => fetch((remote || '') + path, {method, headers, body:JSON.stringify(data), signal:ctl.signal,
+          credentials:remote?'include':'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'})
+        const res = await send().catch(async error => {
+          if (action !== 'session' || !remote || ctl.signal.aborted) throw error
+          await new Promise(resolve => setTimeout(resolve, 1100))
+          return send()
+        })
         status = res.status
         result = await res.json()
       } finally { clearTimeout(timer) }

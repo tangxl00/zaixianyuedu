@@ -12,6 +12,10 @@ import './account/account.css'
 const root = ReactDOM.createRoot(document.getElementById('root')!)
 const key = /^#setup=([a-zA-Z0-9_-]+)$/.exec(location.hash)?.[1]
 if (key) history.replaceState(null, '', location.pathname)
+// An already open tab can receive the local shortcut as a hash-only navigation.
+window.addEventListener('hashchange', () => {
+  if (/^#setup=[a-zA-Z0-9_-]+$/.test(location.hash)) location.reload()
+})
 
 function fail(e: unknown) {
   root.render(<Notice message={e instanceof Error ? e.message : '暂时无法打开读书，请重试'} />)
