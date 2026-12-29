@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，支持本地文件或链接导入书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v2.2.8** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.8/zaixianyuedu-v2.2.8.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.8/zaixianyuedu-v2.2.8.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v2.2.9** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.9/zaixianyuedu-v2.2.9.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.9/zaixianyuedu-v2.2.9.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 Android 正式包沿用 v2.2.4 的包名及签名，可覆盖升级。独立预览包与正式版不共享数据，切换前请先导出备份。iOS 提供未签名 IPA，需要使用自己的证书与描述文件签名。
@@ -60,7 +60,7 @@ Android 正式包沿用 v2.2.4 的包名及签名，可覆盖升级。独立预�
 - 昼夜模式可选日间、夜间、跟随系统。
 - 清理缓存同时移除临时目录与正文，合计超过 50 MB 时自动清理。保留书架、进度、笔记、本地书和主动下载的内容。
 - 书源管理支持延迟检测和启用或停用书源。导入时先选择链接或 JSON 文件，预览新增、更新和跳过的条目后再确认。
-- 检查更新支持 GitHub 直连及 gh-proxy.com、ghproxy.net 两条第三方镜像。自动模式用小段公开安装包测速，遇到中断时换线，亦可手动指定线路。暂停或重启后，重新下载同一文件会从已保存的位置继续。
+- 检查更新支持 GitHub 直连及 gh-proxy.com、ghproxy.net、gh-proxy.org 三条第三方镜像。自动模式先测速，再根据传输速度调整分片和并发。大分片失败会从原断点小分片重试，持续缓慢或中断时换线。手动模式只使用指定线路。暂停或重启后，重新下载同一文件会从已保存的位置继续。
 - 下载完成后核对 SHA-256。Android 打开系统安装器，iOS 将 IPA 分享到「文件」后需自行签名安装。缺少可信校验信息时只提供官方入口。旧版检查失败时请先手动下载本版。
 - 页面底部展示免责声明
 

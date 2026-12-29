@@ -30,7 +30,8 @@ export default function UpdatePanel({ mandatory = false }: { mandatory?: boolean
   const ready = phase === 'ready' || phase === 'saving'
   const locked = ready || phase === 'verifying'
   const total = task.total || asset?.size || 0
-  const percent = total ? Math.floor(100 * bytes / total) : 0
+  const progress = total ? 100 * bytes / total : 0
+  const percent = progress < 1 ? Math.floor(progress * 10) / 10 : Math.floor(progress)
   const ios = asset?.name.endsWith('.ipa')
   const status = {
     idle: '', probing: selected === 'auto' ? '正在测速选线…' : '正在连接…', downloading: '正在下载',
@@ -78,7 +79,7 @@ export default function UpdatePanel({ mandatory = false }: { mandatory?: boolean
       </div>
       {asset.sha256 ? <>
         {active && <div className="up-progress">
-          <div className="up-line"><b role="status">{status}</b><strong>{percent}%</strong></div>
+          <div className="up-line"><b role="status">{status}</b><strong>{bytes && !percent ? '<1' : percent}%</strong></div>
           <div className="up-track" role="progressbar" aria-label="下载进度" aria-valuenow={percent}>
             <div style={{width: percent + '%'}}/>
           </div>
@@ -103,7 +104,7 @@ export default function UpdatePanel({ mandatory = false }: { mandatory?: boolean
           </div>}
         </div>}
         {phase === 'idle' && <div className="up-note">
-          {selected === 'auto' ? '开始后测试 GitHub 和两条第三方镜像，速度接近时优先直连。' :
+          {selected === 'auto' ? '自动测速选择 GitHub 或三条镜像，连接不稳时缩小分片并换线续传。' :
             selected === 'github' ? '仅从 GitHub 官方发布页下载。' : '使用第三方镜像，下载后校验安装包。'}
         </div>}
         {phase === 'paused' && <div className="up-note">已保留进度，切换线路后可继续下载。</div>}

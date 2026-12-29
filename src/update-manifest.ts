@@ -4,7 +4,7 @@ import type { ReleaseInfo, UpdateAsset } from './update'
 const REPOSITORY = 'tangxl00/zaixianyuedu'
 export const RELEASES_URL = 'https://github.com/' + REPOSITORY + '/releases'
 export const GITHUB_LATEST_API = 'https://api.github.com/repos/' + REPOSITORY + '/releases/latest'
-export const UPDATE_MIRRORS = ['https://gh-proxy.com/', 'https://ghproxy.net/'] as const
+export const UPDATE_MIRRORS = ['https://gh-proxy.com/', 'https://ghproxy.net/', 'https://gh-proxy.org/'] as const
 
 const TAG = /^v(?:0|[1-9]\d{0,7})(?:\.(?:0|[1-9]\d{0,7})){2}$/
 const SHA256 = /^[a-f0-9]{64}$/

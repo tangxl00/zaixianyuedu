@@ -7,7 +7,7 @@ import {
 
 export { RELEASES_URL, UPDATE_MIRRORS }
 
-export const APP_VERSION = '2.2.8'
+export const APP_VERSION = '2.2.9'
 
 export interface UpdateAsset {
   name: string
@@ -108,6 +108,13 @@ function highestSeen(): string {
   try { return localStorage.getItem(KNOWN_VERSION) || APP_VERSION } catch { return APP_VERSION }
 }
 
+async function firstVerified(urls: string[], verify: (url: string) => Promise<ReleaseInfo>) {
+  return new Promise<ReleaseInfo | undefined>(resolve => {
+    let left = urls.length
+    for (const url of urls) void verify(url).then(resolve, () => { if (--left === 0) resolve(undefined) })
+  })
+}
+
 async function latestRelease(): Promise<ReleaseInfo> {
   const api = Date.now() >= apiRetryAt
     ? await fetchMetadata(GITHUB_LATEST_API, 4000)
@@ -125,8 +132,8 @@ async function latestRelease(): Promise<ReleaseInfo> {
             (asset.sha256 && entry.sha256 !== asset.sha256)) throw new Error('安装包与签名清单不一致')
         return signed
       }
-      const signed = await matching(file).catch(() =>
-        Promise.all(UPDATE_MIRRORS.map(prefix => matching(prefix + file).catch(() => undefined))).then(items => items.find(Boolean)))
+      // 同一版的签名与文件均须匹配，取最先通过验证的结果，避免慢线路拖住其余线路。
+      const signed = await firstVerified([file, ...UPDATE_MIRRORS.map(prefix => prefix + file)], matching)
       if (signed) return signed
     }
     if (asset && !asset.sha256 && compareVersion(api.version, APP_VERSION) > 0) {
@@ -137,14 +144,15 @@ async function latestRelease(): Promise<ReleaseInfo> {
     }
     return api
   }
+  // API 不可用时，同步请求签名镜像和官方文件，不再串行等第二轮超时。
+  const mirrors = Promise.all(UPDATE_MIRRORS.map(prefix =>
+    fetchMetadata(prefix + LATEST + 'update.json', 4500).then(verifySignedRelease).catch(() => undefined)))
   const official = await officialFiles(LATEST)
   if (official && compareVersion(official.version, APP_VERSION) >= 0 &&
       compareVersion(official.version, highestSeen()) >= 0) return official
 
   // 镜像可能缓存旧版本。只接受签名有效的升级，不能仅凭镜像宣称当前版已经最新。
-  const mirrors = await Promise.all(UPDATE_MIRRORS.map(prefix =>
-    fetchMetadata(prefix + LATEST + 'update.json', 4500).then(verifySignedRelease).catch(() => undefined)))
-  const best = mirrors.filter((item): item is ReleaseInfo => !!item)
+  const best = (await mirrors).filter((item): item is ReleaseInfo => !!item)
     .sort((a, b) => compareVersion(b.version, a.version))[0]
   if (!best || compareVersion(best.version, APP_VERSION) <= 0 || compareVersion(best.version, highestSeen()) < 0) {
     throw new Error('暂时无法确认最新版本，可手动查看 GitHub 发布页')

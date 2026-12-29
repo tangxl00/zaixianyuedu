@@ -99,7 +99,7 @@ async function test() {
     const api = 'https://api.github.com/repos/tangxl00/zaixianyuedu/releases/latest'
     const releases = 'https://github.com/tangxl00/zaixianyuedu/releases'
     const fallback = releases + '/latest/download/'
-    const mirrors = ['https://gh-proxy.com/', 'https://ghproxy.net/'].map(prefix => prefix + fallback + 'update.json')
+    const mirrors = ['https://gh-proxy.com/', 'https://ghproxy.net/', 'https://gh-proxy.org/'].map(prefix => prefix + fallback + 'update.json')
     const files = names.map(name => ({
       name, size: packages[names.indexOf(name)].length, state: 'uploaded', digest: 'sha256:' + digest(name),
       browser_download_url: releases + '/download/' + tag + '/' + name
@@ -181,7 +181,7 @@ async function test() {
     assert.equal(oldAsset.sha256, digest(names[1]))
     assert((await direct.manualCheckUpdate()).hasUpdate)
     assert.equal(direct.calls.filter(x => x === api).length, 1)
-    assert(!direct.calls.some(x => mirrors.includes(x)))
+    assert(direct.calls.includes(mirrors[2]))
     const noDigest = JSON.stringify({ tag_name: tag, assets: files.map(a => ({ ...a, digest: null })) })
     const exact = fixture({ [api]: noDigest, [releases + '/download/' + tag + '/SHA256SUMS.txt']: sums })
     assert.equal(exact.pickPlatformAsset((await exact.checkUpdate()).release).sha256, digest(names[1]))
@@ -198,7 +198,10 @@ async function test() {
     assert.equal((await stale.checkUpdate()).hasUpdate, true)
     const latest = fixture({ [api]: 429, [fallback + 'update.json']: signed, [fallback + 'SHA256SUMS.txt']: sums })
     assert.equal((await latest.checkUpdate()).release.body, '支持镜像📖')
-    assert(!latest.calls.some(x => mirrors.includes(x)))
+    assert(latest.calls.includes(mirrors[2]))
+    const org = fixture({ [mirrors[2]]: policy })
+    assert.equal((await org.manualCheckUpdate()).release.version, tag.slice(1))
+    assert.equal(org.requiredUpdate().release.version, tag.slice(1))
     console.log('PASS release signing, direct digest, API coalescing, rate limits and official checksums')
 
     // Node 发布工具生成的两种 P-256 签名在 WebCrypto 和无 subtle 的 WKWebView 中应有一致结果。

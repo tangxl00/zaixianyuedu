@@ -7,7 +7,8 @@ import { deliverUpdate } from './update-output'
 export const lines = [
   { id: 'github', label: 'GitHub 直连', prefix: '' },
   { id: 'gh-proxy', label: 'gh-proxy.com', prefix: UPDATE_MIRRORS[0] },
-  { id: 'ghproxy', label: 'ghproxy.net', prefix: UPDATE_MIRRORS[1] }
+  { id: 'ghproxy', label: 'ghproxy.net', prefix: UPDATE_MIRRORS[1] },
+  { id: 'gh-org', label: 'gh-proxy.org', prefix: UPDATE_MIRRORS[2] }
 ] as const
 type Line = typeof lines[number]
 
@@ -41,7 +42,9 @@ function publish(next: Partial<DownloadState>) {
 
 const limit = 512 * 1024 * 1024
 const probeSize = 96 * 1024
-const blockSize = 2 * 1024 * 1024
+const initialBlock = 512 * 1024
+const minBlock = 128 * 1024
+const maxBlock = 2 * 1024 * 1024
 const filePattern = /^zaixianyuedu-v(\d+\.\d+\.\d+)\.(apk|ipa)$/
 function valid(asset: UpdateAsset) {
   const version = filePattern.exec(asset.name)?.[1]
@@ -109,14 +112,14 @@ async function* verified(asset: UpdateAsset, signal: AbortSignal) {
 
 interface Part { data: Uint8Array; total: number; line: Line; ms: number; start: number }
 async function range(asset: UpdateAsset, line: Line, start: number, length: number,
-                     total: number, signal: AbortSignal, probe = false): Promise<Part> {
+                     total: number, signal: AbortSignal, timeoutMs: number): Promise<Part> {
   check(signal)
   const end = Math.min(start + length, total || limit) - 1
   const clock = performance.now()
   const controller = new AbortController()
   const abort = () => controller.abort()
   signal.addEventListener('abort', abort)
-  const timeout = setTimeout(abort, probe ? 6500 : 25000)
+  const timeout = setTimeout(abort, timeoutMs)
   try {
     const resp = await fetch(line.prefix + asset.downloadUrl, {
       headers: { Range: 'bytes=' + start + '-' + end },
@@ -134,7 +137,7 @@ async function range(asset: UpdateAsset, line: Line, start: number, length: numb
     }
     const data = new Uint8Array(await resp.arrayBuffer())
     if (data.length !== expected || (!start && (data[0] !== 80 || data[1] !== 75))) throw new LineError()
-    check(signal)
+    check(controller.signal)
     return { data, total: size, line, start, ms: Math.max(1, performance.now() - clock) }
   } finally {
     clearTimeout(timeout)
@@ -145,7 +148,7 @@ async function range(asset: UpdateAsset, line: Line, start: number, length: numb
 
 // 首条可用线路返回后只等一个短窗口，测速数据同时作为续传的首块。
 async function choose(asset: UpdateAsset, candidates: readonly Line[], start: number,
-                      total: number, signal: AbortSignal): Promise<Part> {
+                      total: number, signal: AbortSignal, timeoutMs: number): Promise<Part> {
   check(signal)
   const race = new AbortController()
   const abort = () => race.abort()
@@ -155,9 +158,9 @@ async function choose(asset: UpdateAsset, candidates: readonly Line[], start: nu
   try {
     await Promise.all(candidates.map(async line => {
       try {
-        const sample = await range(asset, line, start, probeSize, total, race.signal, true)
+        const sample = await range(asset, line, start, probeSize, total, race.signal, timeoutMs)
         samples.push(sample)
-        if (samples.length === 1) timer = setTimeout(abort, 250)
+        if (samples.length === 1) timer = setTimeout(abort, 120)
       } catch { /* 慢线路、非分段响应和异常响应均不参与比较 */ }
     }))
     check(signal)
@@ -199,52 +202,103 @@ async function transfer(asset: UpdateAsset, preference: string, signal: AbortSig
   }
 
   const fixed = lines.find(line => line.id === preference)
+  const candidates = fixed ? [fixed] : lines
   const excluded = new Set<Line>()
+  // 失败后记住这条线路能承受的上限，避免每次恢复又发出同样的大请求。
+  const caps = new Map<Line, number>()
+  let retryRound = 0
   let retest = true
   while (!total || bytes < total) {
     check(signal)
-    const remaining = lines.filter(line => !excluded.has(line))
-    if (!remaining.length) throw new LineError('下载中断，已保留进度，请稍后继续')
-    publish({ phase: 'probing', speed: 0, message: excluded.size ? '当前线路中断，正在换线…' : '' })
-    const first = await choose(asset, fixed ? [fixed] : remaining, bytes, total, signal)
+    const remaining = candidates.filter(line => !excluded.has(line))
+    publish({ phase: 'probing', speed: 0, line: fixed?.id || '',
+      message: excluded.size ? '正在从断点尝试其他线路…' : '' })
+    const first = remaining.length ? await choose(asset, remaining, bytes, total, signal,
+      retryRound ? 10000 : 5000).catch(error => {
+        if (!(error instanceof LineError)) throw error
+        return undefined
+      }) : undefined
+    check(signal)
+    if (!first) {
+      // 只有一条线路能访问时也允许恢复，避免一次网络抖动耗尽全部选择。
+      if (retryRound >= 1) throw new LineError(bytes
+        ? '暂时无法继续，进度已保留。请稍后继续下载或切换线路。'
+        : '暂时无法连接，请稍后重试或切换线路。')
+      retryRound++
+      // 仅测速大小的请求成功时，最后一轮沿用已经验证可用的大小。
+      for (const line of caps.keys()) caps.set(line, probeSize)
+      excluded.clear()
+      publish({ message: '网络不稳定，正在自动重试…' })
+      await new Promise(resolve => setTimeout(resolve, 650))
+      continue
+    }
     const line = first.line
     await append(first, first.data.length * 1000 / first.ms)
     let last = performance.now()
     let slow = 0
-    // 两个请求并行，按偏移顺序落盘。较早的分片失败时，后续响应不会覆盖断点。
-    const batch = new AbortController()
-    const stop = () => batch.abort()
-    signal.addEventListener('abort', stop)
-    const pending: Promise<Part | undefined>[] = []
-    let cursor = bytes
-    try {
-      while (bytes < total) {
-        check(signal)
-        while (pending.length < 2 && cursor < total) {
-          pending.push(range(asset, line, cursor, blockSize, total, batch.signal).catch(() => undefined))
-          cursor += blockSize
+    let block = Math.min(caps.get(line) ?? maxBlock, first.ms > 2400 ? 256 * 1024 : initialBlock)
+    let parallel = 1
+    // 先确认首个数据块可用，再扩大分片和并发。按顺序提交，失败时从已落盘的字节重新开始。
+    while (bytes < total) {
+      check(signal)
+      const batch = new AbortController()
+      const stop = () => batch.abort()
+      signal.addEventListener('abort', stop)
+      let cursor = bytes
+      const pending: Promise<Part | undefined>[] = []
+      let failed = false
+      let switchLine = false
+      try {
+        while (bytes < total) {
+          check(signal)
+          while (pending.length < parallel && cursor < total) {
+            const timeout = block <= minBlock ? 12000 : block <= initialBlock ? 8500 : 12000
+            pending.push(range(asset, line, cursor, block, total, batch.signal, timeout).catch(() => undefined))
+            cursor += block
+          }
+          const part = await pending.shift()!
+          check(signal)
+          if (!part) {
+            failed = true
+            break
+          }
+          const elapsed = performance.now() - last
+          const rate = part.data.length * 1000 / Math.max(part.ms / parallel, elapsed, 1)
+          await append(part, state.speed * 0.35 + rate * 0.65)
+          last = performance.now()
+          if (retryRound) {
+            excluded.clear()
+            retryRound = 0
+          }
+          slow = part.ms > 4000 && part.data.length * 1000 / part.ms < 150 * 1024 ? slow + 1 : 0
+          if (slow >= 2 && !fixed && retest && remaining.length > 1) {
+            retest = false
+            switchLine = true
+            break
+          }
+          if (part.ms < 1800 && part.data.length === block) {
+            block = Math.min(block * 2, caps.get(line) ?? maxBlock)
+          } else if (part.ms > 4500) {
+            block = Math.min(caps.get(line) ?? maxBlock, Math.max(minBlock, block / 2))
+          }
+          parallel = caps.has(line) || slow ? 1 : 2
         }
-        const part = await pending.shift()!
-        check(signal)
-        if (!part) {
-          if (fixed) throw new LineError('当前线路中断，请重试或切换线路')
-          excluded.add(line)
-          break
-        }
-        // 使用两段平滑速率，避免两次并行响应落盘时间接近时显示虚高速率。
-        const elapsed = performance.now() - last
-        const rate = part.data.length * 1000 / Math.max(part.ms / 2, elapsed, 1)
-        await append(part, state.speed * 0.35 + rate * 0.65)
-        last = performance.now()
-        slow = part.ms > 9000 ? slow + 1 : 0
-        if (!fixed && retest && slow >= 2 && remaining.length > 1) {
-          retest = false
-          break
-        }
+      } finally {
+        signal.removeEventListener('abort', stop)
+        stop()
       }
-    } finally {
-      signal.removeEventListener('abort', stop)
-      stop()
+      if (bytes >= total) break
+      if (failed && !caps.has(line)) {
+        block = minBlock
+        caps.set(line, block)
+        parallel = 1
+        publish({ message: '连接不稳定，正在用小分片续传…', speed: 0 })
+        continue
+      }
+      if (failed || switchLine) {
+        excluded.add(line)
+        break
+      }
     }
   }
   check(signal)

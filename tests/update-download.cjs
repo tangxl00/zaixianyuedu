@@ -42,7 +42,7 @@ async function run() {
         const req = route.request(), u = req.url()
         if (u === origin) return route.fulfill({contentType: 'text/html', body: '<!doctype html><body></body>'})
         const line = u === url ? 'github' : u === 'https://gh-proxy.com/' + url ? 'gh-proxy' :
-          u === 'https://ghproxy.net/' + url ? 'ghproxy' : ''
+          u === 'https://ghproxy.net/' + url ? 'ghproxy' : u === 'https://gh-proxy.org/' + url ? 'gh-org' : ''
         if (!line) return route.abort()
         if (req.method() === 'OPTIONS') return route.fulfill({status: 204, headers})
         const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers().range || '')
@@ -51,6 +51,10 @@ async function run() {
         const probe = end - start + 1 <= 96 * 1024
         calls.push({ line, start, end, probe })
         try {
+          if (flags.slow === line && !probe) await wait(4100)
+          if (flags.only && line !== flags.only) return await route.abort('failed')
+          if (flags.limit && end + 1 - start > flags.limit) return await route.abort('failed')
+          if (flags.once && !probe) { flags.once = false; return await route.abort('failed') }
           if (flags.offline === line || flags.offline === '*') return await route.abort('failed')
           await wait(flags.hold && start >= block ? 1200 : line === 'github' ? 10 : line === 'gh-proxy' ? 110 : 190)
           const body = Buffer.from(data.subarray(start, end + 1))
@@ -94,7 +98,7 @@ async function run() {
       await t.start('auto', {size: 0})
       await t.phase('ready')
       assert.equal((await t.state()).bytes, data.length)
-      assert.equal(new Set(t.calls.filter(c => c.probe).map(c => c.line)).size, 3)
+      assert.equal(new Set(t.calls.filter(c => c.probe).map(c => c.line)).size, 4)
       await t.act('save')
       assert.equal(await t.page.evaluate(() => window.saved), 1)
     })
@@ -122,6 +126,49 @@ async function run() {
         assert.equal((await t.state()).bytes, data.length)
       })
     }
+    await scenario('only one line works, 96 KB probe then larger ranges disconnect', async t => {
+      t.flags.only = 'github'
+      t.flags.limit = 128 * 1024
+      await t.start()
+      await t.phase('ready')
+      const attempts = t.calls.filter(c => c.line === 'github' && c.start === 96 * 1024)
+      assert.deepEqual(attempts.map(c => c.end - c.start + 1), [512 * 1024, 128 * 1024])
+      assert.equal((await t.state()).bytes, data.length)
+    })
+    await scenario('slow sustained transfer switches lines and resumes after the last committed byte', async t => {
+      t.flags.slow = 'github'
+      await t.start()
+      await t.phase('ready')
+      assert.notEqual((await t.state()).line, 'github')
+      assert.ok(t.calls.some(c => c.line !== 'github' && c.start === 98304 + 2 * 524288))
+    })
+    await scenario('only the 96 KB range works even after reducing block size', async t => {
+      t.flags.only = 'github'
+      t.flags.limit = 96 * 1024
+      await t.start()
+      await t.phase('ready')
+      assert.equal((await t.state()).bytes, data.length)
+    })
+    await scenario('fixed line retries the same offset without switching', async t => {
+      t.flags.once = true
+      await t.start('github')
+      await t.phase('ready')
+      assert(t.calls.every(c => c.line === 'github'))
+      assert.equal(t.calls.filter(c => c.start === 98304).length, 2)
+    })
+    await scenario('new mirror works when GitHub and both older mirrors are unreachable', async t => {
+      t.flags.only = 'gh-org'
+      await t.start()
+      await t.phase('ready')
+      assert.equal((await t.state()).line, 'gh-org')
+    })
+    await scenario('all lines offline stops after bounded retries', async t => {
+      t.flags.offline = '*'
+      await t.start()
+      await t.phase('failed')
+      assert.equal(t.calls.length, 8)
+      assert.equal((await t.state()).bytes, 0)
+    })
     await scenario('bad Content-Range triggers failover', async t => {
       t.flags.badRange = 'github'
       await t.start()
