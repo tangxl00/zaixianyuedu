@@ -7,7 +7,7 @@ import {
 
 export { RELEASES_URL, UPDATE_MIRRORS }
 
-export const APP_VERSION = '2.2.7'
+export const APP_VERSION = '2.2.8'
 
 export interface UpdateAsset {
   name: string
@@ -18,6 +18,8 @@ export interface UpdateAsset {
 }
 
 export interface ReleaseInfo {
+  minimumReaderVersion?: string
+  signedManifest?: string
   version: string
   name: string
   body: string
@@ -113,6 +115,20 @@ async function latestRelease(): Promise<ReleaseInfo> {
     : undefined
   if (api && compareVersion(api.version, APP_VERSION) >= 0) {
     const asset = pickPlatformAsset(api)
+    if (asset && compareVersion(api.version, APP_VERSION) > 0) {
+      // 仅同版、同包的签名清单可以授权强制更新。
+      const file = RELEASES_URL + '/download/v' + api.version + '/update.json'
+      const matching = async (url: string) => {
+        const signed = await fetchMetadata(url, 4500).then(verifySignedRelease)
+        const entry = pickPlatformAsset(signed)
+        if (signed.version !== api.version || !entry || entry.size !== asset.size ||
+            (asset.sha256 && entry.sha256 !== asset.sha256)) throw new Error('安装包与签名清单不一致')
+        return signed
+      }
+      const signed = await matching(file).catch(() =>
+        Promise.all(UPDATE_MIRRORS.map(prefix => matching(prefix + file).catch(() => undefined))).then(items => items.find(Boolean)))
+      if (signed) return signed
+    }
     if (asset && !asset.sha256 && compareVersion(api.version, APP_VERSION) > 0) {
       // API 可能缺少 digest。只为同一版本和同名文件补充摘要，绝不补造缺失或撤回的附件。
       const info = await officialFiles(RELEASES_URL + '/download/v' + api.version + '/')
@@ -158,6 +174,30 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
   return { hasUpdate: diff > 0, release }
 }
 
+// 设备共用最低版本，每次冷启动重新验证签名。
+const REQUIRED = 'reader.requiredUpdate'
+let required: UpdateCheckResult | null = null
+export function requiredUpdate() { return required }
+function rememberRequired(result: UpdateCheckResult) {
+  const { minimumReaderVersion: min, signedManifest, version } = result.release
+  if (!result.hasUpdate || !signedManifest || !min || compareVersion(min, APP_VERSION) <= 0 ||
+      compareVersion(min, version) > 0 || !pickPlatformAsset(result.release) ||
+      (required && compareVersion(version, required.release.version) < 0)) return
+  required = result
+  try { localStorage.setItem(REQUIRED, signedManifest) } catch { /* 当前进程仍执行升级要求 */ }
+}
+
+export async function restoreRequiredUpdate() {
+  try {
+    const text = localStorage.getItem(REQUIRED)
+    if (!text || text.length > MAX_METADATA_SIZE) return
+    const release = await verifySignedRelease(text)
+    if (compareVersion(release.version, APP_VERSION) > 0) rememberRequired({ hasUpdate: true, release })
+    if (required) publishUpdate(required)
+    else localStorage.removeItem(REQUIRED)
+  } catch { /* 缓存损坏时等待在线验签 */ }
+}
+
 // 启动/回前台自动检查的共享状态：一次检查结果供 TabBar 与「我的」页共同使用。
 const UPDATE_EVENT = 'zyyue-update-state'
 const AUTO_CHECK_INTERVAL = 15 * 60_000
@@ -179,7 +219,8 @@ export function useUpdateState(): UpdateCheckResult | null {
 }
 
 function publishUpdate(result: UpdateCheckResult | null): void {
-  cachedUpdate = result
+  if (result && Capacitor.getPlatform() !== 'web') rememberRequired(result)
+  cachedUpdate = required ?? result
   window.dispatchEvent(new Event(UPDATE_EVENT))
 }
 

@@ -33,7 +33,10 @@ jobs:
           test "$GITHUB_REF_NAME" = "release/v$version"
       - run: npm run build
         env:
-          VITE_READER_ACCOUNT_URL: ${{ vars.READER_ACCOUNT_URL }}
+          VITE_READER_ACCOUNT_URL: ${{ vars.READER_ACCOUNT_URL || 'https://tingshu-d2gjera4688800c8e-1519991450.ap-shanghai.app.tcloudbase.com' }}
+      - name: Check packaged account origin
+        if: startsWith(github.ref, 'refs/heads/release/v')
+        run: grep -Fql 'https://tingshu-d2gjera4688800c8e-1519991450.ap-shanghai.app.tcloudbase.com' dist/assets/*.js
       - name: Test the mobile reader
         run: |
           npm install --prefix "$RUNNER_TEMP/browser-tests" --no-save --no-package-lock playwright@1.56.1

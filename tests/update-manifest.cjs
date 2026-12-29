@@ -105,10 +105,9 @@ async function test() {
       browser_download_url: releases + '/download/' + tag + '/' + name
     }))
     const apiReply = JSON.stringify({ tag_name: tag, assets: files })
-    function fixture(routes = {}, platform = 'ios', crypto = webcrypto) {
+    function fixture(routes = {}, platform = 'ios', crypto = webcrypto, memory = new Map()) {
       const calls = []
       const module = { exports: {} }
-      const memory = new Map()
       const ctx = {
         module, URL, TextEncoder, TextDecoder, atob, AbortController, crypto, setTimeout, clearTimeout,
         location: new URL('capacitor://localhost/'), window: new EventTarget(), Event,
@@ -127,7 +126,7 @@ async function test() {
         }
       }
       vm.runInNewContext(bundled.outputFiles[0].text, ctx)
-      return { ...module.exports, calls }
+      return { ...module.exports, calls, memory }
     }
     function signedVariant(edit) {
       const v = JSON.parse(JSON.parse(signed).payload)
@@ -149,8 +148,33 @@ async function test() {
       assert.equal(auto, manual)
       assert.equal(await app.autoCheckUpdate(), auto)
       assert.equal(app.pickPlatformAsset(manual.release).sha256, digest(names[platform === 'ios' ? 1 : 0]))
-      assert.deepEqual(app.calls, [api])
+      assert.equal(app.calls[0], api)
+      assert.equal(app.calls.filter(url => url === api).length, 1)
+      assert.equal(app.requiredUpdate(), null)
     }
+    const policy = signedVariant(info => { info.minimumReaderVersion = tag.slice(1) })
+    const url = releases + '/download/' + tag + '/update.json'
+    for (const platform of ['ios', 'android']) {
+      const routes = { [api]: apiReply, [url]: policy }
+      const app = fixture(routes, platform)
+      await app.autoCheckUpdate()
+      assert.equal(app.requiredUpdate()?.release.version, tag.slice(1))
+      delete routes[api]
+      delete routes[url]
+      await assert.rejects(app.manualCheckUpdate())
+      assert.equal(app.getCachedUpdate(), app.requiredUpdate())
+      const restarted = fixture({}, platform, webcrypto, app.memory)
+      await restarted.restoreRequiredUpdate()
+      assert.equal(restarted.requiredUpdate()?.release.version, tag.slice(1))
+      for (const doc of [policy.replace('支持镜像','篡改'),signed,
+        signedVariant(info => { info.minimumReaderVersion = current }),
+        signedVariant(info => { info.minimumReaderVersion = '9999.1.1' })]) {
+        const other = fixture({ [api]: apiReply, [url]: doc }, platform)
+        await other.manualCheckUpdate()
+        assert.equal(other.requiredUpdate(), null)
+      }
+    }
+    console.log('PASS signed mandatory update, platform, restart, offline, optional, tamper and version bounds')
     const direct = fixture({ [api]: 403, [fallback + 'SHA256SUMS.txt']: sums })
     const oldAsset = direct.pickPlatformAsset((await direct.manualCheckUpdate()).release)
     assert.equal(oldAsset.size, 0)

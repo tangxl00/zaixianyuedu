@@ -98,17 +98,20 @@ export async function verifySignedRelease(text: string): Promise<ReleaseInfo> {
   const valid = await verifySignature(bytes, new TextEncoder().encode(payload))
   if (!valid) throw new Error('版本签名验证失败')
 
-  const { schema, repository, tag, files, body, publishedAt } = JSON.parse(payload)
+  const { schema, repository, tag, files, body, publishedAt, minimumReaderVersion } = JSON.parse(payload)
   if (schema !== 1 || repository !== REPOSITORY || typeof tag !== 'string' || !TAG.test(tag) ||
       !Array.isArray(files) || files.length !== FORMATS.length || typeof body !== 'string' ||
       typeof publishedAt !== 'string' || !Number.isFinite(Date.parse(publishedAt))) {
     throw new Error('无效的正式版本信息')
   }
-  return release(tag, FORMATS.map(ext => {
+  if (minimumReaderVersion !== undefined && (typeof minimumReaderVersion !== 'string' || !TAG.test('v' + minimumReaderVersion)))
+    throw new Error('无效的最低版本')
+  const info = release(tag, FORMATS.map(ext => {
     const asset = makeAsset(tag, ext, 0)
     const file = files.find(f => f?.name === asset.name)
     if (!file || !Number.isSafeInteger(file.size) || file.size < 1 ||
         typeof file.sha256 !== 'string' || !SHA256.test(file.sha256)) throw new Error('安装包信息不完整')
     return { ...asset, size: file.size, sha256: file.sha256 }
   }), body, publishedAt)
+  return { ...info, minimumReaderVersion, signedManifest: text }
 }

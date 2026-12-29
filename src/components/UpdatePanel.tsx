@@ -9,7 +9,7 @@ function open(url: string) {
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
-export default function UpdatePanel() {
+export default function UpdatePanel({ mandatory = false }: { mandatory?: boolean }) {
   const info = useUpdateState()
   const task = useDownload()
   const [checking, setChecking] = useState(false)
@@ -70,6 +70,7 @@ export default function UpdatePanel() {
       {asset && <span className="update-badge">有更新</span>}
       {!active && <span className="row-arrow"><Icon name="right"/></span>}
     </button>
+    {mandatory && error && <div className="update-msg" role="alert">{error}</div>}
     {asset ? <div className="update-panel">
       <div className="up-line">
         <div className="update-panel-title">发现新版本 v{version}</div>
@@ -126,7 +127,7 @@ export default function UpdatePanel() {
       </>}
       <div className="up-links">
         <button onClick={() => open(page)}>查看 GitHub 发布页</button>
-        {!active && <button onClick={() => setDismissed(version!)}>暂不更新</button>}
+        {!mandatory && !active && <button onClick={() => setDismissed(version!)}>暂不更新</button>}
       </div>
       {release?.version === version && release?.body && <details>
         <summary>更新说明</summary><div className="update-panel-body">{release.body}</div>

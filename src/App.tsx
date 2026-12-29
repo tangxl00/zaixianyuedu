@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core'
 import { Icon } from './components/Icon'
 import { migrateBooks } from './library'
 import { checkReadingCache } from './api'
@@ -88,6 +89,7 @@ export default function App() {
 
   // 启动与每次回到前台自动检查版本；结果写入共享状态，TabBar 与「我的」页同步提示。
   useEffect(() => {
+    if (Capacitor.isNativePlatform()) return // 原生端从登录前开始检查
     void autoCheckUpdate()
     const onVisible = () => {
       if (document.visibilityState === 'visible') void autoCheckUpdate()

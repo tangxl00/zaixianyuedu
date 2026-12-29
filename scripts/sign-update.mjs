@@ -56,7 +56,15 @@ export async function signUpdate(directory, tag, body, publicJwk, runId, archive
   const key = externalSign ? null : signingKey(publicJwk)
   const files = await Promise.all(['apk', 'ipa'].map(ext => digest(directory, 'zaixianyuedu-' + tag + '.' + ext)))
   await verifyMobileBuild(directory, tag, runId, archives, files)
+  const { minimumReaderVersion } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  if (minimumReaderVersion !== undefined) {
+    const parts = tag.slice(1).split('.').map(Number)
+    if (typeof minimumReaderVersion !== 'string' || !/^(?:0|[1-9]\d{0,7})(?:\.(?:0|[1-9]\d{0,7})){2}$/.test(minimumReaderVersion) ||
+        (minimumReaderVersion.split('.').map((n, i) => Number(n) - parts[i]).find(d => d !== 0) ?? 0) > 0)
+      throw new Error('最低版本无效或高于本次发布版本')
+  }
   const payload = JSON.stringify({
+    minimumReaderVersion,
     schema: 1, repository: 'tangxl00/zaixianyuedu', tag,
     publishedAt: new Date().toISOString(), body, files
   })

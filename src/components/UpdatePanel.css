@@ -23,3 +23,12 @@
 .version-group details { border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .version-group summary { padding-top: 10px; cursor: pointer; }
 .version-group .update-panel-body { margin-top: 8px; }
+
+.reader-upgrade {
+  position: fixed; inset: 0; overflow-y: auto; background: var(--bg); color: var(--text);
+  padding: calc(32px + env(safe-area-inset-top)) 18px calc(28px + env(safe-area-inset-bottom));
+}
+.reader-upgrade section { max-width: 440px; margin: 5vh auto 0; }
+.reader-upgrade h1 { font-size: 24px; margin: 0 0 16px; }
+.reader-upgrade p { font-size: 14px; line-height: 1.65; margin: 8px 0; }
+.reader-upgrade .version-group { margin: 24px 0; }

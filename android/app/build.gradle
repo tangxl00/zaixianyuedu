@@ -7,8 +7,8 @@ android {
         applicationId "com.zaixianyuedu.reader"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 22701
-        versionName "2.2.7"
+        versionCode 22801
+        versionName "2.2.8"
         if (project.hasProperty('previewBuild')) {
             applicationIdSuffix ".preview"
             versionNameSuffix "-preview"

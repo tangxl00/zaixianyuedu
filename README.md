@@ -3,10 +3,12 @@
 仿 tingshu 风格的在线读书 App，支持本地文件或链接导入书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v2.2.7** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.7/zaixianyuedu-v2.2.7.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.7/zaixianyuedu-v2.2.7.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v2.2.8** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.8/zaixianyuedu-v2.2.8.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.8/zaixianyuedu-v2.2.8.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 Android 正式包沿用 v2.2.4 的包名及签名，可覆盖升级。独立预览包与正式版不共享数据，切换前请先导出备份。iOS 提供未签名 IPA，需要使用自己的证书与描述文件签名。
+
+**账号和升级**　v2.2.8 起须联网登录。请先获取账号或邀请码，在旧版「书架 → 更多 → 离线与备份」导出数据。首次登录请确认账号后选择「关联到当前账号」。书库保存在本机。v2.2.7 及更早版本只能提示升级，无法远程强制。新版原生客户端收到经签名的最低版本要求后会拦截登录与阅读，重启时重新验证缓存，允许取消下载和换线重试。
 
 **从旧版升级**　已保存在设备上的自定义书源会保留。v2.2.2 内置的速读谷、全本小说网不再预装，如需继续在线阅读，请在「我的 → 书源管理 → 导入书源」手动导入含对应站点的 JSON。
 
@@ -78,6 +80,7 @@ npm run dev:server     # 本地 API 代理（仅开发调试用）
 
 - `reader-experience-preview` 分支生成独立包名的 Android 调试包和未签名 IPA。
 - `release/v*` 分支生成正式包名的 Android Release APK 和未签名 IPA。下载附件后先核验 SHA-256，再用上一正式版的证书为 APK 签名。签名密钥不提交到仓库。
+- 双端正式构建使用读书账号服务的 HTTPS 根地址。发布时在 package.json 中设置 minimumReaderVersion，必升版设为当前版本，普通版沿用原最低版本。签名工具会把最低版本写入 update.json。未收到有效签名清单时不会仅凭发布说明触发强制更新。
 - 每个正式版本都必须从该版本的同一提交完成 Android 和 iOS 原生构建，即使只改了网页资源。任一端排队、跳过、取消或失败时暂停发布，等待或重跑对应任务。不得沿用旧包或替换旧包内的文件。
 - 保留同一次双端 Actions 运行的 Android 和 iOS 原始附件 ZIP，在附件目录中分别命名为各自的 `<artifact_id>.zip`。可从 GitHub API 的 `actions/runs/<运行ID>/artifacts` 查询附件 ID。不要重新压缩。附件过期后需重新构建。
 - 在该次构建的源码提交上执行 `node scripts/sign-update.mjs <安装包目录> v<版本号> <发行说明.txt> <Actions运行ID> <附件目录>`。脚本在线核对构建、测试及附件摘要，检查 IPA 与构建原件完全一致，并逐项比对 APK 签名前后的内容。GitHub 限流时可提供只读的 `GITHUB_TOKEN`。
