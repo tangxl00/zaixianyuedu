@@ -9,7 +9,7 @@ import {useMedia} from '../reader/Media'
 import {gesture,tapAction} from '../reader/Gesture'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { contentCache, getContentChain, getToc, searchWithProgress, type Chapter, type ContentResult, type SearchBook, type SourceSearchState } from '../api'
+import { contentCache, getBook, getContentChain, getToc, searchWithProgress, type Chapter, type ContentResult, type SearchBook, type SourceSearchState } from '../api'
 import { getAppConfig, useAppConfig } from '../app-config'
 import {
   engineNames, getSpeechEngine, setSpeechEngine, getAutoSwitch, setAutoSwitch, type SpeechEngine,
@@ -1125,16 +1125,14 @@ export default function Reader() {
     showToast(withComment ? '笔记已保存' : '划线已保存')
   }
 
-  // 换源：按书名并发搜索全部启用书源，实时收集各源的同名书。
-  // 复用搜索页的 searchWithProgress，来源标记与多源搜索一致。
+  const effectiveBookName = bookName
+    || loadShelf().find(b => b.url === bookUrl)?.name
+    || params.get('title') || ''
+
   function openSource() {
     if (isLocal) { showToast('本地书籍不支持换源'); return }
-    // 书名兜底：URL 未带 name 时从书架/详情页补取，避免因参数缺失误判为「不支持换源」。
-    const fallbackName = bookName
-      || loadShelf().find(b => b.url === bookUrl)?.name
-      || String(params.get('title') || '')
-    const query = fallbackName.trim()
-    if (!query) { showToast('未获取到书名，暂不支持换源'); return }
+    const query = effectiveBookName
+    if (!query.trim()) { showToast('未获取到书名，暂不支持换源'); return }
     setPanel('source')
     setSourceBooks([])
     setSourceStates([])
@@ -1142,7 +1140,7 @@ export default function Reader() {
     void searchWithProgress(query, (states, books) => {
       setSourceStates(states)
       setSourceBooks(books)
-    }).then(all => {
+    }, undefined, 'exactTitle').then(all => {
       setSourceBooks(all)
       setSourceLoading(false)
     }).catch(() => setSourceLoading(false))
@@ -1177,12 +1175,15 @@ export default function Reader() {
     return count+n
   }
 
-  // 切换到其他书源：加载新源目录，按「章节序号 + 书名归一化」匹配当前历史章节，
+  // 切换到其他书源：加载新源目录，按「章节序号 + 章节名归一化」匹配当前历史章节，
   // 覆盖书架原书并保持进度，做到同章节切换、退出不再提示加入书架。
   async function switchSource(b: SearchBook) {
     if (!b.bookUrl || b.bookUrl === bookUrl) { showToast('已在此书源'); return }
+    if (b.name !== effectiveBookName) { showToast('书名与原书不一致'); return }
     setSourceLoading(true)
     try {
+      const detail = await getBook(b.bookUrl, b.sourceId)
+      if (detail.name !== effectiveBookName) throw new Error(detail.name ? '详情页书名与原书不一致' : '无法核实详情页书名')
       const t = await getToc(b.bookUrl, b.sourceId)
       if (!t.chapters.length) throw new Error('该书源暂无目录')
       // 历史章节锚点：优先当前章节名，再取正文标题、书架续读名、URL 传入的页码索引。
@@ -1214,7 +1215,7 @@ export default function Reader() {
       const next = {
         url: b.bookUrl,
         sourceId: b.sourceId,
-        name: b.name || bookName || shelfBook?.name || '这本书',
+        name: effectiveBookName,
         author: b.author || bookAuthor || shelfBook?.author || '',
         coverUrl: b.coverUrl || coverUrl || shelfBook?.coverUrl || '',
         lastReadUrl: targetUrl,
@@ -1248,17 +1249,9 @@ export default function Reader() {
     }
   }
 
-  // 换源候选：与当前书名相关的结果，按来源分组展示；排除当前源。
-  const effectiveBookName = bookName
-    || loadShelf().find(b => b.url === bookUrl)?.name
-    || String(params.get('title') || '')
-  const sourceCandidates = useMemo(() => {
-    const key = normChapter(effectiveBookName)
-    return sourceBooks.filter(b => {
-      const n = normChapter(b.name)
-      return !!n && !!key && (n === key || n.includes(key) || key.includes(n))
-    })
-  }, [sourceBooks, effectiveBookName])
+  const sourceCandidates = useMemo(() => sourceBooks.filter(b =>
+    b.name === effectiveBookName && b.bookUrl !== bookUrl
+  ), [sourceBooks, effectiveBookName, bookUrl])
 
   // 横向翻页：右区/左滑进入下一页，左区/右滑返回上一页，越界自动翻章。
   // 每次翻页立即落盘章/页进度，保证下次点开继续到相同位置。
@@ -1941,33 +1934,31 @@ export default function Reader() {
           {panel === 'source' && (
             <div className="reader-panel source-panel">
               <div className="panel-head">
-                <span>换源 <span className="muted">《{bookName || '当前书籍'}》</span></span>
+                <span>换源 <span className="muted">《{effectiveBookName}》</span></span>
                 <button onClick={() => setPanel('none')}>关闭</button>
               </div>
               <div className="source-panel-tip">
-                按书名从 {sourceStates.length || '—'} 个书源同步搜索
+                仅显示书名完全一致的结果，共搜索 {sourceStates.length} 个书源
                 {sourceLoading && sourceStates.length > 0
                   ? `（已完成 ${sourceStates.filter(s => s.status !== 'pending').length}/${sourceStates.length}，结果出现后即可切换）`
                   : ''}，选择其他来源后自动定位到当前章节
               </div>
               <div className="source-panel-list">
                 {sourceLoading && sourceCandidates.length === 0 && <div className="loading small">正在搜索各书源…</div>}
-                {!sourceLoading && sourceCandidates.length === 0 && <div className="empty small"><p>其他书源暂无此书</p><span>可先在书源管理中启用更多书源</span></div>}
+                {!sourceLoading && sourceCandidates.length === 0 && <div className="empty small"><p>未找到书名完全一致的其他书源</p><span>可先在书源管理中启用更多书源</span></div>}
                 {sourceCandidates.map((b, i) => {
-                  const isCurrent = b.bookUrl === bookUrl
                   const st = sourceStates.find(s => s.id === b.sourceId)
                   return (
-                    <div className={'source-cand' + (isCurrent ? ' current' : '')} key={b.sourceId + '|' + b.bookUrl + i}>
+                    <div className="source-cand" key={b.sourceId + '|' + b.bookUrl + i}>
                       <div className="sc-main">
                         <div className="sc-title">{b.name}<span className="sc-badge">{b.sourceName || '未知来源'}</span></div>
                         <div className="sc-sub">{b.author || '佚名'}{b.lastChapter ? ' · 最新：' + b.lastChapter : ''}</div>
                         <div className="sc-foot">{st ? (st.status === 'ok' ? `${st.ms}ms` : st.status === 'fail' ? '超时' : '搜索中') : ''}</div>
                       </div>
                       <button
-                        className={'btn ' + (isCurrent ? '' : 'primary')}
-                        disabled={isCurrent}
+                        className="btn primary"
                         onClick={() => void switchSource(b)}
-                      >{isCurrent ? '当前' : '切换'}</button>
+                      >切换</button>
                     </div>
                   )
                 })}

@@ -42,6 +42,8 @@ async function run(){
  const shelf=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('zyyue.shelf.v1')))
  const gap=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('zyyue.settings.v4')).paraGap)
  const pages=[]
+ const switchQueries=[]
+ let switchResult='similar'
  const automaticSourceRequests=[]
  page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/novel-sources.json'))automaticSourceRequests.push(r.url())})
  await page.route('**/*',async route=>{
@@ -55,8 +57,15 @@ async function run(){
      const file=dest.pathname
      const n=parseInt(file.split('/').pop())||0
      pages.push(file)
-     const html=file.includes('/i/sor.aspx')?'<div class="container"><div class="item"><div class="itemtxt"><h3><a href="/789/">测试</a></h3><p><a>甲</a></p></div></div></div>':
-       file==='/789/'?'<ul id="list"><li><a href="/789/8.html">序章</a></li><li><a href="/789/7.html">第1章 来信</a></li></ul>':
+     if(file==='/i/sor.aspx')switchQueries.push(dest.searchParams.get('key'))
+     const candidates=['测试续篇','新测试','测 试','测·试','《测试》','第一章 测试','其他书']
+     if(switchResult!=='similar')candidates.push('测试')
+     const html=file.includes('/i/sor.aspx')?'<div class="container">'+candidates.map((name,i)=>{
+       const url=name==='测试'?(switchResult==='mismatch'?'/788/':'/789/'):'/other'+i+'/'
+       return '<div class="item"><div class="itemtxt"><h3><a href="'+url+'">'+name+'</a></h3><p><a>'+(name==='其他书'?'测试':'甲')+'</a></p></div></div>'
+     }).join('')+'</div>':
+       file==='/788/'?'<div class="itemtxt"><h1><a>测试续篇</a></h1></div>':
+       file==='/789/'?'<div class="itemtxt"><h1><a>测试</a></h1></div><ul id="list"><li><a href="/789/8.html">序章</a></li><li><a href="/789/7.html">第1章 来信</a></li></ul>':
        file==='/789/7.html'?'<div class="con"><p>第1章 来信</p><p>换源后的第一章</p></div>':
        n?'<div class="con"><p>第一章 来信</p><p>测试正文第'+n+'页</p></div>'+(n<6?'<div class="prenext"><span><a href="/123/'+(n+1)+'.html">下一页</a></span></div>':''):
        '<ul id="list"><li><a href="/123/1.html">第一章 来信</a></li></ul>'
@@ -231,8 +240,25 @@ async function run(){
    await page.context().setOffline(false)
    await btn('书签').click()
    await page.locator('.pg .page-sheet').first().tap()
+   switchQueries.length=0
    await btn('换源').click()
-   await btn('切换').first().click()
+   await text('未找到书名完全一致的其他书源').waitFor()
+   assert.equal(await page.locator('.source-cand').count(),0)
+   assert.deepEqual(switchQueries,['测试'])
+   await page.locator('.source-panel .panel-head button').click()
+   switchResult='mismatch'
+   await btn('换源').click()
+   await btn('切换').click()
+   await page.getByText(/详情页书名与原书不一致/).waitFor()
+   assert.match((await shelf())[0].url,/123\/$/)
+   await page.locator('.source-panel .panel-head button').click()
+   switchResult='exact'
+   await btn('换源').click()
+   await btn('切换').waitFor()
+   assert.equal(await page.locator('.source-cand').count(),1)
+   assert.deepEqual(switchQueries,['测试','测试','测试'])
+   await btn('切换').click()
+   console.log('PASS exact reader title only, no broadening or mismatched detail')
    await text('换源后的第一章').first().waitFor()
    assert.match((await shelf())[0].lastReadUrl,/789\/7\.html$/)
    const notes=await page.evaluate(()=>JSON.parse(localStorage.getItem('zyyue.notes.v1')))

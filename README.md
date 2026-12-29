@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，支持本地文件或链接导入书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v2.2.6** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.6/zaixianyuedu-v2.2.6.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.6/zaixianyuedu-v2.2.6.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v2.2.7** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.7/zaixianyuedu-v2.2.7.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.2.7/zaixianyuedu-v2.2.7.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 Android 正式包沿用 v2.2.4 的包名及签名，可覆盖升级。独立预览包与正式版不共享数据，切换前请先导出备份。iOS 提供未签名 IPA，需要使用自己的证书与描述文件签名。

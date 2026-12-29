@@ -504,7 +504,11 @@ export function searchRelevance(b: SearchBook, key: string): number {
   return 9
 }
 
-function exactOnly(books: SearchBook[], key: string): SearchBook[] {
+type SearchMode = 'keyword' | 'exactTitle'
+
+function filterSearchBooks(books: SearchBook[], key: string, mode: SearchMode): SearchBook[] {
+  // 换源只比较完整书名，不做大小写、标点、空格归一化，也不匹配作者。
+  if (mode === 'exactTitle') return books.filter(b => b.name === key)
   const k = key.trim().toLowerCase().replace(/\s+/g, '')
   if (!k) return books
   return books.filter(b => {
@@ -546,13 +550,13 @@ function withCleanCover<T extends object>(obj: T): T {
 }
 
 // 单个书源的搜索：带超时与重试。
-async function searchOneSource(source: BookSource, key: string,signal?:AbortSignal): Promise<SearchBook[]> {
+async function searchOneSource(source: BookSource, key: string, signal?: AbortSignal, mode: SearchMode = 'keyword'): Promise<SearchBook[]> {
   // 同域的公开网页也可能有自己的 HTML 规则，优先按用户导入的规则解析。
   if (isQimao(source) && !source.ruleSearch?.bookList) return (await guarded(source.id,()=>qimaoSearch(key),signal)).map(b => qimaoBook(b, source))
   if (signal?.aborted) throw new Error('已取消')
   const local = source.ruleSearch?.localFilter === 'true' && !/\{\s*key\s*\}/.test(source.searchUrl || '')
   const cached = local && staticLists.get(source)
-  if (cached && Date.now() - cached.at < 300000) return exactOnly(cached.books, key)
+  if (cached && Date.now() - cached.at < 300000) return filterSearchBooks(cached.books, key, mode)
   const generation = cacheGeneration
   const target = resolveSearchUrl(source, key)
   const { html, base } = await requestSearch(target, source, signal)
@@ -566,21 +570,22 @@ async function searchOneSource(source: BookSource, key: string,signal?:AbortSign
   if (books.length && books.length <= 1500 && generation === cacheGeneration) {
     staticLists.set(source, { at: Date.now(), books })
   }
-  return exactOnly(books, key)
+  return filterSearchBooks(books, key, mode)
 }
 
 // 多源同步搜索：每个书源独立并发，任一源返回即推送一次结果，
 // 让搜索页实时显示各源状态与「来源」角标（参考千阅多源搜索）。
 export function searchWithProgress(
   key: string,
-  onUpdate: (states: SourceSearchState[], books: SearchBook[]) => void,signal?:AbortSignal
+  onUpdate: (states: SourceSearchState[], books: SearchBook[]) => void, signal?: AbortSignal,
+  mode: SearchMode = 'keyword'
 ): Promise<SearchBook[]> {
   const sources = getEnabledSources()
   const states: SourceSearchState[] = sources.map(s => ({ id: s.id, name: s.bookSourceName, status: 'pending', count: 0, ms: 0 }))
   const merged: SearchBook[] = []
   const seen = new Set<string>()
   const push = (books: SearchBook[]) => {
-    const sorted = books
+    const sorted = mode === 'exactTitle' ? books.slice() : books
       .slice()
       .sort((a, b) => searchRelevance(a, key) - searchRelevance(b, key))
     if(!signal?.aborted)onUpdate(states.map(s => ({ ...s })), sorted)
@@ -589,9 +594,8 @@ export function searchWithProgress(
   return Promise.all(sources.map(async (source, si) => {
     const start = Date.now()
     try {
-      let books = await searchOneSource(source, key,signal)
-      // 精准过滤：仅保留书名或作者命中关键词的结果。
-      books = exactOnly(books, key)
+      const results = await searchOneSource(source, key, signal, mode)
+      const books = filterSearchBooks(results, key, mode)
       let added = 0
       for (const b of books) {
         // 保留不同书源的同名书，由用户在结果里自行选择来源；仅同书源内去重。
@@ -606,10 +610,7 @@ export function searchWithProgress(
       states[si] = { ...states[si], status: 'fail', ms: Date.now() - start }
     }
     push(merged)
-  })).then(() => {
-    const exact = exactOnly(merged, key)
-    return exact.length ? exact : merged
-  })
+  })).then(() => merged)
 }
 
 export async function search(key: string): Promise<SearchBook[]> {
