@@ -1,6 +1,10 @@
 name: Build Android and iOS
 on:
   workflow_dispatch:
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'sent-feedback-ids.json'
   push:
     branches: [reader-experience-preview, 'release/v*']
     paths-ignore:
@@ -41,7 +45,9 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/browser-tests" --no-save --no-package-lock playwright@1.56.1
           export NODE_PATH="$RUNNER_TEMP/browser-tests/node_modules"
-          "$NODE_PATH/.bin/playwright" install --with-deps chromium
+          "$NODE_PATH/.bin/playwright" install --with-deps chromium webkit
+          node tests/reader-background.cjs
+          TEST_ENGINE=webkit node tests/reader-background.cjs
           node tests/update-manifest.cjs
           node tests/update-download.cjs
           node tests/speech.cjs
