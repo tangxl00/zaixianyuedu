@@ -108,7 +108,7 @@ jobs:
           if-no-files-found: error
   ios:
     needs: web
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
