@@ -148,6 +148,11 @@ async function check(browser, platform, hidden) {
     if (!hidden) assert.ok(await page.evaluate(() => window.blockedFrames > 0), label + ': exercise a pending animation frame')
     console.log('PASS ' + label + ': two chapter handoffs, locked pause/resume, stale completion, final stop')
   } catch (error) {
+    console.error('STATE ' + label + ': ' + JSON.stringify(await page.evaluate(() => ({
+      title: document.querySelector('.reader-top-title')?.textContent,
+      plays: window.plays, media: window.media, blockedFrames: window.blockedFrames,
+      hidden: document.hidden, alerts: [...document.querySelectorAll('[role=alert]')].map(el => el.textContent)
+    })).catch(() => ({}))))
     error.message = label + ': ' + error.message
     throw error
   } finally { await page.close() }

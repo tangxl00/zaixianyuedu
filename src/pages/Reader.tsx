@@ -1,6 +1,7 @@
 import { readerStorage as localStorage } from '../account/storage'
 import BackButton from '../components/BackButton'
 import { speechQueue, speechBatch, type SpeechCue } from '../reader/Speech'
+import { yieldReaderLayout } from '../reader/LayoutYield'
 import {decorateContent} from '../reader/Notes'
 import {THEMES,FONTS,LAYOUT_PRESETS,PAGE_MODES,type LayoutPreset} from '../reader/Typography'
 import {LayoutExtras,Gestures,Status,useFont,formatBody} from '../reader/Preferences'
@@ -431,13 +432,13 @@ export default function Reader() {
     let frame=performance.now()
     for (const raw of rawBlocks) {
       blocks.push(...splitOversized(raw, article, viewport.h))
-      if(performance.now()-frame>14){await new Promise(requestAnimationFrame);if(aborted)return;frame=performance.now()}
+      if(performance.now()-frame>14){await yieldReaderLayout();if(aborted)return;frame=performance.now()}
     }
     article.innerHTML = ''
     const single: string[] = []
     let currentParts: string[] = []
     for (const block of blocks) {
-      if(performance.now()-frame>14){await new Promise(requestAnimationFrame);if(aborted)return;frame=performance.now()}
+      if(performance.now()-frame>14){await yieldReaderLayout();if(aborted)return;frame=performance.now()}
       article.insertAdjacentHTML('beforeend', block)
       if (article.scrollHeight > viewport.h && currentParts.length) {
         // 先把放不下的段落拆到当前页剩余空间，能填则填，消除页底大片空白。

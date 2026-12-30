@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，支持本地文件或链接导入书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v2.3.1** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.3.1/zaixianyuedu-v2.3.1.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.3.1/zaixianyuedu-v2.3.1.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v2.3.2** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.3.2/zaixianyuedu-v2.3.2.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.3.2/zaixianyuedu-v2.3.2.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 Android 正式包沿用 v2.2.4 的包名及签名，可覆盖升级。独立预览包与正式版不共享数据，切换前请先导出备份。iOS 提供未签名 IPA，需要使用自己的证书与描述文件签名。
@@ -14,7 +14,7 @@ Android 正式包沿用 v2.2.4 的包名及签名，可覆盖升级。独立预�
 
 ## 本版功能
 
-- 图标切换后复核当前选择，减少桌面图标已更新而设置页提示失败的情况。安装更新后启动应用，会清理应用缓存中已安装版本及旧版的安装包，保留待安装的新版本。
+- 修复 iOS 与 Android 听书跨章时等待页面动画帧的问题。分页在页面隐藏时继续，动画帧停止时也能完成章节交接。GitHub Actions 覆盖两端播放桥及 Chromium / WebKit 的暂停、继续和末章停止；设备系统的实际后台行为仍需真机验收。
 
 - 启动后进入书架，点击最近阅读卡片继续上次的进度。启动时并行准备目录与正文，已下载章节可离线阅读。
 - 阅读器支持自定义字体、配色、个人排版、常用字繁简转换、净化、触控分区、横屏双页、书签与精确续读。长目录按可见区域渲染。
