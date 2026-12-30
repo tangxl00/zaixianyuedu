@@ -1,13 +1,30 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { Buffer } from 'buffer'
-import type { UpdateAsset } from './update'
+import { APP_VERSION, compareVersion, type UpdateAsset } from './update'
 
 const updater = registerPlugin<{
   install(options: { fileName: string; sha256: string }): Promise<void>
 }>('Updater')
 const folder = 'reader-updates'
-const packageName = /^zaixianyuedu-v\d+\.\d+\.\d+\.(ipa|apk)$/
+export const updateFilePattern = /^zaixianyuedu-v(\d+\.\d+\.\d+)\.(apk|ipa)$/
 let delivering = false
+
+// Only a running build confirms installation. Opening the installer or sharing
+// an IPA can still be cancelled. Keep later versions available for retry.
+export async function cleanupInstalledUpdates() {
+  const platform = Capacitor.getPlatform()
+  if (platform !== 'android' && platform !== 'ios') return
+  const ext = platform === 'android' ? 'apk' : 'ipa'
+  const { Filesystem, Directory } = await import('@capacitor/filesystem')
+  const directory = Directory.Cache
+  const { files } = await Filesystem.readdir({ directory, path: folder })
+  for (const file of files) {
+    if (file.type !== 'file') continue
+    const match = updateFilePattern.exec(file.name.replace(/\.part$/, ''))
+    if (!match || match[2] !== ext || compareVersion(match[1], APP_VERSION) > 0) continue
+    await Filesystem.deleteFile({ directory, path: folder + '/' + file.name }).catch(() => {})
+  }
+}
 
 async function saveWeb(name: string, size: number, chunks: AsyncIterable<Uint8Array>) {
   const parts: Blob[] = []
@@ -32,12 +49,6 @@ async function saveNative(
   const path = folder + '/' + name
   const temp = path + '.part'
   const remove = (target: string) => Filesystem.deleteFile({ directory, path: target }).catch(() => {})
-  const old = await Filesystem.readdir({ directory, path: folder }).catch(() => ({ files: [] }))
-  for (const file of old.files) {
-    if (file.type === 'file' && packageName.test(file.name.replace(/\.part$/, ''))) {
-      await remove(folder + '/' + file.name)
-    }
-  }
 
   const writeError = () => { throw new Error('无法保存安装包，请检查设备剩余空间后重试') }
   let written = 0
@@ -59,6 +70,7 @@ async function saveNative(
     // 迭代器结束时会核对 SHA-256。只有全部分片通过校验后才生成可交付的文件名。
     const info = await Filesystem.stat({ directory, path: temp }).catch(writeError)
     if (written !== size || info.size !== size) throw new Error('安装包写入不完整，请重试')
+    // Native rename replaces only this exact package after verification.
     await Filesystem.rename({ directory, from: temp, to: path }).catch(writeError)
     renamed = true
     if (platform === 'android') {
@@ -84,7 +96,7 @@ async function saveNative(
 export async function deliverUpdate(asset: UpdateAsset, chunks: AsyncIterable<Uint8Array>): Promise<void> {
   const { name, size, sha256 } = asset
   const platform = Capacitor.getPlatform()
-  const ext = packageName.exec(name)?.[1]
+  const ext = updateFilePattern.exec(name)?.[2]
   if (!ext || (platform !== 'web' && ext !== (platform === 'android' ? 'apk' : 'ipa')) ||
       !Number.isSafeInteger(size) || size <= 0 || !sha256 || !/^[a-f0-9]{64}$/.test(sha256)) {
     throw new Error('安装包信息有误，请重新检查更新')

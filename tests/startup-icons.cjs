@@ -42,7 +42,14 @@ function nativeFixture(user,guest) {
     if (plugin==='ReaderIcon') {
       if (method==='change') {
         if (window.deny) throw Error('cancel')
+        window.oldIcon=Number(localStorage.getItem('test.icon')||0)
         localStorage.setItem('test.icon',String(options.id))
+        if (window.lateFailure) throw Error('late callback')
+      }
+      // The launcher has already changed, but the bridge can still report its old value.
+      if (window.staleReads>0) {
+        window.staleReads--
+        return {supported:true,id:window.oldIcon}
       }
       return {supported:!window.noIcons,id:Number(localStorage.getItem('test.icon')||0)}
     }
@@ -187,8 +194,13 @@ async function run(ios) {
     }
     await selected(0)
     for (let id=1; id<=12; id++) {
+      if (id===2) await page.evaluate(()=>window.staleReads=3)
+      if (id===3) await page.evaluate(()=>window.lateFailure=true)
       await choices.nth(id).click()
+      await page.locator('.icon-list[aria-busy=false]').waitFor()
+      assert.equal(await page.getByRole('alert').count(),0,'unexpected error after successful change to '+id)
       await selected(id)
+      if (id===3) await page.evaluate(()=>window.lateFailure=false)
       if(id===2)await capture('list')
     }
     await btn('返回').click()
@@ -198,10 +210,13 @@ async function run(ios) {
     await btn('原版').click()
     await page.getByRole('alert').waitFor()
     await selected(12)
-    await page.evaluate(()=>window.deny=false)
+    await page.evaluate(()=>{window.deny=false;window.staleReads=2})
     await btn('原版').click()
     await selected(0)
+    assert.equal(await page.getByRole('alert').count(),0)
     await btn('返回').click()
+    await row.filter({hasText:'原版'}).waitFor()
+    console.log('PASS',platform,'delayed icon readback, late errors, original icon and profile checkmark')
     await btn('夜间').click()
     await row.click()
     await page.setViewportSize({width:320,height:640})

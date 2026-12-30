@@ -94,6 +94,39 @@ async function run() {
       } finally { await page.close() }
     }
 
+    for (const platform of ['android', 'ios', 'web']) {
+      await scenario(platform + ' startup cleans installed packages only', async t => {
+        const ext = platform === 'ios' ? 'ipa' : 'apk'
+        const current = 'zaixianyuedu-v' + require('../package.json').version + '.' + ext
+        const old = 'zaixianyuedu-v0.1.0.' + ext
+        const pending = 'zaixianyuedu-v' + version + '.' + ext
+        const names = [old, current, current + '.part', pending, pending + '.part',
+          old + '.bak', '../' + old, 'audio.mp3', 'zaixianyuedu-v0.2.0.' + (ext === 'ipa' ? 'apk' : 'ipa')]
+        await t.page.addInitScript(({ platform, names }) => {
+          if (platform === 'android') window.androidBridge = {}
+          if (platform === 'ios') window.webkit = { messageHandlers: { bridge: {} } }
+          window.fsCalls = []
+          window.Capacitor = {
+            PluginHeaders: [{ name: 'Filesystem', methods: ['readdir', 'deleteFile'].map(name => ({ name, rtype:'promise' })) }],
+            nativePromise: async (plugin, method, options) => {
+              fsCalls.push([plugin, method, options.directory, options.path])
+              if (method === 'readdir') return { files: [
+                ...names.map(name => ({ name, type: 'file' })),
+                { name: names[0], type: 'directory' }
+              ] }
+              if (options.path.endsWith(names[0])) throw Error('already removed')
+            }
+          }
+        }, { platform, names })
+        await t.boot()
+        const expected = platform === 'web' ? [] : [
+          ['Filesystem', 'readdir', 'CACHE', 'reader-updates'],
+          ...[old, current, current + '.part'].map(n => ['Filesystem', 'deleteFile', 'CACHE', 'reader-updates/' + n])
+        ]
+        assert.deepEqual(await t.page.evaluate(() => window.fsCalls), expected)
+        assert.equal((await t.state()).phase, 'idle')
+      })
+    }
     await scenario('automatic selection, unknown size, verification and export', async t => {
       await t.start('auto', {size: 0})
       await t.phase('ready')

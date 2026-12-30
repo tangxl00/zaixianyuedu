@@ -38,12 +38,19 @@ export function useAppIcon() {
     setChanging(true)
     setError('')
     try {
-      const state = await icons.change({id})
-      setIcon(state)
-      if (state.id !== id) setError('图标暂未更换，请稍后重试。')
-    } catch {
-      setError('无法更换图标，请稍后重试。')
-      await icons.current().then(setIcon).catch(() => {})
+      const result = await icons.change({id}).catch(() => undefined)
+      let state = result
+      // An immediate launcher query can still show the old alias. Recheck
+      // without resubmitting the request or triggering a second system dialog.
+      for (const delay of [0, 150, 350, 650]) {
+        if (state?.id === id) break
+        if (delay) await new Promise(resolve => setTimeout(resolve, delay))
+        state = await icons.current().catch(() => state)
+      }
+      if (state) setIcon(state)
+      if (state?.id !== id) {
+        setError(result ? '未能确认当前图标，请重新打开此页查看。' : '无法更换图标，请稍后重试。')
+      }
     } finally { setChanging(false) }
   }
   return {icon, change, changing, error}

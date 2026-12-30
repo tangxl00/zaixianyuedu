@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { APP_VERSION, compareVersion, RELEASES_URL, UPDATE_MIRRORS, type UpdateAsset } from './update'
-import { deliverUpdate } from './update-output'
+import { cleanupInstalledUpdates, deliverUpdate, updateFilePattern } from './update-output'
 
 export const lines = [
   { id: 'github', label: 'GitHub 直连', prefix: '' },
@@ -45,9 +45,8 @@ const probeSize = 96 * 1024
 const initialBlock = 512 * 1024
 const minBlock = 128 * 1024
 const maxBlock = 2 * 1024 * 1024
-const filePattern = /^zaixianyuedu-v(\d+\.\d+\.\d+)\.(apk|ipa)$/
 function valid(asset: UpdateAsset) {
-  const version = filePattern.exec(asset.name)?.[1]
+  const version = updateFilePattern.exec(asset.name)?.[1]
   return version && compareVersion(version, APP_VERSION) > 0 &&
     asset.downloadUrl === RELEASES_URL + '/download/v' + version + '/' + asset.name &&
     Number.isSafeInteger(asset.size) && asset.size >= 0 && asset.size <= limit &&
@@ -80,10 +79,13 @@ async function transaction<T>(mode: IDBTransactionMode, action: (store: IDBObjec
 }
 const clear = () => transaction('readwrite', store => store.clear())
 const checkpoint = () => transaction<Checkpoint | undefined>('readonly', store => store.get('meta'))
+// Run independently of IndexedDB and login. A missing cache or an I/O error
+// must not block startup. Any remaining files are checked on the next launch.
+void cleanupInstalledUpdates().catch(() => {})
 if (typeof indexedDB !== 'undefined') {
   // 升级后首开清理已安装版本的断点，不能清除刚开始的新任务。
   void checkpoint().then(meta => {
-    const version = meta && filePattern.exec(meta.name)?.[1]
+    const version = meta && updateFilePattern.exec(meta.name)?.[1]
     if (version && compareVersion(version, APP_VERSION) <= 0 && state.phase === 'idle') return clear()
   }).catch(() => {})
 }

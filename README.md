@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，支持本地文件或链接导入书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v2.3.0** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.3.0/zaixianyuedu-v2.3.0.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.3.0/zaixianyuedu-v2.3.0.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v2.3.1** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.3.1/zaixianyuedu-v2.3.1.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.3.1/zaixianyuedu-v2.3.1.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 Android 正式包沿用 v2.2.4 的包名及签名，可覆盖升级。独立预览包与正式版不共享数据，切换前请先导出备份。iOS 提供未签名 IPA，需要使用自己的证书与描述文件签名。
@@ -13,6 +13,8 @@ Android 正式包沿用 v2.2.4 的包名及签名，可覆盖升级。独立预�
 **从旧版升级**　已保存在设备上的自定义书源会保留。v2.2.2 内置的速读谷、全本小说网不再预装，如需继续在线阅读，请在「我的 → 书源管理 → 导入书源」手动导入含对应站点的 JSON。
 
 ## 本版功能
+
+- 图标切换后复核当前选择，减少桌面图标已更新而设置页提示失败的情况。安装更新后启动应用，会清理应用缓存中已安装版本及旧版的安装包，保留待安装的新版本。
 
 - 启动后进入书架，点击最近阅读卡片继续上次的进度。启动时并行准备目录与正文，已下载章节可离线阅读。
 - 阅读器支持自定义字体、配色、个人排版、常用字繁简转换、净化、触控分区、横屏双页、书签与精确续读。长目录按可见区域渲染。
