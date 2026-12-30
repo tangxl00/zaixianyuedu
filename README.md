@@ -80,6 +80,10 @@ npm run dev:server     # 本地 API 代理（仅开发调试用）
 
 [双端工作流](.github/workflows/mobile-preview.yml) 先运行版本校验、Web 构建和移动阅读回归测试。通过后，Android 与 iOS 使用同一份 Web 产物并行构建。
 
+全程远端发布使用 [发布工作流](.github/workflows/publish-release.yml)：在对应的 release/v* 分支填写成功的双端构建运行 ID。工作流只接受与源码提交完全一致且三项任务均成功的构建，在 GitHub 托管 runner 内核验原始附件摘要、原生版本和 APK 签名证书，再生成签名更新清单、上传草稿并重新取得 Release 附件核验，通过后才公开发布。prepare_only 可先执行无密钥的原始构建核验。所有附件、签名安装包及核验过程均留在 GitHub 远端。
+
+正式远端签名需要预先授权配置仓库 Secrets：READER_ANDROID_KEYSTORE_BASE64 保存原 Android 签名 keystore 的 base64，READER_UPDATE_PRIVATE_JWK 保存与应用内置公钥一致的更新签名私钥。工作流固定校验现有 Android 证书，密钥缺失或不匹配时停止。不要将密钥写入源码、日志或 workflow_dispatch 输入。下面的历史 Windows 手工签名方式不适用于要求全程远端构建与核验的任务。
+
 - `reader-experience-preview` 分支生成独立包名的 Android 调试包和未签名 IPA。
 - `release/v*` 分支生成正式包名的 Android Release APK 和未签名 IPA。下载附件后先核验 SHA-256，再用上一正式版的证书为 APK 签名。签名密钥不提交到仓库。
 - 双端正式构建使用读书账号服务的 HTTPS 根地址。发布时在 package.json 中设置 minimumReaderVersion，必升版设为当前版本，普通版沿用原最低版本。签名工具会把最低版本写入 update.json。未收到有效签名清单时不会仅凭发布说明触发强制更新。

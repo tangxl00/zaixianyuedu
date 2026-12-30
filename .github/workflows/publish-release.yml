@@ -1,0 +1,115 @@
+name: Publish verified reader release
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful Build Android and iOS run for this exact release commit
+        type: string
+        required: true
+      prepare_only:
+        description: Verify original build archives without signing or publishing
+        type: boolean
+        default: false
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: reader-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+      - run: npm ci --no-audit --no-fund
+      - name: Verify original same-commit mobile builds
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          test "$GITHUB_REF_NAME" = "release/v$version"
+          node scripts/prepare-release.mjs "$BUILD_RUN_ID"
+          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 "$RUNNER_TEMP/reader-release/reader-unsigned.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$RUNNER_TEMP/reader-release/reader-unsigned.apk" > "$RUNNER_TEMP/reader-release/android.txt"
+          python3 - <<'PY'
+          import json, os, pathlib, plistlib, re, zipfile
+          version = json.loads(pathlib.Path('package.json').read_text())['version']
+          root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'reader-release'
+          android = (root / 'android.txt').read_text()
+          assert "name='com.zaixianyuedu.reader'" in android
+          assert "versionName='" + version + "'" in android
+          assert 'application-debuggable' not in android
+          code = int(re.search(r"versionCode='([0-9]+)'", android)[1])
+          with zipfile.ZipFile(root / 'reader-unsigned.ipa') as archive:
+              assert archive.testzip() is None
+              info = plistlib.loads(archive.read('Payload/App.app/Info.plist'))
+              assert info['CFBundleShortVersionString'] == version
+              assert int(info['CFBundleVersion']) == code
+              assert info['CFBundleIdentifier'] == 'com.zaixianyuedu.reader'
+              assert archive.getinfo('Payload/App.app/App').file_size > 0
+          print('PASS same-commit Android Release and iOS Release metadata and native binaries')
+          PY
+      - name: Sign APK and update manifest
+        if: ${{ !inputs.prepare_only }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          READER_ANDROID_KEYSTORE_BASE64: ${{ secrets.READER_ANDROID_KEYSTORE_BASE64 }}
+          READER_UPDATE_PRIVATE_JWK: ${{ secrets.READER_UPDATE_PRIVATE_JWK }}
+        run: |
+          set -euo pipefail
+          test -n "$READER_ANDROID_KEYSTORE_BASE64" || { echo 'Missing READER_ANDROID_KEYSTORE_BASE64'; exit 1; }
+          test -n "$READER_UPDATE_PRIVATE_JWK" || { echo 'Missing READER_UPDATE_PRIVATE_JWK'; exit 1; }
+          key="$RUNNER_TEMP/reader-release-keystore.jks"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          printf '%s' "$READER_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key"
+          version=$(node -p "require('./package.json').version")
+          packages="$RUNNER_TEMP/reader-release/packages"
+          apk="$packages/zaixianyuedu-v$version.apk"
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --v4-signing-enabled false --out "$apk" "$RUNNER_TEMP/reader-release/reader-unsigned.apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/reader-release/certificate.txt"
+          grep -Fx 'Signer #1 certificate SHA-256 digest: b9f6204c9712a88d36e3020607307c116bf09d07798530e4771d782fede147c2' "$RUNNER_TEMP/reader-release/certificate.txt"
+          grep -Fx 'Number of signers: 1' "$RUNNER_TEMP/reader-release/certificate.txt"
+          "$tools/zipalign" -c 4 "$apk"
+          node scripts/sign-update.mjs "$packages" "v$version" "release-notes/v$version.md" "$BUILD_RUN_ID" "$RUNNER_TEMP/reader-release/archives"
+      - name: Create draft and verify its uploaded assets on the runner
+        if: ${{ !inputs.prepare_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then echo 'Release already exists; refusing to replace it'; exit 1; fi
+          packages="$RUNNER_TEMP/reader-release/packages"
+          gh release create "$tag" "$packages"/* --target "$GITHUB_SHA" --draft --title "读书 $tag · 锁屏听书连续跨章" --notes-file "release-notes/$tag.md"
+          checked="$RUNNER_TEMP/reader-release/uploaded"
+          mkdir -p "$checked"
+          gh release download "$tag" --dir "$checked"
+          cd "$checked"
+          sha256sum -c SHA256SUMS.txt
+          cmp update.json "$packages/update.json"
+          cmp SHA256SUMS.txt "$packages/SHA256SUMS.txt"
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 4
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "zaixianyuedu-$tag.apk"
+          gh release edit "$tag" --draft=false --latest
+          gh release view "$tag" --json url,tagName,isDraft,targetCommitish
