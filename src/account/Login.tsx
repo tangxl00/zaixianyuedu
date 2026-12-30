@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Icon } from '../components/Icon'
-import { api, getSession, restart, type Session, type User } from './client'
+import { api, getSession, restart, notifySessionChange, type Session, type User } from './client'
 
 export function PasswordField({ label, name, fresh = false }: {label:string; name:string; fresh?:boolean}) {
   const [show,setShow] = useState(false)
@@ -17,11 +17,11 @@ export function PasswordField({ label, name, fresh = false }: {label:string; nam
   </div>
 }
 
-export function Notice({message,loading=false}:{message:string;loading?:boolean}) {
+export function Notice({message}:{message:string}) {
   return <section className="ac ac-login"><div className="ac-body">
     <Brand/><div className="ac-form">
-      <p role={loading?'status':'alert'}>{message}</p>
-      {!loading && <button className="ac-primary" onClick={()=>location.reload()}>重新加载</button>}
+      <p role="alert">{message}</p>
+      <button className="ac-primary" onClick={()=>location.reload()}>重新加载</button>
     </div>
   </div></section>
 }
@@ -48,52 +48,85 @@ export function LegacyPrompt({ user, onSelect }:{user:User;onSelect:(bind:boolea
   </div></section>
 }
 
-export function Login({state,setupKey}:{state:Session;setupKey?:string}) {
-  const [mode,setMode] = useState(state.mode)
+interface LoginProps {
+  state?: Session
+  setupKey?: string
+  initialError?: string
+  onResume: (session: Session) => void
+  onLogin: (id: string, remember: boolean) => void
+  onUnavailable: () => void
+}
+
+export function Login({state, setupKey, initialError, onResume, onLogin, onUnavailable}: LoginProps) {
+  const [mode,setMode] = useState(state?.mode)
+  const [setup,setSetup] = useState(state?.setup ?? false)
   const [signup,setSignup] = useState(false)
   const [busy,setBusy] = useState(false)
-  const [error,setError] = useState('')
+  const [error,setError] = useState(initialError || '')
   const [code,setCode] = useState('')
-  const setup = state.setup
   const create = setup || signup
   const invite = signup && mode==='invite'
+  // A delayed anonymous response must not replace a submitted login.
+  const request = useRef(0)
+  const submitting = useRef(false)
   async function refresh() {
-    const next=await getSession()
-    if (next.user || next.setup!==setup) return restart()
-    setMode(next.mode)
-    if (next.mode==='closed') setSignup(false)
-    return next.mode
+    const ticket = ++request.current
+    try {
+      const next = await getSession()
+      if (ticket !== request.current) return
+      if (next.user) { onResume(next); return }
+      if (location.hash) history.replaceState(null, '', location.pathname)
+      setSetup(next.setup)
+      setMode(next.mode)
+      if (next.mode==='closed') setSignup(false)
+      return next.mode
+    } catch (e) {
+      if (ticket === request.current) throw e
+    }
   }
   useEffect(()=>{
-    const sync=()=>{if (!document.hidden) void refresh().catch(()=>{})}
+    if (!state && !initialError) void refresh().catch(e => {
+      setError(e.message)
+      onUnavailable()
+    })
+    const sync=()=>{if (!document.hidden && !submitting.current) void refresh().catch(()=>{})}
     document.addEventListener('visibilitychange',sync)
     const timer=setInterval(sync,30000)
-    return ()=>{document.removeEventListener('visibilitychange',sync);clearInterval(timer)}
+    return ()=>{request.current++;document.removeEventListener('visibilitychange',sync);clearInterval(timer)}
   },[])
   const change=async()=>{
     setError('')
     if (signup) {setSignup(false);return}
     setBusy(true)
-    try { if (await refresh()!=='closed') setSignup(true) }
-    catch(e) { setError((e as Error).message) }
+    try {
+      const next = await refresh()
+      if (next && next !== 'closed') setSignup(true)
+    } catch(e) { setError((e as Error).message) }
     finally {setBusy(false)}
   }
   const submit=async(e:FormEvent<HTMLFormElement>)=>{
     e.preventDefault()
+    if (busy || submitting.current) return
     const form=new FormData(e.currentTarget)
     if (create && form.get('password')!==form.get('confirm')) {setError('两次输入的密码不一致');return}
     setError('')
     setBusy(true)
+    submitting.current = true
+    request.current++
+    const remember = create || form.has('remember')
     try {
-      await api(setup?'setup':signup?'register':'login',{
+      const {user} = await api<{user:User}>(setup?'setup':signup?'register':'login',{
         key:setup?setupKey:undefined, name:form.get('name'), password:form.get('password'),
-        remember:create || form.has('remember'), code:invite?code:undefined
+        remember, code:invite?code:undefined
       })
-      restart(true)
+      if (!user?.id) throw Error('无法确认登录结果，请重试')
+      notifySessionChange()
+      onLogin(user.id, remember)
     } catch(e) {
+      submitting.current = false
       setError((e as Error).message)
       setBusy(false)
-      void refresh().catch(()=>{})
+      void refresh().catch(onUnavailable)
     }
   }
   if (setup && !setupKey) return <section className="ac ac-login"><div className="ac-body">
@@ -132,7 +165,7 @@ export function Login({state,setupKey}:{state:Session;setupKey?:string}) {
           <label className="ac-remember"><input type="checkbox" name="remember" defaultChecked/>下次自动登录</label>}
         {error && <div className="ac-error" role="alert">{error}</div>}
         <button type="submit" className="ac-primary" disabled={busy}>{busy?'请稍候…':setup?'创建并登录':signup?'注册并登录':'登录'}</button>
-        {!setup && (mode==='closed'?<p className="ac-tip">暂未开放新用户注册</p>:
+        {!setup && mode && (mode==='closed'?<p className="ac-tip">暂未开放新用户注册</p>:
           <div className="ac-switch">{signup?'已有账号？':'还没有账号？'}
             <button disabled={busy} type="button" onClick={change}>{signup?'去登录':mode==='invite'?'使用邀请码注册':'立即注册'}<Icon name="right"/></button>
           </div>)}

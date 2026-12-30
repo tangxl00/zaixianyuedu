@@ -1,6 +1,7 @@
 import { api, current, modes, roleNames, type Mode } from '../account/client'
 import { readerStorage as localStorage } from '../account/storage'
 import { Icon } from '../components/Icon'
+import { AppIconRow } from '../components/AppIconRow'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ALL_SOURCES } from '../booksource/registry'
@@ -183,6 +184,7 @@ export default function Mine() {
               <button key={mode} aria-pressed={daylight===mode} onClick={()=>pickMode(mode)}>{name}</button>)}
           </div>
         </div>
+        <AppIconRow />
         <button className="mine-row" onClick={() => nav('/sources')}>
           <span className="row-ico"><Icon name="shelf"/></span><span>书源管理</span><span className="row-count">{enabledSources.length}/{ALL_SOURCES.length} 启用</span><span className="row-arrow"><Icon name="right"/></span>
         </button>

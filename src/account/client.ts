@@ -9,9 +9,26 @@ export const sessionSignal = 'reader.session.changed'
 export let current: User
 export function activate(user: User) { current = user }
 
-export function restart(notify = false) {
-  if (notify) {
-    try { localStorage.setItem(sessionSignal, String(Date.now())) } catch {}
+// Presentation hint only. Never load an account or its storage without a live session.
+const remembered = 'reader.remembered'
+export function mayResume() {
+  try { return localStorage.getItem(remembered) === '1' } catch { return false }
+}
+export function rememberLogin(value?: boolean) {
+  try {
+    // Upgrades can already have a valid session but no presentation hint.
+    if (value === undefined && localStorage.getItem(remembered) !== null) return
+    localStorage.setItem(remembered, value === false ? '0' : '1')
+  } catch {}
+}
+export function notifySessionChange() {
+  try { localStorage.setItem(sessionSignal, String(Date.now())) } catch {}
+}
+
+export function restart(signedOut = false) {
+  if (signedOut) {
+    rememberLogin(false)
+    notifySessionChange()
   }
   history.replaceState(null, '', location.pathname)
   location.reload()

@@ -825,7 +825,7 @@ h1.head-title { margin: 0; }
   color: #4a3b25; overflow: hidden;
   animation: splashIn .5s ease both;
 }
-.app-night .splash {
+.splash-night {
   background: radial-gradient(circle at 50% 38%, #2c2a26 0%, #22201d 48%, #171614 100%);
   color: #e8dcc4;
 }
@@ -848,7 +848,7 @@ h1.head-title { margin: 0; }
 }
 .splash-page-l { left: 4px; transform-origin: right center; animation: pageLeft 1.6s cubic-bezier(.2,.8,.25,1) both; }
 .splash-page-r { right: 4px; transform-origin: left center; animation: pageRight 1.6s cubic-bezier(.2,.8,.25,1) both; }
-.app-night .splash-page { background: linear-gradient(160deg,#3a352c,#2a261f); border-color: #8a7248; }
+.splash-night .splash-page { background: linear-gradient(160deg,#3a352c,#2a261f); border-color: #8a7248; }
 @keyframes splashBook { from { transform: rotateX(18deg) translateY(10px); opacity: 0 } to { transform: rotateX(0) translateY(0); opacity: 1 } }
 @keyframes pageLeft { from { transform: rotateY(-70deg) } to { transform: rotateY(-12deg) } }
 @keyframes pageRight { from { transform: rotateY(70deg) } to { transform: rotateY(12deg) } }
@@ -856,8 +856,8 @@ h1.head-title { margin: 0; }
 .splash-sub { margin-top: 8px; font-size: 12px; letter-spacing: .18em; opacity: .72; animation: splashRise .7s .7s ease both; }
 @keyframes splashRise { from { opacity: 0; transform: translateY(12px) } to { opacity: 1; transform: translateY(0) } }
 .splash-progress { position: absolute; bottom: 16%; width: 132px; height: 3px; border-radius: 3px; background: rgba(120,96,56,.18); overflow: hidden; }
-.splash-progress i { display: block; height: 100%; width: 0; background: linear-gradient(90deg,#c9a86a,#8a6a34); animation: splashProgress 3.08s ease both; }
-@keyframes splashProgress { from { width: 0 } to { width: 100% } }
+.splash-progress i { display: block; height: 100%; width: 35%; background: linear-gradient(90deg,#c9a86a,#8a6a34); animation: splashProgress 1.3s ease-in-out infinite alternate; }
+@keyframes splashProgress { from { transform: translateX(0) } to { transform: translateX(185%) } }
 @media (prefers-reduced-motion: reduce) {
   .splash *, .splash { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }

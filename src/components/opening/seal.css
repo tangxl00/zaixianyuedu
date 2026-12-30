@@ -1,0 +1,9 @@
+.opening-seal {background:radial-gradient(ellipse at 50% 38%,#fffbeb,#fff1da 51%,#f0d7b1);color:#7b3929;--bar:#b43424}
+.seal-tag {animation:op-drop .75s cubic-bezier(.16,.74,.25,1) both}
+.seal-flower {animation:op-bloom .39s ease-out both}
+.seal-drift {animation:op-petal 4.3s linear infinite}
+.seal-petal {animation:op-tumble 1.9s ease-in-out infinite alternate}
+@keyframes op-drop { from {transform:translateY(-523px)} 62% {transform:translateY(14px)} 82% {transform:translateY(-6px)} to {transform:translateY(0)} }
+@keyframes op-bloom {from {transform:scale(0) rotate(60deg)} to {transform:scale(1)}}
+@keyframes op-petal {from {transform:translate(12px,-72px);opacity:0} 18%,76% {opacity:.94} to {transform:translate(-25px,78px);opacity:0}}
+@keyframes op-tumble {from {transform:translateX(15px) rotate(20deg)} to {transform:translateX(-10px) rotate(270deg) scaleY(.6)}}

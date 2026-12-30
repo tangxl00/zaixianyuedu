@@ -1,0 +1,48 @@
+@import './ink.css';
+@import './moon.css';
+@import './seal.css';
+@import './flight.css';
+
+.splash:not(.opening-classic) {
+  --op-ease:cubic-bezier(.15,.72,.24,1);
+  animation:none;
+  isolation:isolate;
+}
+.splash:not(.opening-classic).splash-leave { animation:splashOut .3s ease both }
+.opening-art {
+  position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+  width:100%; height:100%; overflow:visible; font-family:ZYSong, 'Songti SC', serif;
+}
+@media (min-aspect-ratio: 58/100) {
+  .opening-art {
+    width:min(58vh,100%);
+    -webkit-mask-image:linear-gradient(90deg,transparent,black 15%,black 85%,transparent);
+    mask-image:linear-gradient(90deg,transparent,black 15%,black 85%,transparent);
+  }
+}
+.splash:not(.opening-classic) .splash-sub {
+  position:absolute;top:79%;margin:0;text-align:center;
+  width:86%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+  font-size:13px;letter-spacing:.11em;opacity:.9;animation:op-caption .4s .31s ease both;
+}
+.splash:not(.opening-classic) .splash-progress {
+  bottom:auto;top:calc(79% + 34px);width:min(122px,38%);height:2px;background:rgba(128,128,128,.27);
+}
+.splash:not(.opening-classic) .splash-progress i {background:var(--bar)}
+.splash-night:not(.opening-classic):not(.opening-moon)::after {
+  position:absolute;inset:0;content:"";background:rgba(16,20,35,.38);pointer-events:none;
+}
+.op-stamp {transform-origin:10px 10px;animation:op-print .32s .49s both}
+.op-word {animation:op-caption .54s .13s var(--op-ease) both}
+.op-spark {animation:op-twinkle 1.2s ease-in-out infinite alternate}
+@keyframes op-fade {from {opacity:0} to {opacity:1}}
+@keyframes op-draw {from {stroke-dashoffset:1} to {stroke-dashoffset:0}}
+@keyframes op-rise {from {transform:translateY(84px);opacity:0} to {transform:translateY(0);opacity:1}}
+@keyframes op-float {to {transform:translateY(-8px)}}
+@keyframes op-caption {from {transform:translateY(9px);opacity:0}}
+@keyframes op-print {from {transform:scale(2.3);opacity:0} 68% {transform:scale(.85);opacity:1} to {transform:scale(1)}}
+@keyframes op-twinkle {from {opacity:.38} to {opacity:1}}
+@media (prefers-reduced-motion:reduce) {
+  .splash:not(.opening-classic), .splash:not(.opening-classic) * { animation:none!important;transition:none!important }
+  .splash .moon-turn {display:none}
+}

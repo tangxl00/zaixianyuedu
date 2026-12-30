@@ -1,0 +1,11 @@
+.opening-flight { background:linear-gradient(#368ded,#69c3fa 37%,#b7eeff 65%,#fffbe8);color:#1a5277;--bar:#2361a5 }
+.sky-plane { animation:op-launch .95s cubic-bezier(.17,.68,.27,1) both }
+.sky-glide { animation:op-glide 1.85s ease-in-out infinite alternate }
+.sky-sun {animation:op-rise .78s var(--op-ease) both}
+.sky-far { animation:op-cloud 6s ease-out both }
+.sky-near { animation:op-cloud 5s ease-out reverse both }
+.sky-trail { animation:op-stitch 2s linear infinite, op-fade .38s .35s both }
+@keyframes op-stitch { to {stroke-dashoffset:-65} }
+@keyframes op-glide { to {transform:translate(9px,-12px) rotate(5deg)} }
+@keyframes op-launch {0% {transform:translate(-345px,35px) rotate(39deg)} 56% {transform:translate(-53px,58px) rotate(-14deg)} 100% {transform:translate(0,0)} }
+@keyframes op-cloud { from {transform:translateX(50px)} to {transform:translateX(-28px)} }

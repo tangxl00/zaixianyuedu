@@ -1,0 +1,12 @@
+.opening-ink { background: linear-gradient(#f4efdd,#fcf8ea 40%,#f3f3e6 60%,#d8e5d9 76%,#f1efdf); color:#2e4d46; --bar:#a14c36; }
+.ink-sun { animation: op-rise .91s .04s var(--op-ease) both; }
+.ink-ridge, .ink-shore { animation: op-rise .85s var(--op-ease) both; }
+.ink-r1 { animation-delay:.06s }
+.ink-r2 { animation-delay:.13s }
+.ink-shore { animation-delay:.18s }
+.ink-birds { animation: op-fly 5s ease-out both }
+.ink-wings { animation: op-wings .86s ease-in-out infinite alternate }
+.ink-boat { animation: op-boat 6s ease-out both }
+@keyframes op-fly { from {opacity:0;transform:translate(-65px,28px)} 16% {opacity:1} to {transform:translate(44px,-14px)} }
+@keyframes op-wings { to {transform:scaleY(.28)} }
+@keyframes op-boat { from {opacity:0;transform:translateX(-46px)} 14% {opacity:1} to {transform:translateX(26px)} }

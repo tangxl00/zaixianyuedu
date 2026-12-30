@@ -49,6 +49,7 @@ jobs:
           node tests/reader-cloud.cjs
           node tests/tts-engines.cjs
           node tests/mobile.cjs
+          node tests/startup-icons.cjs
           npm run test:accounts
       - uses: actions/upload-artifact@v4
         with:
@@ -132,6 +133,15 @@ jobs:
           mkdir -p Payload
           ditto "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/App.app" Payload/App.app
           test -s Payload/App.app/App
+          python3 - <<'PY'
+          import json, plistlib, pathlib
+          app = pathlib.Path("Payload/App.app")
+          info = plistlib.loads((app / "Info.plist").read_bytes())
+          for key in ["CFBundleIcons", "CFBundleIcons~ipad"]:
+              icons = info.get(key, info["CFBundleIcons"])["CFBundleAlternateIcons"]
+              assert all(f"ReaderIcon{i}" in icons for i in range(1, 13)), key
+          assert "ReaderIconPlugin" in json.loads((app / "capacitor.config.json").read_text())["packageClassList"]
+          PY
           zip -qry "$GITHUB_WORKSPACE/reader-unsigned.ipa" Payload
           cd "$GITHUB_WORKSPACE"
           unzip -tq reader-unsigned.ipa

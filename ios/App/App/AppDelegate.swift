@@ -16,6 +16,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // 显式引用，确保手写 Swift 插件类进入链接产物，使 Capacitor 6 通过
         // NSClassFromString("NeuralTtsPlugin") 能找到它（否则端侧朗读会被误判为不支持）。
         _ = NeuralTtsPlugin.self
+        _ = ReaderIconPlugin.self
         DispatchQueue.main.async {
             guard let vc = self.window?.rootViewController as? CAPBridgeViewController else { return }
             vc.loadViewIfNeeded()

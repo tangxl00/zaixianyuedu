@@ -1,4 +1,3 @@
-import { Capacitor } from '@capacitor/core'
 import { Icon } from './components/Icon'
 import { migrateBooks } from './library'
 import { checkReadingCache } from './api'
@@ -6,7 +5,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { loadSettings,saveSettings } from './store'
 import { syncAppConfig } from './app-config'
-import { autoCheckUpdate, useUpdateState } from './update'
+import { useUpdateState } from './update'
 import Shelf from './pages/Shelf'
 const Discover = lazy(()=>import('./pages/Discover'))
 const Account = lazy(()=>import('./account/Account'))
@@ -20,7 +19,7 @@ const SourceManage = lazy(() => import('./pages/SourceManage'))
 const Stats = lazy(() => import('./pages/Stats'))
 const Notes = lazy(() => import('./pages/Notes'))
 const Sync = lazy(() => import('./pages/Sync'))
-import Splash from './components/Splash'
+const AppIcons = lazy(() => import('./pages/AppIcons'))
 
 function TabBar({ hasUpdate }: { hasUpdate: boolean }) {
   return (
@@ -45,7 +44,6 @@ function TabBar({ hasUpdate }: { hasUpdate: boolean }) {
 export default function App() {
   const location = useLocation()
   const [night, setNight] = useState(() => loadSettings().globalNight)
-  const [showSplash, setShowSplash] = useState(true)
   const [warning,setWarning] = useState("")
   const updateState = useUpdateState()
   useEffect(()=>{
@@ -87,17 +85,6 @@ export default function App() {
     }
   }, [])
 
-  // 启动与每次回到前台自动检查版本；结果写入共享状态，TabBar 与「我的」页同步提示。
-  useEffect(() => {
-    if (Capacitor.isNativePlatform()) return // 原生端从登录前开始检查
-    void autoCheckUpdate()
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') void autoCheckUpdate()
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => document.removeEventListener('visibilitychange', onVisible)
-  }, [])
-
   // 应用配置走云端：发现分类/情绪标签/公告/功能开关等数据层参数热更新，
   // 保留原有配置服务，失败时使用上次的缓存。
   useEffect(() => {
@@ -109,12 +96,11 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [])
 
-  const fullscreen = location.pathname.startsWith('/account/') || location.pathname.startsWith('/read') || location.pathname.startsWith('/book') || location.pathname.startsWith('/sources')
+  const fullscreen = location.pathname === '/mine/icons' || location.pathname.startsWith('/account/') || location.pathname.startsWith('/read') || location.pathname.startsWith('/book') || location.pathname.startsWith('/sources')
   const shellClass = 'app-shell' + (night ? ' app-night' : '')
 
   return (
     <div className={shellClass}>
-      {showSplash && <Splash onDone={() => setShowSplash(false)} />}
       {warning && <button className="app-notice" onClick={()=>setWarning('')}>{warning}<Icon name="close"/></button>}
       <main className={'main' + (fullscreen ? ' main-full' : '')}>
         <Suspense fallback={<div className="loading">正在打开…</div>}><Routes>
@@ -123,6 +109,7 @@ export default function App() {
           <Route path="/library" element={<Library />} />
           <Route path="/account/:section" element={<Account key={location.pathname} />} />
           <Route path="/mine" element={<Mine />} />
+          <Route path="/mine/icons" element={<AppIcons />} />
           <Route path="/search" element={<Search />} />
           <Route path="/book" element={<Detail />} />
           <Route path="/read" element={<Reader key={location.search} />} />

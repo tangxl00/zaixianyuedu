@@ -15,6 +15,7 @@ public class MainActivity extends BridgeActivity {
     }
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(ReaderIconPlugin.class);
         registerPlugin(ReaderMedia.class);
         registerPlugin(UpdaterPlugin.class);
         registerPlugin(NeuralTtsPlugin.class);
