@@ -98,8 +98,10 @@ final class ReaderControls: NSObject, WKScriptMessageHandler {
         let enable = data["active"] as? Bool == true
         let flip = data["volume"] as? Bool == true
         if flip && volume == nil {
-            if !enable {try? audio.setCategory(.ambient)}
-            try? audio.setActive(true)
+            if !enable {
+                try? audio.setCategory(.ambient)
+                try? audio.setActive(true)
+            }
             volume = audio.observe(\.outputVolume,options:[.old,.new]) { [weak self] _, change in
                 if let a = change.oldValue,let b = change.newValue,a != b {
                     self?.send(b > a ? "volumeup":"volumedown")
@@ -120,7 +122,7 @@ final class ReaderControls: NSObject, WKScriptMessageHandler {
         }
         if !active {
             active = true
-            try? audio.setCategory(.playback,mode:.spokenAudio)
+            try? speech.activatePlayback()
             UIApplication.shared.beginReceivingRemoteControlEvents()
             let center = MPRemoteCommandCenter.shared()
             for (command,action) in [(center.playCommand,"play"),(center.pauseCommand,"pause"),(center.nextTrackCommand,"nexttrack"),(center.previousTrackCommand,"previoustrack"),(center.stopCommand,"stop")] {
@@ -128,12 +130,19 @@ final class ReaderControls: NSObject, WKScriptMessageHandler {
                 commands.append((command,token))
             }
         }
-        let playing = data["playing"] as? Bool == true
-        if playing { try? audio.setActive(true) }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+        // 章节交接或等待合成时保留控制项，但不让系统继续推算已播时间。
+        // 云端合成已应用倍速，这里的时长是按实际播放速度计算的秒数。
+        let advancing = data["playing"] as? Bool == true && data["advancing"] as? Bool == true
+        var info: [String: Any] = [
             MPMediaItemPropertyTitle:data["title"] as? String ?? "读书",
             MPMediaItemPropertyArtist:data["chapter"] as? String ?? "",
-            MPNowPlayingInfoPropertyPlaybackRate:playing ? 1.0 : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: advancing ? 1.0 : 0.0
         ]
+        if let duration = data["durationMs"] as? Int, duration > 0 {
+            let position = data["positionMs"] as? Int ?? 0
+            info[MPMediaItemPropertyPlaybackDuration] = Double(duration) / 1000
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = Double(min(duration, max(0, position))) / 1000
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 }

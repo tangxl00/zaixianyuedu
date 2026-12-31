@@ -231,7 +231,7 @@ export function prefetchSpeech(items: Sentence[], rate: number) {
   fillLookahead()
 }
 
-export async function speakBatch(item: Sentence, rate: number, cues: string[], onPlaying: (engine: SpeechEngine) => void, onCue: (index: number) => void): Promise<PlaybackResult> {
+export async function speakBatch(item: Sentence, rate: number, cues: string[], onPlaying: (engine: SpeechEngine, durationMs?: number) => void, onCue: (index: number) => void): Promise<PlaybackResult> {
   const token = generation
   const cancelled = { ok: false, error: 'cancelled' } as const
   const config = getAppConfig().cloudTts
@@ -250,9 +250,9 @@ export async function speakBatch(item: Sentence, rate: number, cues: string[], o
   // 解码分析与播放并行。高亮只更新显示和暂停位置，前进到下一段仍须播放器确认结束。
   const offsets = speechOffsets(clip.bytes, cues, rate)
   try {
-    const result = await playClip(clip, () => {
+    const result = await playClip(clip, durationMs => {
       const started = performance.now()
-      onPlaying(clip.engine)
+      onPlaying(clip.engine, durationMs)
       if (cues.length < 2) return
       void offsets.then(times => {
         let i = 1

@@ -10,6 +10,50 @@ function estimateMs(text: string): number {
   return Math.max(180, ms)
 }
 
+export const idleProgress = { durationMs: 0, positionMs: 0, advancing: false }
+
+// 尚未合成的内容按字数、标点和倍速估算。已起播的每批以播放器实际时长为准，
+// 系统在两次回调之间自行推进；不靠网页定时器计秒，也不把网络等待计入朗读。
+export function chapterClock(queue: readonly { text: string }[], rate: number) {
+  const speed = Number.isFinite(rate) && rate > 0 ? rate : 1
+  const estimates = [0]
+  for (const cue of queue) estimates.push(estimates[estimates.length - 1] + estimateMs(cue.text) / speed)
+  const total = estimates[queue.length]
+  const measured: number[] = []
+  let durationMs = Math.round(total)
+  let positionMs = 0
+  let limit = 0
+  let startedAt: number | undefined
+  const snapshot = () => ({ durationMs, positionMs, advancing: startedAt !== undefined })
+  return {
+    wait(at: number) {
+      startedAt = undefined
+      positionMs = measured[at] ?? Math.round(estimates[at])
+      return snapshot()
+    },
+    play(start: number, end: number, clipMs?: number) {
+      const estimate = estimates[end] - estimates[start]
+      const length = clipMs && Number.isFinite(clipMs) && clipMs > 0 ? Math.round(clipMs) : Math.round(estimate)
+      positionMs = measured[start] ?? Math.round(estimates[start])
+      limit = positionMs + length
+      durationMs = limit + Math.round(total - estimates[end])
+      // 暂停后从当前句重播时也有章内起点，不必重新累加前面的章节内容。
+      for (let i = start; i <= end; i++) {
+        measured[i] = positionMs + Math.round(length * (estimates[i] - estimates[start]) / estimate)
+      }
+      startedAt = performance.now()
+      return snapshot()
+    },
+    pause() {
+      if (startedAt !== undefined) {
+        positionMs = Math.min(limit, positionMs + Math.max(0, Math.round(performance.now() - startedAt)))
+        startedAt = undefined
+      }
+      return snapshot()
+    }
+  }
+}
+
 // 只分析短片段，复用离线解码器，不创建或激活音频输出。超时后不积压新的解码任务。
 let decoder: OfflineAudioContext | undefined
 let decoding = false

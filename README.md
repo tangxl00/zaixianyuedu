@@ -3,7 +3,7 @@
 仿 tingshu 风格的在线读书 App，支持本地文件或链接导入书源。一套 React 代码编译 **Android + iOS 双端**，**不编译 PC 端**（无 Electron / 桌面端工程）。
 
 <!-- VERSION:BEGIN -->
-**当前版本：v2.3.3** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.3.3/zaixianyuedu-v2.3.3.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.3.3/zaixianyuedu-v2.3.3.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
+**当前版本：v2.3.4** · [Android APK 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.3.4/zaixianyuedu-v2.3.4.apk) · [iOS IPA 直链](https://github.com/tangxl00/zaixianyuedu/releases/download/v2.3.4/zaixianyuedu-v2.3.4.ipa) · [全部 Releases](https://github.com/tangxl00/zaixianyuedu/releases)
 <!-- VERSION:END -->
 
 Android 正式包沿用 v2.2.4 的包名及签名，可覆盖升级。独立预览包与正式版不共享数据，切换前请先导出备份。iOS 提供未签名 IPA，需要使用自己的证书与描述文件签名。
@@ -13,6 +13,8 @@ Android 正式包沿用 v2.2.4 的包名及签名，可覆盖升级。独立预�
 **从旧版升级**　已保存在设备上的自定义书源会保留。v2.2.2 内置的速读谷、全本小说网不再预装，如需继续在线阅读，请在「我的 → 书源管理 → 导入书源」手动导入含对应站点的 JSON。
 
 ## 本版功能
+
+- iOS 和 Android 锁屏播放器按整章显示听书进度。从当前页起听会计入前文，暂停或等待语音时进度停住，换章重新计时。尚未合成的时长先按文字和语速估算，随播放逐段校准。
 
 - 听书时，在本章最后三段播放期间逐步预取下一章开头语音，并提前排好下一章的页面，减少跨章停顿。自动接播沿用已启用的播放器，无需额外操作。
 

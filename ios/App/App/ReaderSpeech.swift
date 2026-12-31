@@ -7,6 +7,19 @@ final class ReaderSpeech: NSObject, WKScriptMessageHandler, AVAudioPlayerDelegat
     private var player: AVAudioPlayer?
     private var requestID: Int?
     private let session = AVAudioSession.sharedInstance()
+    private var sessionActive = false
+
+    // 整次连读共用一次会话；进度消息和每段 MP3 都不需要重复激活。
+    func activatePlayback() throws {
+        if session.category != .playback || session.mode != .spokenAudio {
+            sessionActive = false
+            try session.setCategory(.playback, mode: .spokenAudio)
+        }
+        if !sessionActive {
+            try session.setActive(true)
+            sessionActive = true
+        }
+    }
 
     func attach(_ web: WKWebView) {
         self.web = web
@@ -36,10 +49,7 @@ final class ReaderSpeech: NSObject, WKScriptMessageHandler, AVAudioPlayerDelegat
         }
 
         do {
-            if session.category != .playback || session.mode != .spokenAudio {
-                try session.setCategory(.playback, mode: .spokenAudio)
-            }
-            try session.setActive(true)
+            try activatePlayback()
             let clip = try AVAudioPlayer(data: data, fileTypeHint: AVFileType.mp3.rawValue)
             player = clip
             clip.delegate = self
@@ -47,13 +57,15 @@ final class ReaderSpeech: NSObject, WKScriptMessageHandler, AVAudioPlayerDelegat
                 finish("error")
                 return
             }
-            send(id, "started")
+            let durationMs = Int(exactly: (clip.duration * 1000).rounded()) ?? 0
+            send(id, "started", durationMs: max(0, durationMs))
         } catch {
             finish("error")
         }
     }
 
     func interrupt() {
+        sessionActive = false
         finish("interrupted")
     }
 
@@ -70,8 +82,9 @@ final class ReaderSpeech: NSObject, WKScriptMessageHandler, AVAudioPlayerDelegat
         send(id, state)
     }
 
-    private func send(_ id: Int, _ state: String) {
-        web?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('reader-speech',{detail:{id:\(id),state:'\(state)'}}))")
+    private func send(_ id: Int, _ state: String, durationMs: Int? = nil) {
+        let durationField = durationMs.map { ",durationMs:\($0)" } ?? ""
+        web?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('reader-speech',{detail:{id:\(id),state:'\(state)'\(durationField)}}))")
     }
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {

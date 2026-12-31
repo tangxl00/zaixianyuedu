@@ -1,6 +1,6 @@
 // 播放与合成分开。只有播放器确认正常结束，阅读器才能前进到下一句。
 export type PlaybackResult = { ok: true } | { ok: false; error: 'cancelled' | 'interrupted' | 'timeout' | 'blocked' | 'audio' | 'network' | 'service' | 'busy' }
-export type OnPlaying = () => void
+export type OnPlaying = (durationMs?: number) => void
 type NativeOutput = { postMessage: (message: object) => void }
 
 function iosOutput(): NativeOutput | undefined {
@@ -49,13 +49,13 @@ function nativePlay(bridge: NativeOutput, audio: string, onPlaying: OnPlaying): 
     }
     function cancel() { finish({ ok: false, error: 'cancelled' }) }
     function receive(event: Event) {
-      const data = (event as CustomEvent<{id: number; state: string}>).detail
+      const data = (event as CustomEvent<{id: number; state: string; durationMs?: number}>).detail
       if (data?.id !== id || done) return
       if (data.state === 'started' && !started) {
         started = true
         window.clearTimeout(timer)
         timer = window.setTimeout(timeout, MAX_MS)
-        onPlaying()
+        onPlaying(data.durationMs)
       } else if (data.state === 'ended' && started) {
         finish({ ok: true })
       } else if (data.state === 'interrupted') {
@@ -112,7 +112,7 @@ export function playClip(clip: AudioClip, onPlaying: OnPlaying): Promise<Playbac
       started = true
       window.clearTimeout(timer)
       timer = window.setTimeout(timeout, MAX_MS)
-      onPlaying()
+      onPlaying(Math.round(audio.duration * 1000))
     }
     cancelActive = cancel
     audio.preload = 'auto'

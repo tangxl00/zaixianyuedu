@@ -13,7 +13,7 @@ const firstChapter = ['清晨', '午后', '夜间'].map(time => time + '远处�
 const longChapter = Array.from({ length: 30 }, (_, i) => '灯塔旁的第' + (i + 1) + '艘小船' + '缓缓驶过平静的海面'.repeat(10) + '。')
 const sample = Buffer.concat([Buffer.from([0xff, 0xf3, 0xa4, 0xc4]), Buffer.alloc(252)])
 
-function fixture(platform, session) {
+function fixture(platform, session, durationMs) {
   // Keep the original monotonic clock even when the layout clock is accelerated.
   const now = performance.now.bind(performance)
   window.silentPlays = 0
@@ -42,11 +42,12 @@ function fixture(platform, session) {
       window.plays.push(message.id)
       queueMicrotask(() => {
         window.startedAt = now()
-        window.dispatchEvent(new CustomEvent('reader-speech', { detail: { id: message.id, state: 'started' } }))
+        window.dispatchEvent(new CustomEvent('reader-speech', { detail: { id: message.id, state: 'started', durationMs } }))
       })
     } }
   } else {
     window.Audio = class {
+      duration = durationMs / 1000
       paused = true
       ended = false
       src = ''
@@ -84,6 +85,7 @@ async function check(browser, platform, hidden, warm = false) {
   page.setDefaultTimeout(10000)
   const errors = []
   const requests = []
+  const clipMs = warm ? 17500 : 2625
   page.on('pageerror', error => errors.push(error.message))
   const native = fs.readFileSync(platform === 'ios'
     ? 'node_modules/@capacitor/ios/Capacitor/Capacitor/assets/native-bridge.js'
@@ -91,7 +93,7 @@ async function check(browser, platform, hidden, warm = false) {
   await page.addInitScript({ content: 'window.WEBVIEW_SERVER_URL=location.origin;' + (platform === 'ios'
     ? 'window.webkit={messageHandlers:{bridge:{postMessage(){}}}};window.prompt=()=>"true";'
     : 'window.androidBridge={postMessage(){}};window.CapacitorHttpAndroidInterface={isEnabled(){return true}};') +
-    '\n' + native + '\n;(' + fixture.toString() + ')(' + JSON.stringify(platform) + ',' + JSON.stringify(session) + ');' })
+    '\n' + native + '\n;(' + fixture.toString() + ')(' + JSON.stringify(platform) + ',' + JSON.stringify(session) + ',' + clipMs + ');' })
   await page.route('**/*', async route => {
     let url = new URL(route.request().url())
     const prefix = '/_capacitor_https_interceptor_/'
@@ -108,6 +110,17 @@ async function check(browser, platform, hidden, warm = false) {
   // Timer polling is essential: Playwright's default rAF polling would freeze too.
   const wait = (fn, arg) => page.waitForFunction(fn, arg, { polling: 20, timeout: 5000 })
   const control = action => page.evaluate(detail => window.dispatchEvent(new CustomEvent('reader-control', { detail })), action)
+  const media = () => page.evaluate(() => window.media.at(-1))
+  async function progress(chapter, after = -1) {
+    await wait(({ chapter, after }) => {
+      const state = window.media.at(-1)
+      return state?.active && state.playing && state.advancing && state.chapter.includes(chapter) && state.positionMs > after
+    }, { chapter, after })
+    const state = await media()
+    assert.ok(Number.isInteger(state.durationMs) && Number.isInteger(state.positionMs) &&
+      state.positionMs >= 0 && state.positionMs < state.durationMs, label + ': valid chapter time in milliseconds')
+    return state
+  }
   try {
     await require('./reader-session.cjs')(page)
     await page.goto(origin)
@@ -155,10 +168,18 @@ async function check(browser, platform, hidden, warm = false) {
       await opening.finished()
       await wait(() => window.tailProbe && !window.tailProbe.isConnected && window.media.at(-1)?.playing)
       assert.equal(await page.evaluate(() => window.plays.length), 1, label + ': preload during the first of three batches')
+      const first = await progress('第1章')
+      assert.equal(first.positionMs, 0, label + ': first chapter starts at zero')
+      assert.ok(first.durationMs > 2 * clipMs, label + ': duration covers all three batches, not just the first clip')
       await stallFrames()
+      let position = first.positionMs
       for (let n = 2; n <= firstChapter.length; n++) {
         await page.evaluate(() => window.finishClip())
         await wait(count => window.plays.length === count, n)
+        const current = await progress('第1章', position)
+        position = current.positionMs
+        assert.ok(Math.abs(position / current.durationMs - (n - 1) / firstChapter.length) < 0.1,
+          label + ': progress advances across equal-length clips within the chapter')
       }
       const before = await page.evaluate(() => ({ reads: window.measureReads, unlocks: window.silentPlays }))
       await page.evaluate(() => window.finishClip())
@@ -169,8 +190,11 @@ async function check(browser, platform, hidden, warm = false) {
       assert.equal(after.unlocks, before.unlocks, label + ': no automatic silent audio unlock')
       assert.equal(requests.filter(text => text === longChapter[0]).length, 1, label + ': reuse opening audio')
       assert.ok(after.gap >= 0, label + ': next chapter must start after completion')
+      const next = await progress('第2章')
+      assert.equal(next.positionMs, 0, label + ': reset elapsed time at the chapter boundary')
+      assert.ok(next.durationMs > first.durationMs, label + ': report the new, longer chapter duration')
       assert.deepEqual(errors, [], label)
-      console.log('PASS ' + label + ': simulated ended → started ' + after.gap.toFixed(1) + ' ms; reused opening audio and pagination')
+      console.log('PASS ' + label + ': simulated ended → started ' + after.gap.toFixed(1) + ' ms; reused opening audio and pagination, chapter progress advances and resets')
       return
     }
     // Stall before playback to cover layout yielding even when the next chapter is prepared early.
@@ -183,20 +207,29 @@ async function check(browser, platform, hidden, warm = false) {
     const firstGap = await page.evaluate(() => window.startedAt - window.endedAt)
     assert.equal(await page.evaluate(() => window.media.every(item => item.active && item.playing)), true, label + ': keep background playback active during handoff')
     assert.equal(await page.evaluate(() => document.hidden), hidden)
+    const second = await progress('第2章')
+    assert.ok(Math.abs(second.durationMs - clipMs) < 100, label + ': use measured duration for a single-clip chapter')
     // Pause while locked, then deliver a late completion: neither can advance playback.
     await control('pause')
     await wait(() => window.media.at(-1)?.playing === false)
+    const paused = await media()
+    assert.ok(paused.active && paused.advancing === false && paused.durationMs === second.durationMs &&
+      paused.positionMs >= second.positionMs && paused.positionMs <= paused.durationMs,
+      label + ': paused chapter retains its time with the clock stopped')
     await page.evaluate(() => window.finishClip())
     await page.waitForTimeout(120)
     assert.equal(await page.evaluate(() => window.plays.length), 2, label + ': pause must retain the current sentence')
+    assert.equal((await media()).positionMs, paused.positionMs, label + ': stale completion cannot move the paused clock')
     await control('play')
     await wait(() => window.plays.length === 3 && window.media.at(-1)?.playing)
+    await progress('第2章')
     await page.evaluate(() => window.finishClip())
     await wait(() => window.plays.length === 4 && document.querySelector('.reader-top-title')?.textContent.includes('第3章'))
     await page.evaluate(() => window.finishClip())
     await wait(() => window.media.at(-1)?.active === false)
     await page.waitForTimeout(120)
     assert.equal(await page.evaluate(() => window.plays.length), 4, label + ': final chapter must stop exactly once')
+    assert.ok(!(await media()).advancing, label + ': final stop clears the running clock')
     assert.deepEqual([...new Set(requests)], texts, label + ': read every chapter in order')
     assert.deepEqual(errors, [], label)
     if (!hidden) assert.ok(await page.evaluate(() => window.blockedFrames > 0), label + ': exercise a pending animation frame')

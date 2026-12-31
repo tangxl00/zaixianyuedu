@@ -1,6 +1,7 @@
 import { readerStorage as localStorage } from '../account/storage'
 import BackButton from '../components/BackButton'
 import { speechQueue, speechBatch, type SpeechCue } from '../reader/Speech'
+import { chapterClock, idleProgress } from '../reader/SpeechTiming'
 import { chapterBlocks, preparePages } from '../reader/ChapterLayout'
 import {decorateContent} from '../reader/Notes'
 import {THEMES,FONTS,LAYOUT_PRESETS,PAGE_MODES,type LayoutPreset} from '../reader/Typography'
@@ -138,6 +139,8 @@ export default function Reader() {
   const [ttsActiveIdx, setTtsActiveIdx] = useState(-1)
   const sleepTimerRef = useRef<number | null>(null)
   const ttsQueueRef = useRef<SpeechCue[]>([])
+  const clockRef = useRef<ReturnType<typeof chapterClock> | null>(null)
+  const [mediaProgress, setMediaProgress] = useState(idleProgress)
   const roleReadRef = useRef(tts.roleRead)
   const ttsPosRef = useRef(0)
   const ttsTokenRef = useRef(0)
@@ -485,6 +488,8 @@ export default function Reader() {
     // 翻章时停止当前章朗读，避免语音内容与章节脱节。
     autoListen.current = listen
     ttsTokenRef.current++
+    clockRef.current = null
+    setMediaProgress(idleProgress)
     if (!listen) { stopSpeech(); clearSleepTimer(); cancelWarmPages() }
     setTtsPreparing(listen)
     setTtsError('')
@@ -604,13 +609,16 @@ export default function Reader() {
     setTtsError('')
     setTtsPreparing(autoListen.current)
     ttsQueueRef.current = []
+    clockRef.current = null
+    setMediaProgress(idleProgress)
     ttsPosRef.current = 0
     setTtsActiveIdx(-1)
     setTts(t => ({ ...t, speaking: false }))
   }, [bookUrl, targetUrl])
 
-  function buildTtsQueue(scope: 'chapter' | 'page', roleRead = roleReadRef.current) {
-    return speechQueue(pages, scope === 'page' ? pageRef.current : 0, bookUrl, ttsVoiceRef.current, roleRead)
+  function buildTtsQueue(roleRead = roleReadRef.current) {
+    // 即使从本页起读也保留前面各页的时间，锁屏始终以整章为单位。
+    return speechQueue(pages, 0, bookUrl, ttsVoiceRef.current, roleRead)
   }
 
   // 章节可能播放很久，正文返回时按最新字号、字体、宽高和笔记准备，不沿用开播时的版式。
@@ -675,10 +683,12 @@ export default function Reader() {
     stopSpeech()
     clearSleepTimer()
     if (!keepQueue) {
+      clockRef.current = null
       ttsQueueRef.current = []
       ttsPosRef.current = 0
       setTtsActiveIdx(-1)
     }
+    setMediaProgress(clockRef.current?.pause() ?? idleProgress)
     setTtsPreparing(false)
     setTtsError('')
     setTts(t => ({ ...t, speaking: false }))
@@ -686,6 +696,7 @@ export default function Reader() {
 
   async function speakAt(pos: number, token: number) {
     const queue = ttsQueueRef.current
+    const clock = clockRef.current ??= chapterClock(queue, ttsRateRef.current)
     const next = chapters[idx + 1]
     let opening: ReturnType<typeof speechWindow> | undefined
     let fetching = false
@@ -722,15 +733,17 @@ export default function Reader() {
     while (pos < queue.length && token === ttsTokenRef.current) {
       const batch = speechBatch(queue, pos)
       const start = pos
+      setMediaProgress(clock.wait(start))
       highlight(start)
       // 首句立即显示准备状态。后续句只在需要等待时更新提示，避免每句闪烁。
       const timer = window.setTimeout(() => {
         if (token === ttsTokenRef.current) setTtsPreparing(true)
       }, 450)
       const texts = queue.slice(start, batch.end).map(cue => cue.text)
-      const result = await speakBatch(batch, ttsRateRef.current, texts, actualEngine => {
+      const result = await speakBatch(batch, ttsRateRef.current, texts, (actualEngine, durationMs) => {
         window.clearTimeout(timer)
         if (token !== ttsTokenRef.current) return
+        setMediaProgress(clock.play(start, batch.end, durationMs))
         setPlayingEngine(actualEngine)
         setTtsPreparing(false)
         bufferSpeech(batch.end)
@@ -771,14 +784,16 @@ export default function Reader() {
     const token = ++ttsTokenRef.current
     const scope = scopeArg || tts.scope
     if (scopeArg || !ttsQueueRef.current.length) {
-      const queue = buildTtsQueue(scope)
-      if (!queue.length) {
+      const queue = buildTtsQueue()
+      const from = scope === 'page' ? queue.findIndex(cue => cue.page >= pageRef.current) : 0
+      if (!queue.length || from < 0) {
         stopTts()
         setTtsError('本页暂无可朗读内容。')
         return
       }
       ttsQueueRef.current = queue
-      ttsPosRef.current = 0
+      clockRef.current = null
+      ttsPosRef.current = from
     }
     setTtsError('')
     setTtsPreparing(true)
@@ -791,13 +806,20 @@ export default function Reader() {
   function refreshVoices(roleRead: boolean) {
     const current = ttsQueueRef.current[ttsPosRef.current]
     if (!current) return
-    const queue = buildTtsQueue('chapter', roleRead)
+    const queue = buildTtsQueue(roleRead)
     const index = queue.findIndex(item => item.page === current.page && item.idx === current.idx && item.sent === current.sent)
     const paragraph = queue.findIndex(item => item.page === current.page && item.idx === current.idx)
     ttsQueueRef.current = queue
     ttsPosRef.current = Math.max(0, index < 0 ? paragraph : index)
+    resetClock()
     setTtsActiveIdx(queue.length ? ttsPosRef.current : -1)
     if (tts.speaking) startTts(undefined, true)
+  }
+
+  function resetClock() {
+    const queue = ttsQueueRef.current
+    clockRef.current = queue.length ? chapterClock(queue, ttsRateRef.current) : null
+    setMediaProgress(clockRef.current?.wait(ttsPosRef.current) ?? idleProgress)
   }
 
   function selectEngine(next: SpeechEngine) {
@@ -1281,7 +1303,7 @@ export default function Reader() {
     }
   }, [page, pageCount,partial, idx, go, bookUrl, chapters, chapterPercent,settings.flipMs,settings.pageMode, isScrollMode])
 
-  useMedia(bookName,current?.chapterName||'',ttsRunning||ttsActiveIdx>=0,ttsRunning,settings.volumeKeyFlip&&panel==='none'&&!ttsRunning,action=>{
+  useMedia(bookName,current?.chapterName||'',ttsRunning||ttsActiveIdx>=0,ttsRunning,settings.volumeKeyFlip&&panel==='none'&&!ttsRunning,mediaProgress,action=>{
     if(action==='volumeup'||action==='volumedown'){turn(action==='volumeup'?1:-1);return}
     // 已缓存的下一章可在 React 提交 speaking 状态之前开播，不能漏掉这一刻的耳机暂停。
     if(action==='pause'&&(tts.speaking||autoListen.current||(!ttsError && ttsQueueRef.current.length)))stopTts(true)
@@ -1780,6 +1802,7 @@ export default function Reader() {
                   {[0.75, 1, 1.25, 1.5, 2].map(r => (
                     <button key={r} className={tts.rate === r ? 'on' : ''} onClick={() => {
                       ttsRateRef.current = r
+                      resetClock()
                       try { localStorage.setItem('zyyue.ttsRate.v1', String(r)) } catch { /* ignore */ }
                       setTts(t => ({ ...t, rate: r }))
                       if (tts.speaking) startTts(undefined, true)

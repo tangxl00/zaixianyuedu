@@ -24,6 +24,35 @@ function pcm(ms, silences) {
   return { length: samples.length, duration: ms / 1000, sampleRate: 16000, getChannelData: () => samples }
 }
 async function test() {
+  let now = 1000
+  const env = { exports: {}, performance: { now: () => now } }
+  vm.runInNewContext(code, env)
+  const cues = ['清晨。', '午后。', '夜间。', '傍晚。'].map(text => ({ text }))
+  const clock = env.exports.chapterClock(cues, 1)
+  const middle = clock.wait(2)
+  const fast = env.exports.chapterClock(cues, 2)
+  const faster = fast.wait(2)
+  assert.equal(middle.positionMs, middle.durationMs / 2, 'start from a page in the middle of a chapter')
+  assert.equal(faster.positionMs, faster.durationMs / 2)
+  assert.equal(faster.durationMs, middle.durationMs / 2)
+  now += 5000
+  assert.equal(fast.pause().positionMs, faster.positionMs, 'waiting does not count as speech')
+  const playing = fast.play(2, 4, 1800)
+  assert.equal(playing.durationMs - playing.positionMs, 1800, 'measured audio already includes speed')
+  assert.equal(playing.advancing, true)
+  now += 1050
+  const paused = fast.pause()
+  assert.equal(paused.positionMs, faster.positionMs + 1050)
+  assert.equal(paused.advancing, false)
+  now += 10000
+  assert.equal(fast.pause().positionMs, paused.positionMs)
+  assert.equal(fast.wait(3).positionMs, faster.positionMs + 900, 'resume at the current sentence')
+  const fallbackClip = fast.play(3, 4, NaN)
+  assert.ok(fallbackClip.durationMs > fallbackClip.positionMs)
+  now += 5000
+  assert.equal(fast.pause().positionMs, fallbackClip.durationMs, 'clamp to the clip end')
+  console.log('PASS chapter progress: mid-chapter start, speed, waiting, measured duration, pause and resume')
+
   const storage = Uint8Array.of(5, 255, 243, 9)
   const bytes = storage.subarray(1, 3)
   const fallback = load()
