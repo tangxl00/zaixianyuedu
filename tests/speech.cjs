@@ -91,6 +91,27 @@ async function run() {
   assert.equal(fetched.length,3)
   console.log('PASS iOS query parameters, bounded rolling prefetch and cache')
 
+  // 下章正文到达时两个下载槽都在用。只补最新窗口，暂停后不能再续发。
+  const slots = new Map()
+  const order = []
+  fetcher = url => new Promise(resolve => {
+    const text = new URL(url).searchParams.get('text')
+    order.push(text)
+    slots.set(text, () => resolve(audio()))
+  })
+  prefetchSpeech(['本章甲','本章乙','过时'].map(item),1)
+  prefetchSpeech(['本章乙','下章开头','下章后续'].map(item),1)
+  assert.deepEqual(order,['本章甲','本章乙'])
+  slots.get('本章甲')()
+  await delay(0)
+  assert.deepEqual(order,['本章甲','本章乙','下章开头'])
+  stopSpeech()
+  slots.get('本章乙')()
+  slots.get('下章开头')()
+  await delay(0)
+  assert.equal(order.length,3)
+  console.log('PASS latest chapter window refills busy slots and cancels queued downloads')
+
   requests = 0
   fetcher = async () => { requests++; return new Response(null,{status:403}) }
   assert.deepEqual(await play('不可用'),{ok:false,error:'service'})

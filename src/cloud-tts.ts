@@ -64,6 +64,7 @@ type Sentence = { text: string; sid: number }
 type SpeechClip = AudioClip & { engine: SpeechEngine }
 const cache = new Map<string, SpeechClip>()
 const pending = new Map<string, { controller: AbortController; result: Promise<SpeechClip> }>()
+let lookahead: { items: Sentence[]; rate: number } | undefined
 const MAX_CLIPS = 24
 const MAX_BYTES = 2 * 1024 * 1024
 const FETCH_MS = 14000
@@ -191,13 +192,17 @@ function clipFor({ text, sid }: Sentence, rate: number) {
       if (cache.size > MAX_CLIPS && !first.done) dropClip(first.value)
       return clip
     }).finally(() => {
-      if (pending.get(key)?.controller === controller) pending.delete(key)
+      if (pending.get(key)?.controller === controller) {
+        pending.delete(key)
+        fillLookahead()
+      }
     })
   pending.set(key, { controller, result })
   return { key, result }
 }
 
 function cancelRequests() {
+  lookahead = undefined
   for (const request of pending.values()) request.controller.abort()
   pending.clear()
 }
@@ -210,19 +215,20 @@ export function stopSpeech(clearCache = false) {
   if (clearCache) for (const key of cache.keys()) dropClip(key)
 }
 
-// 播放中最多同时下载两段，完成一段后填补窗口，不对整章发起请求。
-export function prefetchSpeech(items: Sentence[], rate: number) {
-  if (!getAppConfig().cloudTts.enabled) return
-  const token = generation
-  let index = 0
+// 只保留最新的预取窗口。即使下章正文到达时下载槽已满，也会在请求结束时补位。
+function fillLookahead() {
   // 串行预取可避免思必驰限流和多个预取同时触发切换。
   const limit = autoSwitch || preferred === 'dui' ? 1 : 2
-  async function fill() {
-    while (token === generation && index < items.length && pending.size < limit) {
-      try { await clipFor(items[index++], rate).result } catch { return }
-    }
+  while (lookahead?.items.length && pending.size < limit) {
+    const item = lookahead.items.shift()!
+    void clipFor(item, lookahead.rate).result.catch(() => {})
   }
-  for (let i = 0; i < limit; i++) void fill()
+}
+
+export function prefetchSpeech(items: Sentence[], rate: number) {
+  if (!getAppConfig().cloudTts.enabled) return
+  lookahead = { items: items.slice(), rate }
+  fillLookahead()
 }
 
 export async function speakBatch(item: Sentence, rate: number, cues: string[], onPlaying: (engine: SpeechEngine) => void, onCue: (index: number) => void): Promise<PlaybackResult> {

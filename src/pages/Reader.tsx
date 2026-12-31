@@ -1,7 +1,7 @@
 import { readerStorage as localStorage } from '../account/storage'
 import BackButton from '../components/BackButton'
 import { speechQueue, speechBatch, type SpeechCue } from '../reader/Speech'
-import { yieldReaderLayout } from '../reader/LayoutYield'
+import { chapterBlocks, preparePages } from '../reader/ChapterLayout'
 import {decorateContent} from '../reader/Notes'
 import {THEMES,FONTS,LAYOUT_PRESETS,PAGE_MODES,type LayoutPreset} from '../reader/Typography'
 import {LayoutExtras,Gestures,Status,useFont,formatBody} from '../reader/Preferences'
@@ -26,7 +26,7 @@ import {
 import { readBody, localHtml } from '../library'
 import { Icon } from '../components/Icon'
 
-import { parseLocalChapters, CHAPTER_TITLE_RE, type LocalChapter } from '../chapters'
+import { parseLocalChapters, type LocalChapter } from '../chapters'
 
 // 书源正文常在章节开头带一个孤立标点段落（如单独的引号、破折号），
 // 在正文渲染前统一剔除这类无发音内容的 <p>，显示与朗读同时干净。
@@ -41,7 +41,22 @@ function stripPunctuationOnlyParagraphs(html: string): string {
   return changed ? doc.body.innerHTML : html
 }
 
-import { splitOversized, fillRemaining, locateTextPoint, sliceParagraph } from '../paginate'
+import { locateTextPoint, sliceParagraph } from '../paginate'
+
+const SPEECH_LOOKAHEAD = 3
+function speechWindow(queue: SpeechCue[], at: number, limit = SPEECH_LOOKAHEAD) {
+  const batches: ReturnType<typeof speechBatch>[] = []
+  while (at < queue.length && batches.length < limit) {
+    const batch = speechBatch(queue, at)
+    batches.push(batch)
+    at = batch.end
+  }
+  return batches
+}
+
+function chapterHtml(html: string, settings: Settings, notes: Note[]) {
+  return decorateContent(formatBody(stripPunctuationOnlyParagraphs(html), settings), notes)
+}
 
 function voiceStorageKey(engine: SpeechEngine) {
   return engine === 'dui' ? 'zyyue.ttsSid.dui.v1' : 'zyyue.ttsSid.v1'
@@ -192,6 +207,11 @@ export default function Reader() {
   // 两种页面——首屏铺满、返回留白。缓存以「内容 + 版式 + 字体就绪轮次」为键，
   // 命中即复用首次结果，保证同一章分页确定性；字体就绪后 fontEpoch 变化自然失效。
   const pagesCacheRef = useRef<Map<string, string[]>>(new Map())
+  const warmPages = useRef<{ key: string; job: ReturnType<typeof preparePages> } | null>(null)
+  const cancelWarmPages = useCallback(() => {
+    warmPages.current?.job.cancel()
+    warmPages.current = null
+  }, [])
   const chapterPercent = (i: number) => chapters.length ? ((i + 1) / chapters.length) * 100 : 0
 
   useEffect(() => {
@@ -363,7 +383,7 @@ export default function Reader() {
   // 笔记高亮在此处注入统一正文：分页测量与最终渲染都基于 highlightedContent，
   // <mark> 仅改变背景色不改变行高，正文不越界红线不受影响。
   const highlightedContent = useMemo(
-    () => (data ? decorateContent(formatBody(stripPunctuationOnlyParagraphs(data.content),settings), notes) : ''),
+    () => (data ? chapterHtml(data.content, settings, notes) : ''),
     [data,notes,settings.replaceRules,settings.scriptMode]
   )
 
@@ -372,6 +392,13 @@ export default function Reader() {
 
   const custom=useFont(settings.customFont)
   const spread=!isScrollMode&&settings.spread&&viewport.w>=900&&viewport.w>viewport.h
+  const layoutKey = [
+    spread, settings.padRight, settings.titleGap, custom, fontEpoch, viewport.w, viewport.h,
+    settings.padX, settings.fontWeight, settings.titleSize, settings.titleBold, settings.fontSize,
+    settings.lineHeight, settings.fontName, settings.showTitle, settings.textAlign, settings.firstLineIndent,
+    settings.paraGap, settings.letterSpacing, settings.padTop, settings.showStatusBar
+  ].join('\u0001')
+  useLayoutEffect(() => cancelWarmPages, [bookUrl, layoutKey, isScrollMode, cancelWarmPages])
   // 把正文按段落切分成"一屏一页"。
   // 测量容器与 page-sheet 完全同构：同样的 --reader-pad-*、同样的 article 包裹、同样的字体；
   // 因此 scrollHeight 超过可用高度即判定越界，正文不可能越过底部页码栏（红线）。
@@ -402,88 +429,31 @@ export default function Reader() {
       pageRef.current=target
       setPage(target)
     }
-    // 版式和可用高度变化后按原文位置重新排版。
-    const cacheKey = [
-      highlightedContent,spread,settings.padRight,settings.titleGap,custom, fontEpoch, viewport.w, viewport.h, settings.padX, settings.fontWeight, settings.titleSize, settings.titleBold,
-      settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle,
-      settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing,
-      settings.padTop, settings.showStatusBar
-    ].join('\u0001')
-    const hit = pagesCacheRef.current.get(cacheKey)
+    const key = layoutKey + '\u0001' + highlightedContent
+    const cache = pagesCacheRef.current
+    const hit = cache.get(key)
     if (hit) { applyPages(hit); return }
-    // 在测量容器里放一个与正文完全一致的 article，保证 p 的缩进/段距/首行样式一致。
-    let box = measure.querySelector('article')
-    if (!box) { measure.innerHTML = '<article class="article"></article>'; box = measure.firstElementChild as HTMLElement }
-    const article = box as HTMLElement
-    const doc = new DOMParser().parseFromString(highlightedContent, 'text/html')
-    const rawBlocks: string[] = []
-    Array.from(doc.body.children).forEach((el, i) => {
-      const isTitle = el.tagName==='P' && CHAPTER_TITLE_RE.test((el.textContent || '').trim())
-      if (isTitle) {
-        // 爱阅记「首页显示标题」关闭时，去掉本章第一个标题段。
-        if (!settings.showTitle && i === 0) return
-        el.classList.add('chapter-title')
+    const start = () => preparePages(measure, highlightedContent, chapterBlocks(highlightedContent, settings.showTitle), viewport.h, spread)
+    // 提前排完或还在测量的下一章都可直接接手，只有版式和完整正文一致时才复用。
+    const warm = warmPages.current?.key === key ? warmPages.current.job : null
+    if (warm) warmPages.current = null
+    let job = warm ?? start()
+    let aborted = false
+    void job.result.catch(error => {
+      if (aborted || !warm) throw error
+      job = start()
+      return job.result
+    }).then(result => {
+      if (aborted || !result) return
+      cache.set(key, result)
+      if (cache.size > 60) {
+        const oldest = cache.keys().next().value
+        if (oldest !== undefined) cache.delete(oldest)
       }
-      rawBlocks.push(el.outerHTML)
-    })
-    const blocks: string[] = []
-    let aborted=false
-    const calculate=async()=>{
-    let frame=performance.now()
-    for (const raw of rawBlocks) {
-      blocks.push(...splitOversized(raw, article, viewport.h))
-      if(performance.now()-frame>14){await yieldReaderLayout();if(aborted)return;frame=performance.now()}
-    }
-    article.innerHTML = ''
-    const single: string[] = []
-    let currentParts: string[] = []
-    for (const block of blocks) {
-      if(performance.now()-frame>14){await yieldReaderLayout();if(aborted)return;frame=performance.now()}
-      article.insertAdjacentHTML('beforeend', block)
-      if (article.scrollHeight > viewport.h && currentParts.length) {
-        // 先把放不下的段落拆到当前页剩余空间，能填则填，消除页底大片空白。
-        const split = fillRemaining(block, article, viewport.h)
-        if(!split&&currentParts.length>1&&currentParts[currentParts.length-1].includes('chapter-title')){
-          const title=currentParts.pop()!
-          single.push(currentParts.join(''))
-          article.innerHTML=title+block
-          if(article.scrollHeight<=viewport.h){currentParts=[title,block];continue}
-          single.push(title);currentParts=[block];article.innerHTML=block;continue
-        }
-        if (split) {
-          currentParts.push(split.head)
-          single.push(currentParts.join(''))
-          currentParts = [split.tail]
-          article.innerHTML = ''
-          article.insertAdjacentHTML('beforeend', split.tail)
-        } else {
-          single.push(currentParts.join(''))
-          currentParts = [block]
-          article.innerHTML = ''
-          article.insertAdjacentHTML('beforeend', block)
-        }
-      } else {
-        currentParts.push(block)
-      }
-    }
-    if (currentParts.length) single.push(currentParts.join(''))
-    if(!single.length)single.push(highlightedContent)
-    const result:string[]=[]
-    for(let i=0;i<single.length;i+=spread?2:1){
-      result.push(spread?'<section>'+single[i]+'</section><section>'+(single[i+1]||'')+'</section>':single[i])
-    }
-    article.innerHTML = ''
-    pagesCacheRef.current.set(cacheKey, result)
-    // 缓存上限：长时间连读会累积每章一份，限制 60 章防止内存无界增长。
-    if (pagesCacheRef.current.size > 60) {
-      const oldest = pagesCacheRef.current.keys().next().value
-      if (oldest !== undefined) pagesCacheRef.current.delete(oldest)
-    }
-    applyPages(result)
-    }
-    void calculate().catch(()=>{if(!aborted)setError('排版失败，请调整字号或重试')})
-    return ()=>{aborted=true}
-  }, [highlightedContent, spread,settings.padRight,settings.titleGap,custom,viewport.h, viewport.w, fontEpoch, isScrollMode, settings.fontSize, settings.lineHeight, settings.fontName, settings.showTitle, settings.textAlign, settings.firstLineIndent, settings.paraGap, settings.letterSpacing, settings.padTop, settings.showStatusBar, settings.padX, settings.fontWeight,settings.titleSize,settings.titleBold,bookUrl,idx,current])
+      applyPages(result)
+    }).catch(() => { if (!aborted) setError('排版失败，请调整字号或重试') })
+    return () => { aborted = true; job.cancel() }
+  }, [highlightedContent, layoutKey, isScrollMode, bookUrl, idx, current])
 
   // 上下滑动(连续)：把下一章正文拼到当前章后面，滚动到底即可连续阅读。
   const [continuousHtml, setContinuousHtml] = useState('')
@@ -515,7 +485,7 @@ export default function Reader() {
     // 翻章时停止当前章朗读，避免语音内容与章节脱节。
     autoListen.current = listen
     ttsTokenRef.current++
-    if (!listen) { stopSpeech(); clearSleepTimer() }
+    if (!listen) { stopSpeech(); clearSleepTimer(); cancelWarmPages() }
     setTtsPreparing(listen)
     setTtsError('')
     setTts(t => ({ ...t, speaking: false }))
@@ -530,7 +500,7 @@ export default function Reader() {
     setPanel('none')
     pageRef.current = 0
     setPage(0)
-  }, [chapters.length,idx])
+  }, [chapters.length,idx,cancelWarmPages])
 
   function jump(next:number) {
     if(next===idx) {setPanel('none');return}
@@ -643,32 +613,31 @@ export default function Reader() {
     return speechQueue(pages, scope === 'page' ? pageRef.current : 0, bookUrl, ttsVoiceRef.current, roleRead)
   }
 
-  function bufferSpeech(queue: SpeechCue[], at: number) {
-    const ahead = []
-    while (at < queue.length && ahead.length < 3) {
-      const batch = speechBatch(queue, at)
-      ahead.push(batch)
-      at = batch.end
+  // 章节可能播放很久，正文返回时按最新字号、字体、宽高和笔记准备，不沿用开播时的版式。
+  const prepareOpening = useRef(prepareNextChapter)
+  useLayoutEffect(() => { prepareOpening.current = prepareNextChapter })
+  function prepareNextChapter(next: Chapter, html: string, ahead: ReturnType<typeof speechWindow>) {
+    const body = chapterHtml(html, settings, getChapterNotes(bookUrl, next.chapterUrl))
+    const blocks = isScrollMode ? [body] : chapterBlocks(body, settings.showTitle)
+    const queue = speechQueue([blocks.join('') || body], 0, bookUrl, ttsVoiceRef.current, roleReadRef.current)
+    const opening = speechWindow(queue, 0)
+    prefetchSpeech([...ahead, ...opening].slice(0, SPEECH_LOOKAHEAD), ttsRateRef.current)
+    const key = layoutKey + '\u0001' + body
+    const measure = measureRef.current
+    if (!isScrollMode && measure && viewport.h && !pagesCacheRef.current.has(key) && warmPages.current?.key !== key) {
+      cancelWarmPages()
+      const job = preparePages(measure, body, blocks, viewport.h, spread)
+      warmPages.current = { key, job }
+      void job.result.catch(() => {
+        if (warmPages.current?.job === job) warmPages.current = null
+      })
     }
-    // 仅在本章最后一段已开播时，预取已缓存的下一章开头。分页不会改变合成文本。
-    const next = chapters[idx + 1]
-    if (!ahead.length && next) {
-      const html = isLocal ? localHtml((next as LocalChapter).content || '') : contentCache.get(next.chapterUrl)?.content
-      if (html) {
-        const body = formatBody(stripPunctuationOnlyParagraphs(html), settings)
-        const doc = new DOMParser().parseFromString(body, 'text/html')
-        const first = doc.body.firstElementChild
-        if (!isScrollMode && !settings.showTitle && first?.tagName === 'P' &&
-            CHAPTER_TITLE_RE.test((first.textContent || '').trim())) first.remove()
-        const opening = speechQueue([doc.body.innerHTML], 0, bookUrl, ttsVoiceRef.current, roleReadRef.current)
-        if (opening.length) ahead.push(speechBatch(opening, 0))
-      }
-    }
-    prefetchSpeech(ahead, ttsRateRef.current)
+    return opening
   }
 
   function skipAudio(delta: number) {
     if (!chapters[idx + delta]) return
+    cancelWarmPages()
     stopSpeech()
     go(idx + delta, false, true)
   }
@@ -702,6 +671,7 @@ export default function Reader() {
   function stopTts(keepQueue = false) {
     autoListen.current = false
     ttsTokenRef.current++
+    cancelWarmPages()
     stopSpeech()
     clearSleepTimer()
     if (!keepQueue) {
@@ -716,6 +686,24 @@ export default function Reader() {
 
   async function speakAt(pos: number, token: number) {
     const queue = ttsQueueRef.current
+    const next = chapters[idx + 1]
+    let opening: ReturnType<typeof speechWindow> | undefined
+    let fetching = false
+    let ahead: ReturnType<typeof speechWindow>
+    function bufferSpeech(at: number) {
+      ahead = speechWindow(queue, at)
+      // 优先本章。最后三批逐步腾出位置给下一章，保持总预取量不变。
+      prefetchSpeech(opening ? [...ahead, ...opening].slice(0, SPEECH_LOOKAHEAD) : ahead, ttsRateRef.current)
+      if (!next || ahead.length === SPEECH_LOOKAHEAD || opening || fetching) return
+      fetching = true
+      // 复用正文缓存和在途请求。返回时只补最新窗口，暂停或跳章后不再合成。
+      const content = isLocal ? Promise.resolve(localHtml((next as LocalChapter).content || ''))
+        : getContentChain(next.chapterUrl, sourceId).then(d => d.content)
+      void content.then(html => {
+        if (token === ttsTokenRef.current) opening = prepareOpening.current(next, html, ahead)
+      }).catch(() => { fetching = false }) // 预取失败时下批或正常翻章再试
+    }
+
     function highlight(pos: number) {
       if (token !== ttsTokenRef.current) return
       const item = queue[pos]
@@ -745,7 +733,7 @@ export default function Reader() {
         if (token !== ttsTokenRef.current) return
         setPlayingEngine(actualEngine)
         setTtsPreparing(false)
-        bufferSpeech(queue, batch.end)
+        bufferSpeech(batch.end)
       }, offset => highlight(start + offset)).catch(() => ({ ok: false, error: 'audio' } as const))
       window.clearTimeout(timer)
       if (token !== ttsTokenRef.current) return
@@ -776,9 +764,11 @@ export default function Reader() {
       return
     }
     // 自动连读时沿用已经发出的下一章请求。手动跳章、重选音色与倍速仍取消旧任务。
-    if (!(continuing && scopeArg === 'chapter')) stopSpeech()
+    if (!(continuing && scopeArg === 'chapter')) {
+      stopSpeech()
+      unlockAudioAutoplay()
+    }
     const token = ++ttsTokenRef.current
-    unlockAudioAutoplay()
     const scope = scopeArg || tts.scope
     if (scopeArg || !ttsQueueRef.current.length) {
       const queue = buildTtsQueue(scope)

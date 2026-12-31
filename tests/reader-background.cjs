@@ -8,9 +8,15 @@ const engine = process.env.TEST_ENGINE || 'chromium'
 const origin = 'https://reader.invalid'
 const session = { user: { id: 'fixture', name: '阅读测试', role: 'user', disabled: false, until: null }, mode: 'invite', setup: false }
 const texts = ['清晨，阳光照进屋里。', '窗外的鸟儿在树梢上叫了几声。', '远处的钟声传进安静的书房。']
+// Each sentence is long enough to occupy its own speech batch. The second chapter spans many pages.
+const firstChapter = ['清晨', '午后', '夜间'].map(time => time + '远处的钟声传进书房'.repeat(10) + '。')
+const longChapter = Array.from({ length: 30 }, (_, i) => '灯塔旁的第' + (i + 1) + '艘小船' + '缓缓驶过平静的海面'.repeat(10) + '。')
 const sample = Buffer.concat([Buffer.from([0xff, 0xf3, 0xa4, 0xc4]), Buffer.alloc(252)])
 
 function fixture(platform, session) {
+  // Keep the original monotonic clock even when the layout clock is accelerated.
+  const now = performance.now.bind(performance)
+  window.silentPlays = 0
   window.plays = []
   window.media = []
   window.Capacitor.PluginHeaders = [
@@ -34,7 +40,10 @@ function fixture(platform, session) {
     window.webkit.messageHandlers.readerSpeech = { postMessage(message) {
       if (message.action !== 'play') return
       window.plays.push(message.id)
-      queueMicrotask(() => window.dispatchEvent(new CustomEvent('reader-speech', { detail: { id: message.id, state: 'started' } })))
+      queueMicrotask(() => {
+        window.startedAt = now()
+        window.dispatchEvent(new CustomEvent('reader-speech', { detail: { id: message.id, state: 'started' } }))
+      })
     } }
   } else {
     window.Audio = class {
@@ -47,8 +56,9 @@ function fixture(platform, session) {
         if (this.src.startsWith('blob:')) {
           window.currentAudio = this
           window.plays.push(window.plays.length + 1)
+          window.startedAt = now()
           this.onplaying?.()
-        }
+        } else if (this.src.startsWith('data:audio/')) window.silentPlays++
         return Promise.resolve()
       }
       pause() { this.paused = true; this.onpause?.() }
@@ -57,6 +67,7 @@ function fixture(platform, session) {
     }
   }
   window.finishClip = () => {
+    window.endedAt = now()
     if (platform === 'ios') {
       window.dispatchEvent(new CustomEvent('reader-speech', { detail: { id: window.plays.at(-1), state: 'ended' } }))
     } else {
@@ -67,8 +78,8 @@ function fixture(platform, session) {
   }
 }
 
-async function check(browser, platform, hidden) {
-  const label = engine + ' ' + platform + ' ' + (hidden ? 'hidden' : 'stalled-visible') + ' frames'
+async function check(browser, platform, hidden, warm = false) {
+  const label = engine + ' ' + platform + ' ' + (hidden ? 'hidden' : 'stalled-visible') + ' frames' + (warm ? ' (preloaded)' : '')
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'zh-CN' })
   page.setDefaultTimeout(10000)
   const errors = []
@@ -103,18 +114,17 @@ async function check(browser, platform, hidden) {
     await page.locator('.app-shell').waitFor()
     await page.locator('.splash').waitFor({ state: 'detached' })
     assert.equal(await page.evaluate(() => window.Capacitor.getPlatform()), platform)
+    const chapters = warm ? [firstChapter.join('\n'), longChapter.join('\n')] : texts
     await page.locator('input[type=file]').first().setInputFiles({
       name: '锁屏连读.txt', mimeType: 'text/plain',
-      buffer: Buffer.from(texts.map((text, i) => '第' + (i + 1) + '章 连读\n' + text).join('\n'))
+      buffer: Buffer.from(chapters.map((text, i) => '第' + (i + 1) + '章 连读\n' + text).join('\n'))
     })
     await page.locator('.book-open').filter({ hasText: '锁屏连读' }).click()
     await page.locator('.pg .article p').first().waitFor()
     await page.locator('.page-tap-center').tap()
     await page.getByRole('button', { name: '听书', exact: true }).click()
-    await page.getByRole('button', { name: '开始朗读', exact: true }).click()
-    await wait(() => window.plays.length === 1 && window.media.at(-1)?.playing)
-    await page.evaluate(hidden => {
-      window.media = []
+    const start = page.getByRole('button', { name: '开始朗读', exact: true })
+    const stallFrames = () => page.evaluate(hidden => {
       window.blockedFrames = 0
       // Force pagination to yield on even fast runners and short fixture chapters.
       let time = performance.now()
@@ -125,8 +135,52 @@ async function check(browser, platform, hidden) {
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => hidden ? 'hidden' : 'visible' })
       document.dispatchEvent(new Event('visibilitychange'))
     }, hidden)
-    await page.evaluate(() => window.finishClip())
+    if (warm) {
+      await page.evaluate(async tail => {
+        await document.fonts.ready
+        const height = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight')
+        window.measureReads = 0
+        Object.defineProperty(Element.prototype, 'scrollHeight', { ...height, get() {
+          if (this.matches('.page-measure article')) {
+            window.measureReads++
+            if (this.textContent.includes(tail)) window.tailProbe = this
+          }
+          return height.get.call(this)
+        } })
+      }, longChapter.at(-1))
+      const [opening] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).searchParams.get('text') === longChapter[0]),
+        start.click()
+      ])
+      await opening.finished()
+      await wait(() => window.tailProbe && !window.tailProbe.isConnected && window.media.at(-1)?.playing)
+      assert.equal(await page.evaluate(() => window.plays.length), 1, label + ': preload during the first of three batches')
+      await stallFrames()
+      for (let n = 2; n <= firstChapter.length; n++) {
+        await page.evaluate(() => window.finishClip())
+        await wait(count => window.plays.length === count, n)
+      }
+      const before = await page.evaluate(() => ({ reads: window.measureReads, unlocks: window.silentPlays }))
+      await page.evaluate(() => window.finishClip())
+      await wait(text => window.plays.length === 4 && document.querySelector('.reader-top-title')?.textContent.includes('第2章') &&
+        document.querySelector('.pg .tts-active-sent')?.textContent === text, longChapter[0])
+      const after = await page.evaluate(() => ({ reads: window.measureReads, unlocks: window.silentPlays, gap: window.startedAt - window.endedAt }))
+      assert.equal(after.reads, before.reads, label + ': no new pagination during handoff')
+      assert.equal(after.unlocks, before.unlocks, label + ': no automatic silent audio unlock')
+      assert.equal(requests.filter(text => text === longChapter[0]).length, 1, label + ': reuse opening audio')
+      assert.ok(after.gap >= 0, label + ': next chapter must start after completion')
+      assert.deepEqual(errors, [], label)
+      console.log('PASS ' + label + ': simulated ended → started ' + after.gap.toFixed(1) + ' ms; reused opening audio and pagination')
+      return
+    }
+    // Stall before playback to cover layout yielding even when the next chapter is prepared early.
+    await start.waitFor()
+    await stallFrames()
+    await start.evaluate(button => button.click())
+    await wait(() => window.plays.length === 1 && window.media.at(-1)?.playing)
+    await page.evaluate(() => { window.media = []; window.finishClip() })
     await wait(() => window.plays.length === 2 && document.querySelector('.reader-top-title')?.textContent.includes('第2章'))
+    const firstGap = await page.evaluate(() => window.startedAt - window.endedAt)
     assert.equal(await page.evaluate(() => window.media.every(item => item.active && item.playing)), true, label + ': keep background playback active during handoff')
     assert.equal(await page.evaluate(() => document.hidden), hidden)
     // Pause while locked, then deliver a late completion: neither can advance playback.
@@ -146,7 +200,7 @@ async function check(browser, platform, hidden) {
     assert.deepEqual([...new Set(requests)], texts, label + ': read every chapter in order')
     assert.deepEqual(errors, [], label)
     if (!hidden) assert.ok(await page.evaluate(() => window.blockedFrames > 0), label + ': exercise a pending animation frame')
-    console.log('PASS ' + label + ': two chapter handoffs, locked pause/resume, stale completion, final stop')
+    console.log('PASS ' + label + ': first simulated ended → started ' + firstGap.toFixed(1) + ' ms; two chapter handoffs, locked pause/resume, stale completion, final stop')
   } catch (error) {
     console.error('STATE ' + label + ': ' + JSON.stringify(await page.evaluate(() => ({
       title: document.querySelector('.reader-top-title')?.textContent,
@@ -162,8 +216,8 @@ async function run() {
   const browser = await playwright[engine].launch()
   const failures = []
   try {
-    for (const platform of ['ios', 'android']) for (const hidden of [true, false]) {
-      try { await check(browser, platform, hidden) }
+    for (const platform of ['ios', 'android']) for (const [hidden, warm] of [[true, false], [false, false], [false, true]]) {
+      try { await check(browser, platform, hidden, warm) }
       catch (error) { failures.push(error); console.error('FAIL ' + error.message) }
     }
     assert.equal(failures.length, 0, failures.map(error => error.message).join('\n'))

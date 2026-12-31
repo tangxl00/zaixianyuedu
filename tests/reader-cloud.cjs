@@ -15,6 +15,41 @@ const thirdText = '第三句含有#和&' + '这是一段测试文字'.repeat(13)
 const paragraphs = ['第一章  晴天', repeated.repeat(2), thirdText, '第二章  夜晚', '灯火映在窗前。']
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms))
 
+// 模拟在线书源。目录和正文仍走真实的书源解析、整章加载和缓存流程。
+function onlineSource() {
+  const bookSourceUrl = 'https://chapters.invalid'
+  localStorage.setItem('zyyue_custom_sources_v1', JSON.stringify([{
+    id:'handoff',bookSourceUrl,bookSourceName:'连读测试',enabledDefault:true,
+    ruleToc:{chapterList:'@css:li',chapterName:'@css:a@text',chapterUrl:'@css:a@href'},
+    ruleContent:{content:'@css:article@html'}
+  }]))
+  const cap = window.Capacitor
+  cap.PluginHeaders.find(p=>p.name==='CapacitorHttp').methods.push({name:'get',rtype:'promise'})
+  const original = cap.nativePromise.bind(cap)
+  cap.nativePromise = async (plugin,method,options) => {
+    if (plugin!=='CapacitorHttp' || !options.url.startsWith(bookSourceUrl+'/')) return original(plugin,method,options)
+    const {book, title, batches, opening} = window.story
+    let html
+    if (options.url===book) {
+      html = '<ul><li><a href="'+book+'1">第一章 '+title+'</a></li><li><a href="'+book+'2">第二章 '+title+'</a></li></ul>'
+    } else if (options.url===book+'1') {
+      html = batches.map(text=>'<p>'+text+'</p>').join('')
+    } else if (options.url===book+'2') {
+      window.story.fetches++
+      await new Promise(resolve=>{window.releaseNext=resolve})
+      html = '<p>'+opening+'</p>'
+    } else throw Error('未知测试章节')
+    return {status:200,data:'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>在线连读回归测试</title></head><body><article>'+html+'</article></body></html>'}
+  }
+}
+
+function requestUrl(request) {
+  const url = new URL(request.url())
+  const prefix = '/_capacitor_https_interceptor_/'
+  return url.origin===origin && url.pathname.startsWith(prefix)
+    ? new URL('https://'+url.pathname.slice(prefix.length)+url.search) : url
+}
+
 async function run() {
   const browser = await engines[engine].launch(engine === 'chromium'
     ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined } : {})
@@ -44,12 +79,9 @@ async function run() {
       'window.WEBVIEW_SERVER_URL=location.origin;window.commands=[];' +
       'window.webkit={messageHandlers:{bridge:{postMessage(){}},readerMedia:{postMessage(){}},readerSpeech:{postMessage(m){' +
       'commands.push({action:m.action,id:m.id,keys:Object.keys(m).sort().join(","),bytes:m.audio?atob(m.audio).length:0})' +
-      '}}}};window.prompt=()=> "true";\n'+bridge+require('./reader-session.cjs').bridge})
+      '}}}};window.prompt=()=> "true";\n'+bridge+require('./reader-session.cjs').bridge+'\n;('+onlineSource.toString()+')();'})
     await page.route('**/*',async route=>{
-      let url = new URL(route.request().url())
-      const prefix='/_capacitor_https_interceptor_/'
-      if(url.origin===origin && url.pathname.startsWith(prefix))
-        url=new URL('https://'+url.pathname.slice(prefix.length)+url.search)
+      const url = requestUrl(route.request())
       if(url.origin===origin && (/^\/(assets|fonts)\//.test(url.pathname)||url.pathname==='/')) {
         return route.fulfill({path:path.join(root,url.pathname==='/'?'index.html':url.pathname)})
       }
@@ -198,6 +230,65 @@ async function run() {
     assert.ok(commands.some(c=>c.action==='stop' && c.id===retry))
     assert.deepEqual(errors,[])
     console.log('PASS '+engine+' iOS bridge simulation, cloud-only audio, same-sentence retry, highlights, interruptions and chapter handoff')
+
+    mode='ok'
+    const synthesized = text => page.waitForResponse(response=>{
+      const url = requestUrl(response.request())
+      return url.pathname==='/api/tts' && url.searchParams.get('text')===text && response.ok()
+    })
+    for (const pause of [false,true]) {
+      const title = pause ? '雨夜' : '清晨'
+      const book = 'https://chapters.invalid/'+(pause?'pause':'play')+'/'
+      const batches = [title+'窗外的雨声'.repeat(18)+'。',title+'屋内的灯光'.repeat(18)+'。',title+'到了。']
+      const opening = title+'的街道依然安静。'
+      const hash = '/read?'+new URLSearchParams({book,url:book+'1',sourceId:'handoff',name:title})
+      await page.evaluate(({hash,...story})=>{
+        window.story=story
+        window.releaseNext=null
+        location.hash=hash
+      },{hash,book,title,batches,opening,fetches:0})
+      const chapter = page.locator('.reader-top-title')
+      await chapter.filter({hasText:'第一章 '+title}).waitFor()
+      await page.locator('.pg .article p').first().waitFor()
+      await page.locator('.page-tap-center').tap()
+      await press('听书')
+      const previous = await last()
+      const begin = requests.length
+      await press('开始朗读')
+      let id = await playing(previous)
+      await Promise.all([synthesized(batches[1]),synthesized(batches[2]),send(id,'started')])
+      await page.waitForFunction(()=>typeof window.releaseNext==='function')
+      assert.ok(!requests.includes(opening))
+      if (pause) {
+        await press('暂停')
+        await button('继续朗读').waitFor()
+        await page.evaluate(()=>{
+          window.addEventListener('reading-cache-change',()=>{window.cachedAfterPause=true},{once:true})
+          window.releaseNext()
+        })
+        await page.waitForFunction(()=>window.cachedAfterPause)
+        await send(id,'ended')
+        await delay(120)
+        assert.equal(await last(),id,'暂停后迟到的正文或结束事件不能恢复播放')
+        assert.ok(!requests.includes(opening),'暂停后迟到的正文不能触发语音预取')
+        continue
+      }
+      // 首批仍在播放，本章还剩两批。正文返回后无需再等下一次播放回调。
+      await Promise.all([synthesized(opening),page.evaluate(()=>window.releaseNext())])
+      assert.equal(await last(),id)
+      assert.match(await chapter.innerText(),/第一章/)
+      for (let i=0;i<batches.length;i++) {
+        await send(id,'ended')
+        id=await playing(id)
+        await send(id,'started')
+      }
+      await chapter.filter({hasText:'第二章 '+title}).waitFor()
+      assert.equal(await page.evaluate(()=>window.story.fetches),1,'跨章应复用已取回的正文')
+      assert.deepEqual(requests.slice(begin).sort(),[...batches,opening].sort(),'跨章应复用已预取的语音')
+      await send(id,'ended')
+    }
+    assert.deepEqual(errors,[])
+    console.log('PASS online chapter arrives mid-batch, early speech prefetch, request reuse and pause before arrival')
   } finally { await browser.close() }
 }
 run().catch(error=>{ console.error(error.name,error.message.replace(/https?:\S+/g,'[url]').slice(0,800)); process.exitCode=1 })

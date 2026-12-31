@@ -101,7 +101,7 @@ jobs:
           tag="v$version"
           if gh release view "$tag" >/dev/null 2>&1; then echo 'Release already exists; refusing to replace it'; exit 1; fi
           packages="$RUNNER_TEMP/reader-release/packages"
-          gh release create "$tag" "$packages"/* --target "$GITHUB_SHA" --draft --title "读书 $tag · 锁屏听书连续跨章" --notes-file "release-notes/$tag.md"
+          gh release create "$tag" "$packages"/* --target "$GITHUB_SHA" --draft --title "读书 $tag · 减少听书跨章停顿" --notes-file "release-notes/$tag.md"
           checked="$RUNNER_TEMP/reader-release/uploaded"
           mkdir -p "$checked"
           gh release download "$tag" --dir "$checked"
